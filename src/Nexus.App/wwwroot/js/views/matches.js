@@ -1,0 +1,334 @@
+import { invoke } from '../bridge.js';
+import { icon } from '../icons.js';
+import { drawBarChart, drawLineChart } from '../charts.js';
+import { esc, fmtDuration, fmtDateTime, emptyState, openModal, toast } from '../ui.js';
+import { accentColor, accent2Color } from '../customization.js';
+
+export async function renderMatches(root, ctx, options = {}) {
+  const [matches, tournaments] = await Promise.all([
+    invoke('matches:list'),
+    invoke('tournaments:list')
+  ]);
+
+  let activeTab = options.tab || 'library';
+  let filterTourney = options.tournamentId || '';
+  let filterMissing = false;
+  let search = '';
+
+  const getFiltered = () => matches.filter((m) => {
+    if (filterTourney && m.tournamentId !== filterTourney) return false;
+    if (filterMissing && m.statsComplete) return false;
+    if (search) {
+      const q = search.toLowerCase();
+      const hay = `${m.label} ${m.sessionName || ''} ${m.mode} ${m.dropSpot} ${m.tags} ${m.originalFileName}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const render = () => {
+    const filtered = getFiltered();
+    const withPlace = filtered.filter((m) => m.placement !== null && m.placement !== undefined);
+    const withElims = filtered.filter((m) => m.eliminations !== null && m.eliminations !== undefined);
+    const withDmg = filtered.filter((m) => m.damageDealt !== null && m.damageDealt !== undefined);
+    const wins = withPlace.filter((m) => m.placement === 1).length;
+    const avgPlace = withPlace.length ? (withPlace.reduce((a, b) => a + b.placement, 0) / withPlace.length).toFixed(1) : '—';
+    const avgElims = withElims.length ? (withElims.reduce((a, b) => a + b.eliminations, 0) / withElims.length).toFixed(2) : '—';
+    const avgDmg = withDmg.length ? Math.round(withDmg.reduce((a, b) => a + b.damageDealt, 0) / withDmg.length) : '—';
+
+    root.innerHTML = `
+      <div class="stack-16">
+        <div class="row-between" style="flex-wrap:wrap;gap:12px">
+          <div class="tabs">
+            <button class="tab-btn ${activeTab === 'library' ? 'active' : ''}" data-tab="library" type="button">Match Library (${matches.length})</button>
+            <button class="tab-btn ${activeTab === 'analytics' ? 'active' : ''}" data-tab="analytics" type="button">Analytics &amp; Charts</button>
+          </div>
+          <div class="row-wrap">
+            <button class="btn btn-sm" id="m-import" type="button">${icon('download', 14)}<span>Import Replays</span></button>
+            <button class="btn btn-sm" id="m-export" type="button" ${matches.length === 0 ? 'disabled' : ''}>${icon('external', 14)}<span>Export CSV</span></button>
+          </div>
+        </div>
+
+        <div class="row-wrap" style="gap:10px">
+          <div style="position:relative;flex:1;min-width:200px;max-width:340px">
+            <input class="input" id="m-search" value="${esc(search)}" placeholder="Search game, session, drop spot, tag…" />
+          </div>
+          <select class="select" id="m-tourney-filter" style="width:200px">
+            <option value="">All Tournaments</option>
+            ${tournaments.map((t) => `<option value="${esc(t.id)}" ${t.id === filterTourney ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
+          </select>
+          <button class="btn btn-sm ${filterMissing ? 'btn-cyan' : ''}" id="m-missing-toggle" type="button">Missing Stats Only</button>
+        </div>
+
+        <!-- Summary Strip (Computed purely from real entered data) -->
+        <div class="form-grid-4">
+          <div class="kpi-card">
+            <div class="kpi-top"><span>Matches</span></div>
+            <div class="kpi-val">${filtered.length}</div>
+            <div class="kpi-foot">${wins} win(s) recorded</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-top"><span>Avg Placement</span></div>
+            <div class="kpi-val">${avgPlace === '—' ? '—' : `#${avgPlace}`}</div>
+            <div class="kpi-foot">${withPlace.length} match(es) entered</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-top"><span>Avg Eliminations</span></div>
+            <div class="kpi-val">${avgElims}</div>
+            <div class="kpi-foot">${withElims.length} match(es) entered</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-top"><span>Avg Damage</span></div>
+            <div class="kpi-val">${avgDmg}</div>
+            <div class="kpi-foot">${withDmg.length} match(es) entered</div>
+          </div>
+        </div>
+
+        ${activeTab === 'library' ? `
+          <div class="card">
+            ${filtered.length === 0
+              ? emptyState({
+                  iconName: 'matches',
+                  title: matches.length === 0 ? 'Your match library is empty' : 'No matches match your filters',
+                  desc: matches.length === 0
+                    ? 'Start a session or import existing Fortnite replays to populate your library.'
+                    : 'Clear search or tournament filters to view all archived matches.',
+                  actionHtml: matches.length === 0
+                    ? `<button class="btn btn-primary btn-sm" id="m-empty-import" type="button">${icon('download', 14)}<span>Scan &amp; Import Replays</span></button>`
+                    : ''
+                })
+              : `<div class="table-wrap">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Game</th>
+                        <th>Session / Tourney</th>
+                        <th>Recorded</th>
+                        <th>Place</th>
+                        <th>Elims</th>
+                        <th>Dmg</th>
+                        <th>Dur</th>
+                        <th>Pts</th>
+                        <th>Clips</th>
+                        <th></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${filtered.map((m) => `
+                        <tr>
+                          <td>
+                            <div style="font-weight:700">${esc(m.label)}</div>
+                            <div style="font-size:11px;color:var(--text-muted)">${esc(m.dropSpot || m.mode || '—')}</div>
+                          </td>
+                          <td>
+                            <div>${esc(m.sessionName || '—')}</div>
+                            ${m.tournamentName ? `<div style="font-size:11px;color:var(--accent-cyan)">${esc(m.tournamentName)}</div>` : ''}
+                          </td>
+                          <td style="font-size:11.5px;color:var(--text-secondary)">${fmtDateTime(m.recordedAtUtc)}</td>
+                          <td class="mono">${m.placement ? `<span class="${m.placement === 1 ? 'badge badge-volt' : ''}">#${m.placement}</span>` : `<span class="badge badge-warn">Edit</span>`}</td>
+                          <td class="mono">${m.eliminations ?? '—'}</td>
+                          <td class="mono">${m.damageDealt ?? '—'}</td>
+                          <td class="mono" style="color:var(--text-secondary)">${fmtDuration(m.durationSeconds)}</td>
+                          <td class="mono" style="color:var(--accent-volt);font-weight:700">${m.tournamentId ? m.computedPoints : '—'}</td>
+                          <td class="mono" style="color:var(--text-secondary)">${m.clipCount || '—'}</td>
+                          <td style="text-align:right;white-space:nowrap">
+                            <button class="icon-btn m-edit" data-id="${esc(m.id)}" title="Edit stats">${icon('edit', 14)}</button>
+                            <button class="icon-btn m-reveal" data-path="${esc(m.archivedFilePath)}" title="Copy archived copy path">${icon('copy', 14)}</button>
+                            <button class="icon-btn m-del" data-id="${esc(m.id)}" title="Delete match record">${icon('trash', 14)}</button>
+                          </td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                </div>`}
+          </div>
+        ` : `
+          <div class="grid-12">
+            <div class="card col-span-6">
+              <div class="card-header">
+                <div class="card-title">${icon('matches', 15)}<span>Eliminations per Match</span></div>
+                <span class="badge">${withElims.length} data pts</span>
+              </div>
+              ${withElims.length === 0
+                ? emptyState({ iconName: 'edit', title: 'Enter eliminations to plot', desc: 'Edit matches in the library tab to record eliminations from encrypted replays.' })
+                : `<div class="chart-box"><canvas class="chart-canvas" id="chart-elims"></canvas></div>`}
+            </div>
+            <div class="card col-span-6">
+              <div class="card-header">
+                <div class="card-title">${icon('trophy', 15)}<span>Tournament Points Trend</span></div>
+              </div>
+              ${filtered.filter((m) => m.tournamentId && m.statsComplete).length === 0
+                ? emptyState({ iconName: 'trophy', title: 'No scored tournament games yet', desc: 'Link matches to a tournament and enter placement + eliminations.' })
+                : `<div class="chart-box"><canvas class="chart-canvas" id="chart-pts"></canvas></div>`}
+            </div>
+            <div class="card col-span-12">
+              <div class="card-header">
+                <div class="card-title">${icon('sessions', 15)}<span>Placement Distribution</span></div>
+                <span class="badge">${withPlace.length} match(es)</span>
+              </div>
+              ${withPlace.length === 0
+                ? emptyState({ iconName: 'edit', title: 'No placements entered yet', desc: 'Once you enter placements, your consistency buckets (Top 1, Top 5, Top 10, Top 25, 26+) appear here.' })
+                : `<div class="chart-box short"><canvas class="chart-canvas" id="chart-dist"></canvas></div>`}
+            </div>
+          </div>
+        `}
+      </div>
+    `;
+
+    root.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => { activeTab = btn.dataset.tab; render(); });
+    });
+    root.querySelector('#m-search')?.addEventListener('input', (e) => { search = e.target.value; render(); });
+    root.querySelector('#m-tourney-filter')?.addEventListener('change', (e) => { filterTourney = e.target.value; render(); });
+    root.querySelector('#m-missing-toggle')?.addEventListener('click', () => { filterMissing = !filterMissing; render(); });
+    root.querySelector('#m-import')?.addEventListener('click', () => ctx.navigate('sessions', { openImport: true }));
+    root.querySelector('#m-empty-import')?.addEventListener('click', () => ctx.navigate('sessions', { openImport: true }));
+    root.querySelector('#m-export')?.addEventListener('click', async () => {
+      const r = await invoke('matches:exportCsv');
+      if (r.ok) toast(`Exported ${r.count} matches to CSV.`, 'ok');
+    });
+
+    root.querySelectorAll('.m-edit').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const m = matches.find((x) => x.id === btn.dataset.id);
+        if (m) openEditMatchModal(m, tournaments, () => ctx.navigate('matches', { tab: activeTab, tournamentId: filterTourney }));
+      });
+    });
+
+    root.querySelectorAll('.m-reveal').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        await invoke('clipboard:copy', { text: btn.dataset.path || '' });
+        toast('Replay copy path copied to clipboard.', 'ok');
+      });
+    });
+
+    root.querySelectorAll('.m-del').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const m = matches.find((x) => x.id === btn.dataset.id);
+        if (!m) return;
+        openModal({
+          title: `Delete ${m.label}?`,
+          bodyHtml: `<p style="color:var(--text-secondary)">Removes this match entry from NEXUS. Your original Fortnite replay file is never deleted.</p>`,
+          footerHtml: `<button class="btn btn-ghost" id="md-no">Cancel</button><button class="btn btn-danger" id="md-yes">Delete Entry</button>`,
+          onMount: (el, close) => {
+            el.querySelector('#md-no').addEventListener('click', close);
+            el.querySelector('#md-yes').addEventListener('click', async () => {
+              await invoke('matches:delete', { id: m.id });
+              close();
+              toast('Match entry removed.', 'ok');
+              await ctx.refreshShellStatus();
+              ctx.navigate('matches', { tab: activeTab, tournamentId: filterTourney });
+            });
+          }
+        });
+      });
+    });
+
+    if (activeTab === 'analytics') {
+      const chronoElims = withElims.slice().reverse();
+      if (chronoElims.length > 0) {
+        drawBarChart(
+          root.querySelector('#chart-elims'),
+          chronoElims.map((m) => `G${m.gameNumber}`),
+          chronoElims.map((m) => m.eliminations),
+          accent2Color()
+        );
+      }
+      const scored = filtered.filter((m) => m.tournamentId && m.statsComplete).slice().reverse();
+      if (scored.length > 0) {
+        drawLineChart(
+          root.querySelector('#chart-pts'),
+          [{ color: accentColor(), fill: true, dots: true, values: scored.map((m) => m.computedPoints) }],
+          { labels: scored.map((m) => `G${m.gameNumber}`) }
+        );
+      }
+      if (withPlace.length > 0) {
+        const buckets = [
+          { label: 'Win #1', count: withPlace.filter((m) => m.placement === 1).length },
+          { label: 'Top 2–5', count: withPlace.filter((m) => m.placement >= 2 && m.placement <= 5).length },
+          { label: 'Top 6–10', count: withPlace.filter((m) => m.placement >= 6 && m.placement <= 10).length },
+          { label: 'Top 11–25', count: withPlace.filter((m) => m.placement >= 11 && m.placement <= 25).length },
+          { label: 'Top 26+', count: withPlace.filter((m) => m.placement > 25).length }
+        ];
+        drawBarChart(
+          root.querySelector('#chart-dist'),
+          buckets.map((b) => b.label),
+          buckets.map((b) => b.count),
+          accentColor()
+        );
+      }
+    }
+  };
+
+  render();
+}
+
+export function openEditMatchModal(match, tournaments, onSaved) {
+  openModal({
+    title: `Edit ${match.label}`,
+    size: 'wide',
+    bodyHtml: `
+      ${match.isEncrypted ? `
+        <div class="notice-bar warn">
+          ${icon('lock', 16)}
+          <span>This replay's internal match events are encrypted by Fortnite. Metadata (duration, date, size) was read automatically; enter your stats below.</span>
+        </div>
+      ` : ''}
+      <div class="form-grid-3">
+        <div class="field"><label class="field-label">Label</label><input class="input" id="em-label" value="${esc(match.label)}" /></div>
+        <div class="field"><label class="field-label">Mode</label><input class="input" id="em-mode" value="${esc(match.mode || '')}" placeholder="Ranked Solo" /></div>
+        <div class="field"><label class="field-label">Tournament</label>
+          <select class="select" id="em-tourney">
+            <option value="">None</option>
+            ${(tournaments || []).map((t) => `<option value="${esc(t.id)}" ${t.id === match.tournamentId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div class="form-grid-4">
+        <div class="field"><label class="field-label">Placement (#)</label><input class="input mono" type="number" min="1" max="100" id="em-place" value="${match.placement ?? ''}" placeholder="1–100" /></div>
+        <div class="field"><label class="field-label">Eliminations</label><input class="input mono" type="number" min="0" id="em-elims" value="${match.eliminations ?? ''}" placeholder="0" /></div>
+        <div class="field"><label class="field-label">Assists</label><input class="input mono" type="number" min="0" id="em-assists" value="${match.assists ?? ''}" placeholder="0" /></div>
+        <div class="field"><label class="field-label">Duration (sec)</label><input class="input mono" type="number" min="0" id="em-dur" value="${match.durationSeconds ?? ''}" placeholder="sec" /></div>
+      </div>
+      <div class="form-grid-3">
+        <div class="field"><label class="field-label">Damage Dealt</label><input class="input mono" type="number" min="0" id="em-dmgd" value="${match.damageDealt ?? ''}" /></div>
+        <div class="field"><label class="field-label">Damage Taken</label><input class="input mono" type="number" min="0" id="em-dmgt" value="${match.damageTaken ?? ''}" /></div>
+        <div class="field"><label class="field-label">Drop Spot</label><input class="input" id="em-drop" value="${esc(match.dropSpot || '')}" placeholder="e.g. Seaport City" /></div>
+      </div>
+      <div class="field"><label class="field-label">Tags (comma separated)</label><input class="input" id="em-tags" value="${esc(match.tags || '')}" placeholder="endgame, clutch, vod-review" /></div>
+      <div class="field"><label class="field-label">VOD Review Notes</label><textarea class="textarea" id="em-notes">${esc(match.notes || '')}</textarea></div>
+    `,
+    footerHtml: `<button class="btn btn-ghost" id="em-cancel" type="button">Cancel</button><button class="btn btn-primary" id="em-save" type="button">${icon('check', 14)}<span>Save Stats</span></button>`,
+    onMount: (el, close) => {
+      const numOrNull = (sel) => {
+        const v = el.querySelector(sel).value.trim();
+        return v === '' ? null : Number(v);
+      };
+      el.querySelector('#em-cancel').addEventListener('click', close);
+      el.querySelector('#em-save').addEventListener('click', async () => {
+        try {
+          await invoke('matches:update', {
+            id: match.id,
+            label: el.querySelector('#em-label').value.trim() || match.label,
+            mode: el.querySelector('#em-mode').value.trim(),
+            tournamentId: el.querySelector('#em-tourney').value || null,
+            placement: numOrNull('#em-place'),
+            eliminations: numOrNull('#em-elims'),
+            assists: numOrNull('#em-assists'),
+            durationSeconds: numOrNull('#em-dur'),
+            damageDealt: numOrNull('#em-dmgd'),
+            damageTaken: numOrNull('#em-dmgt'),
+            dropSpot: el.querySelector('#em-drop').value.trim(),
+            tags: el.querySelector('#em-tags').value.trim(),
+            notes: el.querySelector('#em-notes').value.trim()
+          });
+          close();
+          toast(`Saved stats for ${match.label}.`, 'ok');
+          if (onSaved) onSaved();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      });
+    }
+  });
+}

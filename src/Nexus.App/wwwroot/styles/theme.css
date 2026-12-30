@@ -1,0 +1,149 @@
+:root {
+  /* Dynamic customization tokens — overridden live by js/customization.js */
+  --accent: #C8F135;
+  --accent-contrast: #090B0E;
+  --accent-hover: #D5FF47;
+  --hero-bg: linear-gradient(155deg, #151B24, #090B0E);
+  --accent-dim: rgba(200, 241, 53, 0.13);
+  --accent-border: rgba(200, 241, 53, 0.34);
+  --accent-2: #22D3EE;
+  --accent-volt: var(--accent);
+  --accent-volt-dim: var(--accent-dim);
+  --accent-volt-border: var(--accent-border);
+  --accent-cyan: var(--accent-2);
+  --accent-cyan-dim: rgba(34, 211, 238, 0.12);
+  --accent-cyan-border: rgba(34, 211, 238, 0.3);
+
+  --bg-base: #090B0E;
+  --bg-elevated: #0D1116;
+  --bg-surface: #12171F;
+  --bg-surface-2: #161C26;
+  --bg-hover: #1B2330;
+  --bg-active: #202938;
+
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-default: rgba(255, 255, 255, 0.09);
+  --border-strong: #273244;
+
+  --text-primary: #F1F5F9;
+  --text-secondary: #9BA7B8;
+  --text-muted: #657285;
+  --text-dim: #465264;
+
+  --ok: #34D399;
+  --ok-dim: rgba(52, 211, 153, 0.13);
+  --warn: #F59E0B;
+  --warn-dim: rgba(245, 158, 11, 0.13);
+  --danger: #FB7185;
+  --danger-dim: rgba(251, 113, 133, 0.14);
+  --danger-border: rgba(251, 113, 133, 0.36);
+
+  --font-display: "Bahnschrift", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Mono", "Cascadia Code", "Consolas", ui-monospace, monospace;
+  --font-scale: 1;
+
+  --corner-radius: 11px;
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius-md: 11px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+
+  --density-pad: 16px;
+  --density-gap: 16px;
+  --nav-pad: 8.5px;
+  --anim: 0.14s;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --shadow-card: 0 1px 0 rgba(255,255,255,0.03) inset, 0 8px 24px rgba(0,0,0,0.28);
+  --shadow-modal: 0 24px 64px rgba(0,0,0,0.62), 0 0 0 1px var(--border-strong);
+
+  --sidebar-w: 232px;
+  --topbar-h: 62px;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: calc(13.5px * var(--font-scale));
+  line-height: 1.48;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+input, textarea, select, .selectable {
+  user-select: text;
+}
+
+h1, h2, h3, h4, p {
+  margin: 0;
+}
+
+button, input, select, textarea {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255,255,255,0.1);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255,255,255,0.18);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+html[data-theme-light="1"] ::-webkit-scrollbar-thumb {
+  background: rgba(0,0,0,0.18);
+  background-clip: padding-box;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.app-shell {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  background:
+    radial-gradient(900px 420px at 78% -10%, var(--accent-cyan-dim), transparent 65%),
+    radial-gradient(640px 340px at 18% -12%, var(--accent-dim), transparent 62%),
+    var(--bg-base);
+}
+
+.app-shell.has-bg-image {
+  background: radial-gradient(900px 420px at 78% -10%, var(--accent-dim), transparent 70%), transparent;
+}

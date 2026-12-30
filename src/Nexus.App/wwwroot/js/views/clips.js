@@ -1,0 +1,209 @@
+import { invoke } from '../bridge.js';
+import { icon } from '../icons.js';
+import { esc, fmtBytes, fmtDateTime, emptyState, openModal, toast } from '../ui.js';
+
+export async function renderClips(root, ctx) {
+  let [clips, matches] = await Promise.all([
+    invoke('clips:list'),
+    invoke('matches:list')
+  ]);
+
+  let folderFilter = 'ALL';
+  let search = '';
+  let favOnly = false;
+
+  const render = () => {
+    const groups = Array.from(new Set(clips.map((c) => c.folderGroup))).sort();
+    const filtered = clips.filter((c) => {
+      if (folderFilter !== 'ALL' && c.folderGroup !== folderFilter) return false;
+      if (favOnly && !c.isFavorite) return false;
+      if (search) {
+        const q = search.toLowerCase();
+        if (!`${c.fileName} ${c.folderGroup} ${c.tags} ${c.matchLabel || ''}`.toLowerCase().includes(q)) return false;
+      }
+      return true;
+    });
+    const suggestedCount = clips.filter((c) => !c.matchId && c.suggestedMatchId).length;
+
+    root.innerHTML = `
+      <div class="stack-16">
+        <div class="row-between" style="flex-wrap:wrap;gap:12px">
+          <div class="row-wrap">
+            <span class="stat-chip">Total <strong>${clips.length}</strong></span>
+            <span class="stat-chip">Linked <strong>${clips.filter((c) => c.matchId).length}</strong></span>
+            ${suggestedCount > 0 ? `<span class="stat-chip" style="color:var(--accent-cyan)">Suggested links <strong>${suggestedCount}</strong></span>` : ''}
+          </div>
+          <div class="row-wrap">
+            ${suggestedCount > 0 ? `<button class="btn btn-sm btn-cyan" id="cl-autolink" type="button">${icon('link', 14)}<span>Auto-Link (${suggestedCount})</span></button>` : ''}
+            <button class="btn btn-sm" id="cl-rescan" type="button">${icon('refresh', 14)}<span>Rescan Folders</span></button>
+          </div>
+        </div>
+
+        <div class="row-wrap" style="gap:10px">
+          <input class="input" id="cl-search" value="${esc(search)}" placeholder="Search clip filename, tag, or match…" style="max-width:300px" />
+          <select class="select" id="cl-folder" style="width:190px">
+            <option value="ALL" ${folderFilter === 'ALL' ? 'selected' : ''}>All Folders (${clips.length})</option>
+            ${groups.map((g) => `<option value="${esc(g)}" ${folderFilter === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}
+          </select>
+          <button class="btn btn-sm ${favOnly ? 'btn-cyan' : ''}" id="cl-fav" type="button">${icon('star', 13)}<span>Favorites</span></button>
+        </div>
+
+        ${filtered.length === 0
+          ? emptyState({
+              iconName: 'clips',
+              title: clips.length === 0 ? 'No video clips indexed yet' : 'No clips match your filters',
+              desc: 'Click Rescan Folders to index .mp4/.mkv/.mov files from your Rewind folder (and any extra folders configured in Settings).',
+              actionHtml: `<button class="btn btn-primary btn-sm" id="cl-empty-scan" type="button">${icon('refresh', 14)}<span>Scan Rewind Folder</span></button>`
+            })
+          : `<div class="clips-grid">
+              ${filtered.map((c) => `
+                <article class="clip-card">
+                  <div class="clip-thumb cl-play" data-id="${esc(c.id)}">
+                    <div class="clip-thumb-top">
+                      <span class="badge">${esc(c.folderGroup)}</span>
+                      ${c.isFavorite ? `<span class="badge badge-volt">${icon('star', 10)}</span>` : ''}
+                    </div>
+                    <div class="clip-play-btn">${icon('play', 18)}</div>
+                    <div class="clip-thumb-bottom">${fmtBytes(c.fileSizeBytes)}</div>
+                  </div>
+                  <div class="clip-body">
+                    <div class="clip-name" title="${esc(c.fileName)}">${esc(c.fileName)}</div>
+                    <div style="font-size:11px;color:var(--text-muted)">${fmtDateTime(c.modifiedAtUtc)}</div>
+                    <div class="row-between" style="margin-top:2px">
+                      ${c.matchLabel
+                        ? `<span class="badge badge-cyan">${icon('link', 10)} ${esc(c.matchLabel)}</span>`
+                        : c.suggestedMatchLabel
+                          ? `<button class="btn btn-xs btn-cyan cl-accept-link" data-id="${esc(c.id)}" type="button">${icon('link', 11)} Link ${esc(c.suggestedMatchLabel.split(' · ')[0])}</button>`
+                          : `<span class="badge">Unlinked</span>`}
+                      <div class="row" style="gap:2px">
+                        <button class="icon-btn cl-reveal" data-path="${esc(c.filePath)}" title="Copy clip path" style="width:26px;height:26px">${icon('copy', 13)}</button>
+                        <button class="icon-btn cl-manage" data-id="${esc(c.id)}" title="Link match & edit details" style="width:26px;height:26px">${icon('edit', 13)}</button>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              `).join('')}
+            </div>`}
+      </div>
+    `;
+
+    root.querySelector('#cl-search')?.addEventListener('input', (e) => { search = e.target.value; render(); });
+    root.querySelector('#cl-folder')?.addEventListener('change', (e) => { folderFilter = e.target.value; render(); });
+    root.querySelector('#cl-fav')?.addEventListener('click', () => { favOnly = !favOnly; render(); });
+
+    const doScan = async () => {
+      clips = await invoke('clips:scan');
+      toast(`Indexed ${clips.length} clip(s).`, 'ok');
+      await ctx.refreshShellStatus();
+      render();
+    };
+    root.querySelector('#cl-rescan')?.addEventListener('click', doScan);
+    root.querySelector('#cl-empty-scan')?.addEventListener('click', doScan);
+
+    root.querySelector('#cl-autolink')?.addEventListener('click', async () => {
+      const r = await invoke('clips:autoLink');
+      toast(`Linked ${r.linkedCount} clip(s) by matching timestamps.`, 'ok');
+      clips = await invoke('clips:list');
+      render();
+    });
+
+    root.querySelectorAll('.cl-accept-link').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const c = clips.find((x) => x.id === btn.dataset.id);
+        if (!c || !c.suggestedMatchId) return;
+        await invoke('clips:update', {
+          id: c.id,
+          matchId: c.suggestedMatchId,
+          isFavorite: c.isFavorite,
+          tags: c.tags,
+          notes: c.notes
+        });
+        toast(`Linked clip to ${c.suggestedMatchLabel}.`, 'ok');
+        clips = await invoke('clips:list');
+        render();
+      });
+    });
+
+    root.querySelectorAll('.cl-play').forEach((el) => {
+      el.addEventListener('click', () => {
+        const c = clips.find((x) => x.id === el.dataset.id);
+        if (c) openClipPlayerModal(c, matches, async () => { clips = await invoke('clips:list'); render(); });
+      });
+    });
+
+    root.querySelectorAll('.cl-manage').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const c = clips.find((x) => x.id === btn.dataset.id);
+        if (c) openClipPlayerModal(c, matches, async () => { clips = await invoke('clips:list'); render(); });
+      });
+    });
+
+    root.querySelectorAll('.cl-reveal').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        await invoke('clipboard:copy', { text: btn.dataset.path || '' });
+        toast('Clip path copied to clipboard.', 'ok');
+      });
+    });
+  };
+
+  render();
+}
+
+export function openClipPlayerModal(clip, matches, onUpdated) {
+  openModal({
+    title: clip.fileName,
+    size: 'video',
+    bodyHtml: `
+      <video class="video-player" controls preload="metadata" src="${esc(clip.mediaUrl)}"></video>
+      <div class="row-between" style="flex-wrap:wrap;gap:8px;font-size:12px;color:var(--text-muted)">
+        <span class="mono">${esc(clip.folderGroup)} · ${fmtBytes(clip.fileSizeBytes)} · ${fmtDateTime(clip.modifiedAtUtc)}</span>
+        <div class="row-wrap">
+          <button class="btn btn-xs" id="cp-copy" type="button">${icon('copy', 12)}<span>Copy Clip Path</span></button>
+        </div>
+      </div>
+      <div class="form-grid-2">
+        <div class="field">
+          <label class="field-label">Linked Match</label>
+          <select class="select" id="cp-match">
+            <option value="">Unlinked</option>
+            ${(matches || []).map((m) => `<option value="${esc(m.id)}" ${m.id === clip.matchId ? 'selected' : ''}>${esc(m.label)}${m.sessionName ? ` · ${esc(m.sessionName)}` : ''}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field">
+          <label class="field-label">Tags</label>
+          <input class="input" id="cp-tags" value="${esc(clip.tags || '')}" placeholder="1v2, headshot, endgame" />
+        </div>
+      </div>
+      <div class="row-between">
+        <label class="row" style="cursor:pointer;font-size:12.5px">
+          <input type="checkbox" id="cp-fav" ${clip.isFavorite ? 'checked' : ''} />
+          <span>Mark as Favorite</span>
+        </label>
+      </div>
+      <div class="field">
+        <label class="field-label">Notes</label>
+        <textarea class="textarea" id="cp-notes" style="min-height:54px">${esc(clip.notes || '')}</textarea>
+      </div>
+    `,
+    footerHtml: `<button class="btn btn-ghost" id="cp-cancel" type="button">Close</button><button class="btn btn-primary" id="cp-save" type="button">${icon('check', 14)}<span>Save Metadata</span></button>`,
+    onMount: (el, close) => {
+      el.querySelector('#cp-cancel').addEventListener('click', close);
+      el.querySelector('#cp-copy').addEventListener('click', async () => {
+        await invoke('clipboard:copy', { text: clip.filePath || '' });
+        toast('Clip path copied to clipboard.', 'ok');
+      });
+      el.querySelector('#cp-save').addEventListener('click', async () => {
+        await invoke('clips:update', {
+          id: clip.id,
+          matchId: el.querySelector('#cp-match').value || null,
+          isFavorite: el.querySelector('#cp-fav').checked,
+          tags: el.querySelector('#cp-tags').value.trim(),
+          notes: el.querySelector('#cp-notes').value.trim()
+        });
+        toast('Clip updated.', 'ok');
+        close();
+        if (onUpdated) onUpdated();
+      });
+    }
+  });
+}

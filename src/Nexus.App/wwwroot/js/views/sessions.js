@@ -1,0 +1,347 @@
+import { invoke, on } from '../bridge.js';
+import { icon } from '../icons.js';
+import { esc, fmtBytes, fmtDuration, fmtDateTime, fmtElapsed, emptyState, openModal, toast } from '../ui.js';
+
+export async function renderSessions(root, ctx, options = {}) {
+  const [sessions, tournaments, dash] = await Promise.all([
+    invoke('sessions:list'),
+    invoke('tournaments:list'),
+    invoke('dashboard:get')
+  ]);
+
+  const active = dash.activeSession;
+  const watcher = dash.watcher;
+  let selectedId = options.selectedId || active?.id || sessions[0]?.id || null;
+  let detail = null;
+  if (selectedId) {
+    detail = await invoke('sessions:get', { id: selectedId });
+  }
+
+  root.innerHTML = `
+    <div class="stack-16">
+      <!-- Top Control Bar -->
+      <section class="card ${active ? 'hero-card session-active' : ''}" style="padding:18px 20px">
+        <div class="row-between" style="flex-wrap:wrap;gap:14px">
+          <div class="stack-8">
+            <div class="row-wrap">
+              ${active
+                ? `<span class="badge badge-volt"><span class="status-dot live" style="width:6px;height:6px"></span> WATCHING LIVE</span>
+                   <span class="mono" style="font-size:12px;color:var(--text-secondary)" id="ses-timer">${fmtElapsed(active.startedAtUtc)}</span>`
+                : `<span class="badge">WATCHER STANDBY</span>`}
+              <span class="badge ${watcher.sourceFolderExists ? 'badge-ok' : 'badge-warn'}">${watcher.sourceFolderExists ? `${watcher.sourceReplayCount} replay files found` : 'Folder missing'}</span>
+            </div>
+            <div style="font-size:12px;color:var(--text-muted)" class="mono">Source (read-only): ${esc(watcher.sourceFolder)}</div>
+            ${watcher.lastError ? `<div style="font-size:12px;color:var(--warn)">${esc(watcher.lastError)}</div>` : ''}
+          </div>
+          <div class="row-wrap">
+            <button class="btn" id="ses-import-btn" type="button">${icon('download', 15)}<span>Scan &amp; Import Replays</span></button>
+            ${active
+              ? `<button class="btn btn-danger" id="ses-stop-btn" type="button">${icon('stop', 15)}<span>Stop Session</span></button>`
+              : `<button class="btn btn-primary" id="ses-start-btn" type="button">${icon('play', 15)}<span>Start Session</span></button>`}
+          </div>
+        </div>
+      </section>
+
+      <section class="grid-12">
+        <!-- Session List -->
+        <div class="card col-span-4">
+          <div class="card-header">
+            <div class="card-title">${icon('sessions', 15)}<span>Sessions (${sessions.length})</span></div>
+          </div>
+          ${sessions.length === 0
+            ? emptyState({
+                iconName: 'sessions',
+                title: 'No sessions recorded',
+                desc: 'Start a session before queuing up, or import existing replays.'
+              })
+            : `<div class="stack-8">
+                ${sessions.map((s) => `
+                  <button class="inline-list-row ses-pick" type="button" data-id="${esc(s.id)}"
+                    style="width:100%;text-align:left;cursor:pointer;${s.id === selectedId ? 'border-color:var(--accent-volt-border);background:var(--bg-surface-2)' : ''}">
+                    <div style="min-width:0">
+                      <div class="row" style="gap:7px">
+                        <span style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(s.name)}</span>
+                        ${s.status === 'active' ? `<span class="badge badge-volt">LIVE</span>` : ''}
+                      </div>
+                      <div style="font-size:11px;color:var(--text-muted)">${fmtDateTime(s.startedAtUtc)} · ${esc(s.mode || '—')}</div>
+                    </div>
+                    <span class="badge">${s.matchCount}</span>
+                  </button>
+                `).join('')}
+              </div>`}
+        </div>
+
+        <!-- Selected Session Detail -->
+        <div class="card col-span-8">
+          ${!detail
+            ? emptyState({
+                iconName: 'folder',
+                title: 'Select or start a session',
+                desc: 'Archived games will appear here in order as Game 1, Game 2, … with read-only metadata and editable stats.'
+              })
+            : `
+              <div class="card-header" style="align-items:flex-start">
+                <div>
+                  <div class="row" style="gap:8px">
+                    <h3 style="font-family:var(--font-display);font-size:18px;font-weight:700">${esc(detail.session.name)}</h3>
+                    ${detail.session.status === 'active' ? `<span class="badge badge-volt">ACTIVE</span>` : `<span class="badge">COMPLETED</span>`}
+                  </div>
+                  <div class="card-sub">${fmtDateTime(detail.session.startedAtUtc)} · ${esc(detail.session.mode || 'No mode')} ${detail.session.tournamentName ? `· ${esc(detail.session.tournamentName)}` : ''}</div>
+                </div>
+                <div class="row-wrap">
+                  <button class="btn btn-sm" id="ses-open-archive" type="button">${icon('copy', 14)}<span>Copy Archive Path</span></button>
+                  <button class="btn btn-sm" id="ses-edit-btn" type="button">${icon('edit', 14)}<span>Edit</span></button>
+                  <button class="btn btn-sm btn-danger" id="ses-delete-btn" type="button">${icon('trash', 14)}</button>
+                </div>
+              </div>
+
+              <div class="row-wrap" style="margin-bottom:14px">
+                <span class="stat-chip">Games <strong>${detail.matches.length}</strong></span>
+                <span class="stat-chip">Elims <strong>${detail.session.totalElims}</strong></span>
+                <span class="stat-chip">Wins <strong>${detail.session.wins}</strong></span>
+                ${detail.session.tournamentId ? `<span class="stat-chip" style="color:var(--accent-volt)">Points <strong>${detail.session.totalPoints}</strong></span>` : ''}
+              </div>
+
+              ${detail.session.notes ? `<div class="notice-bar" style="margin-bottom:14px">${icon('info', 15)}<span>${esc(detail.session.notes)}</span></div>` : ''}
+
+              ${detail.matches.length === 0
+                ? emptyState({
+                    iconName: 'shield',
+                    title: 'Waiting for finished replays…',
+                    desc: 'NEXUS copies each new completed Fortnite .replay into this session folder automatically as Game 1, Game 2, … Or import existing replays now.',
+                    actionHtml: `<button class="btn btn-sm" id="ses-empty-import" type="button">${icon('download', 14)}<span>Import Existing Replays</span></button>`
+                  })
+                : `<div class="table-wrap">
+                    <table class="data-table">
+                      <thead>
+                        <tr>
+                          <th>Game</th>
+                          <th>Recorded</th>
+                          <th>Duration</th>
+                          <th>Place</th>
+                          <th>Elims</th>
+                          <th>Dmg</th>
+                          <th>Size</th>
+                          <th></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        ${[...detail.matches].sort((a, b) => a.gameNumber - b.gameNumber).map((m) => `
+                          <tr>
+                            <td>
+                              <div class="row" style="gap:6px">
+                                <span style="font-weight:700">${esc(m.label)}</span>
+                                ${m.isEncrypted ? `<span class="badge" title="Encrypted replay internals — fill stats manually">${icon('lock', 10)} Enc</span>` : ''}
+                              </div>
+                              <div class="mono" style="font-size:10.5px;color:var(--text-muted)">${esc(m.originalFileName)}</div>
+                            </td>
+                            <td style="font-size:12px;color:var(--text-secondary)">${fmtDateTime(m.recordedAtUtc)}</td>
+                            <td class="mono">${fmtDuration(m.durationSeconds)}</td>
+                            <td class="mono">${m.placement ? `#${m.placement}` : `<span class="badge badge-warn">Missing</span>`}</td>
+                            <td class="mono">${m.eliminations !== null && m.eliminations !== undefined ? m.eliminations : '—'}</td>
+                            <td class="mono">${m.damageDealt !== null && m.damageDealt !== undefined ? m.damageDealt : '—'}</td>
+                            <td class="mono" style="color:var(--text-muted)">${fmtBytes(m.fileSizeBytes)}</td>
+                            <td style="text-align:right;white-space:nowrap">
+                              <button class="icon-btn ses-edit-match" data-id="${esc(m.id)}" title="Edit stats">${icon('edit', 14)}</button>
+                              <button class="icon-btn ses-reveal-match" data-path="${esc(m.archivedFilePath)}" title="Copy archived copy path">${icon('copy', 14)}</button>
+                            </td>
+                          </tr>
+                        `).join('')}
+                      </tbody>
+                    </table>
+                  </div>`}
+            `}
+        </div>
+      </section>
+    </div>
+  `;
+
+  root.querySelector('#ses-start-btn')?.addEventListener('click', () => ctx.openStartSessionModal((s) => ctx.navigate('sessions', { selectedId: s.id })));
+  root.querySelector('#ses-stop-btn')?.addEventListener('click', async () => {
+    await invoke('sessions:stop');
+    toast('Session stopped.', 'ok');
+    await ctx.refreshShellStatus();
+    ctx.navigate('sessions', { selectedId });
+  });
+
+  const openImport = () => openImportReplaysModal(sessions, selectedId, () => {
+    ctx.refreshShellStatus();
+    ctx.navigate('sessions', { selectedId });
+  });
+  root.querySelector('#ses-import-btn')?.addEventListener('click', openImport);
+  root.querySelector('#ses-empty-import')?.addEventListener('click', openImport);
+
+  root.querySelectorAll('.ses-pick').forEach((btn) => {
+    btn.addEventListener('click', () => ctx.navigate('sessions', { selectedId: btn.dataset.id }));
+  });
+
+  if (detail) {
+    root.querySelector('#ses-open-archive')?.addEventListener('click', async () => {
+      await invoke('clipboard:copy', { text: detail.session.archivePath || '' });
+      toast('Archive folder path copied to clipboard.', 'ok');
+    });
+
+    root.querySelector('#ses-edit-btn')?.addEventListener('click', () => {
+      openModal({
+        title: 'Edit Session',
+        bodyHtml: `
+          <div class="field"><label class="field-label">Name</label><input class="input" id="es-name" value="${esc(detail.session.name)}" /></div>
+          <div class="form-grid-2">
+            <div class="field"><label class="field-label">Mode</label><input class="input" id="es-mode" value="${esc(detail.session.mode)}" /></div>
+            <div class="field"><label class="field-label">Tournament</label>
+              <select class="select" id="es-tourney">
+                <option value="">None</option>
+                ${tournaments.map((t) => `<option value="${esc(t.id)}" ${t.id === detail.session.tournamentId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          <div class="field"><label class="field-label">Notes</label><textarea class="textarea" id="es-notes">${esc(detail.session.notes)}</textarea></div>
+        `,
+        footerHtml: `<button class="btn btn-ghost" id="es-cancel">Cancel</button><button class="btn btn-primary" id="es-save">Save Changes</button>`,
+        onMount: (el, close) => {
+          el.querySelector('#es-cancel').addEventListener('click', close);
+          el.querySelector('#es-save').addEventListener('click', async () => {
+            await invoke('sessions:update', {
+              id: detail.session.id,
+              name: el.querySelector('#es-name').value.trim(),
+              mode: el.querySelector('#es-mode').value.trim(),
+              tournamentId: el.querySelector('#es-tourney').value || null,
+              notes: el.querySelector('#es-notes').value.trim()
+            });
+            close();
+            toast('Session updated.', 'ok');
+            ctx.refreshShellStatus();
+            ctx.navigate('sessions', { selectedId: detail.session.id });
+          });
+        }
+      });
+    });
+
+    root.querySelector('#ses-delete-btn')?.addEventListener('click', async () => {
+      openModal({
+        title: 'Delete Session?',
+        bodyHtml: `<p style="color:var(--text-secondary)">This removes the session record from NEXUS. Archived copy files on disk and original Fortnite replays will <strong>not</strong> be deleted.</p>`,
+        footerHtml: `<button class="btn btn-ghost" id="ds-cancel">Cancel</button><button class="btn btn-danger" id="ds-confirm">Delete Session</button>`,
+        onMount: (el, close) => {
+          el.querySelector('#ds-cancel').addEventListener('click', close);
+          el.querySelector('#ds-confirm').addEventListener('click', async () => {
+            await invoke('sessions:delete', { id: detail.session.id });
+            close();
+            toast('Session removed from library.', 'ok');
+            await ctx.refreshShellStatus();
+            ctx.navigate('sessions');
+          });
+        }
+      });
+    });
+
+    root.querySelectorAll('.ses-edit-match').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const m = detail.matches.find((x) => x.id === btn.dataset.id);
+        if (m) ctx.openEditMatchModal(m, tournaments, () => ctx.navigate('sessions', { selectedId: detail.session.id }));
+      });
+    });
+
+    root.querySelectorAll('.ses-reveal-match').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        await invoke('clipboard:copy', { text: btn.dataset.path || '' });
+        toast('Archived copy path copied to clipboard.', 'ok');
+      });
+    });
+  }
+
+  if (options.openImport) openImport();
+
+  const unsub = on('replay:archived', () => ctx.navigate('sessions', { selectedId }));
+  const timer = setInterval(() => {
+    const el = root.querySelector('#ses-timer');
+    if (el && active) el.textContent = fmtElapsed(active.startedAtUtc);
+  }, 1000);
+
+  return () => {
+    unsub();
+    clearInterval(timer);
+  };
+}
+
+async function openImportReplaysModal(sessions, defaultSessionId, onDone) {
+  let candidates = [];
+  try {
+    candidates = await invoke('sessions:scanCandidates', { limit: 40 });
+  } catch (err) {
+    toast(err.message, 'error');
+    return;
+  }
+
+  openModal({
+    title: 'Scan & Import Existing Replays (Read-Only Copy)',
+    size: 'wide',
+    bodyHtml: `
+      <div class="notice-bar">
+        ${icon('shield', 16)}
+        <span>Originals stay completely untouched in your Fortnite Demos folder. Selected replays are copied as <strong>Game 1, Game 2, …</strong></span>
+      </div>
+      <div class="field">
+        <label class="field-label">Target Session</label>
+        <select class="select" id="imp-session">
+          <option value="">Create new imported session automatically</option>
+          ${sessions.map((s) => `<option value="${esc(s.id)}" ${s.id === defaultSessionId ? 'selected' : ''}>${esc(s.name)} (${s.matchCount} games)</option>`).join('')}
+        </select>
+      </div>
+      ${candidates.length === 0
+        ? `<div style="padding:20px;text-align:center;color:var(--text-muted)">No .replay files found in your configured Demos folder.</div>`
+        : `<div class="row-between">
+            <span style="font-size:12px;color:var(--text-muted)">${candidates.length} most recent replay(s)</span>
+            <button class="btn btn-xs" id="imp-select-new" type="button">Select All Unarchived</button>
+          </div>
+          <div class="table-wrap" style="max-height:340px;overflow-y:auto">
+            <table class="data-table">
+              <thead><tr><th></th><th>File</th><th>Recorded</th><th>Duration</th><th>Size</th><th>Status</th></tr></thead>
+              <tbody>
+                ${candidates.map((c, idx) => `
+                  <tr>
+                    <td><input type="checkbox" class="imp-cb" data-idx="${idx}" ${c.alreadyArchived ? 'disabled' : ''} /></td>
+                    <td class="mono" style="font-size:11.5px">${esc(c.fileName)}</td>
+                    <td style="font-size:11.5px;color:var(--text-secondary)">${fmtDateTime(c.recordedAtUtc)}</td>
+                    <td class="mono">${fmtDuration(c.durationSeconds)}</td>
+                    <td class="mono" style="color:var(--text-muted)">${fmtBytes(c.fileSizeBytes)}</td>
+                    <td>${c.alreadyArchived
+                      ? `<span class="badge badge-ok">Archived</span>`
+                      : c.isLive ? `<span class="badge badge-warn">In Progress</span>`
+                      : `<span class="badge">Available</span>`}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>`}
+    `,
+    footerHtml: `
+      <button class="btn btn-ghost" id="imp-cancel" type="button">Cancel</button>
+      <button class="btn btn-primary" id="imp-submit" type="button">${icon('download', 14)}<span>Copy Selected to NEXUS</span></button>
+    `,
+    onMount: (el, close) => {
+      el.querySelector('#imp-cancel').addEventListener('click', close);
+      el.querySelector('#imp-select-new')?.addEventListener('click', () => {
+        el.querySelectorAll('.imp-cb:not(:disabled)').forEach((cb) => { cb.checked = true; });
+      });
+      el.querySelector('#imp-submit').addEventListener('click', async () => {
+        const picked = Array.from(el.querySelectorAll('.imp-cb:checked'))
+          .map((cb) => candidates[Number(cb.dataset.idx)]?.filePath)
+          .filter(Boolean);
+        if (picked.length === 0) {
+          toast('Select at least one replay to import.', 'warn');
+          return;
+        }
+        const sessionId = el.querySelector('#imp-session').value || null;
+        try {
+          const res = await invoke('sessions:importReplays', { filePaths: picked, sessionId });
+          close();
+          toast(`Copied ${res.importedCount} replay(s) safely into NEXUS.`, 'ok');
+          if (onDone) onDone();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      });
+    }
+  });
+}

@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NEXUS</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpolygon points='16,2 30,16 16,30 2,16' fill='%23090B0E' stroke='%23C8F135' stroke-width='2.4'/%3E%3Cpolygon points='16,9 23,16 16,23 9,16' fill='%23C8F135'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="styles/theme.css" />
+  <link rel="stylesheet" href="styles/components.css" />
+  <link rel="stylesheet" href="styles/customization.css" />
+</head>
+<body>
+  <div id="ambient-bg" class="ambient-bg" aria-hidden="true"></div>
+  <div id="ambient-dim" class="ambient-dim" aria-hidden="true"></div>
+
+  <div id="app" class="app-shell">
+    <!-- Left Navigation Rail -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 28 28" width="22" height="22">
+            <polygon points="14,1.5 26.5,14 14,26.5 1.5,14" fill="var(--accent-dim)" stroke="var(--accent)" stroke-width="1.8" />
+            <polygon points="14,7.5 20.5,14 14,20.5 7.5,14" fill="var(--accent)" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-name">NEXUS</span>
+          <span class="brand-sub">COMMAND CENTER</span>
+        </div>
+        <button id="sidebar-collapse-btn" class="icon-btn sidebar-collapse-btn" type="button" title="Collapse sidebar" aria-label="Collapse sidebar"></button>
+      </div>
+
+      <nav id="sidebar-nav" class="sidebar-nav" aria-label="Main navigation"></nav>
+
+      <div class="sidebar-footer">
+        <button id="cmd-palette-trigger" class="cmd-trigger" type="button" title="Command Palette (Ctrl+K)">
+          <span class="cmd-trigger-left" id="cmd-trigger-label"></span>
+          <kbd>Ctrl K</kbd>
+        </button>
+
+        <div id="sidebar-status-card" class="status-card">
+          <div class="status-row">
+            <span class="status-dot idle" id="sb-session-dot"></span>
+            <span class="status-label" id="sb-session-label">No Active Session</span>
+          </div>
+          <div class="status-meta" id="sb-session-meta">Ready to archive replays</div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 id="page-title" class="page-title">Dashboard</h1>
+          <span id="page-subtitle" class="page-subtitle">Overview &amp; replay command deck</span>
+        </div>
+
+        <div class="topbar-right">
+          <div class="telemetry-pills" id="topbar-telemetry">
+            <button class="pill" data-nav="monitor" type="button" title="Open System Monitor">
+              <span class="pill-key">CPU</span>
+              <span class="pill-val" id="tb-cpu">—</span>
+            </button>
+            <button class="pill" data-nav="monitor" type="button" title="Open System Monitor">
+              <span class="pill-key">RAM</span>
+              <span class="pill-val" id="tb-ram">—</span>
+            </button>
+          </div>
+          <button id="topbar-session-btn" class="btn btn-primary btn-sm" type="button"></button>
+        </div>
+      </header>
+
+      <main id="view-root" class="view-root" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <!-- Modal Layer -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div id="modal-container" class="modal-card"></div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
