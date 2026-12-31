@@ -74,7 +74,7 @@
                                    FontFamily="Segoe UI Variable Display, Bahnschrift, Segoe UI"
                                    FontSize="19"
                                    FontWeight="Bold" />
-                        <TextBlock Text="NEXUS keeps running in the system tray and is not fully closed."
+                        <TextBlock Text="NEXUS keeps running in the system tray and is not fully closed. Press Esc to cancel."
                                    Foreground="#A9B6C8"
                                    FontSize="13"
                                    TextWrapping="Wrap"
@@ -86,6 +86,17 @@
                                   FontSize="12.5"
                                   Margin="0,18,0,0" />
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,24,0,0">
+                            <Button x:Name="CloseCancelButton"
+                                    Content="Cancel"
+                                    Click="CloseCancel_Click"
+                                    Foreground="#C7D2E0"
+                                    Background="Transparent"
+                                    BorderBrush="#2A3444"
+                                    BorderThickness="1"
+                                    Padding="16,9"
+                                    FontSize="12.5"
+                                    Cursor="Hand"
+                                    Margin="0,0,10,0" />
                             <Button x:Name="CloseQuitButton"
                                     Content="Quit NEXUS"
                                     Click="CloseQuit_Click"

@@ -417,7 +417,7 @@ export async function renderTracker(root, ctx) {
         'Start Fortnite normally. Nothing else is needed.',
         'NEXUS watches your Fortnite Demos folder read-only and copies each new finished replay into the active session.',
         'Every copy is parsed in a separate worker process with a timeout and an EventsOnly fallback. A failed parse keeps the match with N/A stats.',
-        'Stats saved per match: eliminations, assists, damage, placement, win. Deaths are not in replays (N/A).'
+        'Stats saved per match: eliminations, deaths, assists, damage, placement, win, accuracy and lobby size.'
       ],
       valorant: [
         'Create or sign in to your HenrikDev account and copy your API key.',
@@ -429,19 +429,19 @@ export async function renderTracker(root, ctx) {
         'Find the Counter-Strike Global Offensive folder (auto-detect uses your Steam libraries).',
         'Write the NEXUS config file into game\\csgo\\cfg. NEXUS asks before writing.',
         'Start CS2. The game reads the config at launch and sends map data to 127.0.0.1 in real time.',
-        'Each played map (competitive, casual, wingman…) is saved when the map ends. Kills, deaths, assists and win/loss are saved. Damage is not in CS2 GSI (N/A).'
+        'Each played map (competitive, casual, wingman…) is saved when the map ends. Kills, deaths, assists, score, MVPs, rounds and win/loss are saved. Damage is not in CS2 GSI (N/A).'
       ],
       lol: [
         'No setup and no key are needed.',
         'While League of Legends runs, NEXUS reads the official Live Client Data API on 127.0.0.1:2999 (only available in a match).',
-        'The game is saved when the match ends. Kills, deaths, assists and win/loss are saved.',
+        'The game is saved when the match ends. Kills, deaths, assists, CS, wards, level and win/loss are saved.',
         'Damage dealt is not provided by the API (N/A).'
       ],
       dota2: [
         'Find the dota 2 beta folder (auto-detect uses your Steam libraries).',
         'Write the NEXUS config file into game\\dota\\cfg\\gamestate_integration. NEXUS asks before writing.',
         'Start Dota 2. The game reads the config at launch and sends game data to 127.0.0.1 in real time.',
-        'Each game is saved when it ends. Kills, deaths, assists, hero damage and win/loss are saved. Placement does not exist (N/A).'
+        'Each game is saved when it ends. Kills, deaths, assists, hero damage, GPM, XPM, last hits, denies, hero level, net worth and win/loss are saved. Placement does not exist (N/A).'
       ],
       pubg: [
         'Create a free developer account at developer.pubg.com and copy your API key.',
@@ -453,7 +453,7 @@ export async function renderTracker(root, ctx) {
         'No API key is needed. Enter your exact in-game Rocket League name so NEXUS can find your row in the stats.',
         'NEXUS writes the official Stats API settings (PacketSendRate=5, Port=49123) into TAStatsAPI.ini in the game folder. Close Rocket League first; NEXUS asks before writing.',
         'Start Rocket League. While it runs, NEXUS connects to the local Stats API on 127.0.0.1:49123.',
-        'When a match ends, goals, assists, saves, shots, score and win/loss are saved automatically. Deaths and damage do not exist in the Stats API (N/A).'
+        'When a match ends, goals, assists, saves, shots, demos, score and win/loss are saved automatically. Deaths and damage do not exist in the Stats API (N/A).'
       ]
     }[game] || [];
 
@@ -793,13 +793,66 @@ export async function renderTracker(root, ctx) {
 
   // ---------- Correction / delete modals ----------
 
+  const EXTRA_LABELS = {
+    headshots: 'Headshots', bodyshots: 'Body shots', legshots: 'Leg shots', damageTaken: 'Damage taken',
+    roundsWon: 'Rounds won', roundsLost: 'Rounds lost', mvps: 'MVPs', rounds: 'Rounds',
+    cs: 'CS', wards: 'Ward score', level: 'Level',
+    lastHits: 'Last hits', denies: 'Denies', gpm: 'GPM', xpm: 'XPM', netWorth: 'Net worth', heroLevel: 'Hero level',
+    dbnos: 'DBNOs', headshotKills: 'Headshot kills', killStreaks: 'Kill streaks', longestKill: 'Longest kill',
+    killPlace: 'Kill place', boosts: 'Boosts', heals: 'Heals', revives: 'Revives', distance: 'Distance travelled',
+    walkDistance: 'Walk distance', rideDistance: 'Ride distance', swimDistance: 'Swim distance',
+    timeSurvived: 'Time survived', weaponsAcquired: 'Weapons acquired', vehicleDestroys: 'Vehicles destroyed',
+    roadKills: 'Road kills', teamKills: 'Team kills',
+    saves: 'Saves', shots: 'Shots', demos: 'Demos', accuracy: 'Accuracy', players: 'Players in match'
+  };
+
+  const fmtExtraStat = (key, v) => {
+    if (key === 'timeSurvived') {
+      const s = Math.max(0, Math.floor(v));
+      const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+      return h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m ${String(r).padStart(2, '0')}s`;
+    }
+    if (key === 'accuracy') return `${Number(v).toFixed(1)}%`;
+    if (key === 'longestKill') return `${Number(v).toFixed(1)} m`;
+    if (['distance', 'walkDistance', 'rideDistance', 'swimDistance'].includes(key)) return `${Math.round(v).toLocaleString('en-US')} m`;
+    if (key === 'netWorth') return Math.round(v).toLocaleString('en-US');
+    return Number.isInteger(v) ? v.toLocaleString('en-US') : Number(v).toFixed(1);
+  };
+
+  const extraChipsHtml = (m) => {
+    const e = m.extra || {};
+    const num = (k) => (e[k] !== null && e[k] !== undefined && Number.isFinite(Number(e[k])) ? Number(e[k]) : null);
+    const chips = [];
+    for (const [key, label] of Object.entries(EXTRA_LABELS)) {
+      const v = num(key);
+      if (v !== null) chips.push([label, fmtExtraStat(key, v)]);
+    }
+    const hs = num('headshots'), body = num('bodyshots'), leg = num('legshots');
+    if (hs !== null && (body !== null || leg !== null)) {
+      const shots = hs + (body || 0) + (leg || 0);
+      if (shots > 0) chips.push(['Headshot %', `${(hs / shots * 100).toFixed(1)}%`]);
+    }
+    const rounds = num('rounds') ?? ((num('roundsWon') !== null || num('roundsLost') !== null) ? (num('roundsWon') || 0) + (num('roundsLost') || 0) : null);
+    if (rounds && rounds > 0) {
+      if (m.damage !== null && m.damage !== undefined) chips.push(['ADR', (Number(m.damage) / rounds).toFixed(1)]);
+      if (m.game === 'valorant' && m.score !== null && m.score !== undefined) chips.push(['ACS', String(Math.round(Number(m.score) / rounds))]);
+    }
+    const cs = num('cs');
+    if (cs !== null && m.durationSeconds) chips.push(['CS / min', (cs / (m.durationSeconds / 60)).toFixed(1)]);
+    if (num('headshotKills') !== null && m.kills) chips.push(['Headshot kill %', `${(num('headshotKills') / m.kills * 100).toFixed(1)}%`]);
+    if (m.game === 'rocketleague' && num('shots') > 0 && m.kills !== null && m.kills !== undefined) chips.push(['Shooting %', `${(m.kills / num('shots') * 100).toFixed(1)}%`]);
+    if (chips.length === 0) return '';
+    return `<div class="field"><label class="field-label">Stats from the game source (read-only)</label><div class="row-wrap" style="gap:6px">${chips.map(([l, v]) => `<span class="cmp-pick-chip">${esc(l)} <strong>${esc(v)}</strong></span>`).join('')}</div></div>`;
+  };
+
   const openEditModal = (m) => {
     const val = (v) => (v === null || v === undefined ? '' : String(v));
     openModal({
-      title: `Correct Match · ${gameName(m.game)}`,
+      title: `Match Details & Correction · ${gameName(m.game)}`,
       size: 'wide',
       bodyHtml: `
         <div class="notice-bar">${icon('edit', 16)}<span>Automatic values stay as recorded. Use this only to fix mistakes. Leave a field empty when the value is unknown (shown as N/A).</span></div>
+        ${extraChipsHtml(m)}
         <div class="form-grid-2">
           <div class="field"><label class="field-label" for="em-k">Kills</label><input class="input" id="em-k" type="number" min="0" value="${esc(val(m.kills))}" /></div>
           <div class="field"><label class="field-label" for="em-d">Deaths</label><input class="input" id="em-d" type="number" min="0" value="${esc(val(m.deaths))}" /></div>

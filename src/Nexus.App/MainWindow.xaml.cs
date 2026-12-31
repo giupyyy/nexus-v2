@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using Microsoft.Web.WebView2.Core;
@@ -33,6 +34,7 @@ public partial class MainWindow : Window
 
     // Window close control: the host decides between tray, prompt dialog and quit.
     private bool _allowClose;
+    private bool _closeRequestQueued;
     private bool _webReady;
 
     // Frameless window: WebView2 child windows pass edge hit-tests to the WPF window so resizing works.
@@ -56,7 +58,10 @@ public partial class MainWindow : Window
         _tracking = host.Tracking;
         _monitor = new SystemMonitorService();
 
+        RestoreWindowPlacement();
+
         SourceInitialized += OnSourceInitialized;
+        PreviewKeyDown += OnPreviewKeyDown;
         StateChanged += OnWindowStateChanged;
         Loaded += OnLoaded;
         Closing += OnClosing;
@@ -68,10 +73,12 @@ public partial class MainWindow : Window
     /// <summary>Called by AppHost when the close prompt setting is on.</summary>
     public void ShowClosePrompt()
     {
+        if (CloseOverlay.Visibility == Visibility.Visible) return;
         CloseDontAsk.IsChecked = false;
         // WPF content cannot draw over the WebView2 HWND, so hide the WebView while the dialog shows.
         try { WebView.Visibility = Visibility.Hidden; } catch { }
         CloseOverlay.Visibility = Visibility.Visible;
+        try { CloseTrayButton.Focus(); } catch { }
     }
 
     private void CloseTray_Click(object sender, RoutedEventArgs e)
@@ -84,6 +91,24 @@ public partial class MainWindow : Window
     {
         CloseOverlay.Visibility = Visibility.Collapsed;
         _host.ApplyCloseChoice(this, toTray: false, dontAsk: CloseDontAsk.IsChecked == true);
+    }
+
+    private void CloseCancel_Click(object sender, RoutedEventArgs e) => CancelClosePrompt();
+
+    private void CancelClosePrompt()
+    {
+        CloseOverlay.Visibility = Visibility.Collapsed;
+        try { WebView.Visibility = Visibility.Visible; } catch { }
+        try { Activate(); Focus(); } catch { }
+    }
+
+    private void OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && CloseOverlay.Visibility == Visibility.Visible)
+        {
+            e.Handled = true;
+            CancelClosePrompt();
+        }
     }
 
     /// <summary>Lets AppHost really close the window (to tray or on quit).</summary>
@@ -105,9 +130,70 @@ public partial class MainWindow : Window
 
     private void OnClosing(object? sender, CancelEventArgs e)
     {
+        SaveWindowPlacement();
         if (_allowClose || _host.IsQuitting) return;
         e.Cancel = true;
-        _host.RequestClose(this);
+        if (CloseOverlay.Visibility == Visibility.Visible || _closeRequestQueued) return;
+        _closeRequestQueued = true;
+        // Let WPF finish this cancelled close first. Calling Close() again inside Closing
+        // is ignored, which made the X button need a second click.
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            _closeRequestQueued = false;
+            _host.RequestClose(this);
+        }));
+    }
+
+    private void RestoreWindowPlacement()
+    {
+        try
+        {
+            var s = _settings.Current;
+            if (s.WindowWidth < MinWidth || s.WindowHeight < MinHeight ||
+                double.IsNaN(s.WindowWidth) || double.IsNaN(s.WindowHeight) ||
+                double.IsNaN(s.WindowLeft) || double.IsNaN(s.WindowTop))
+                return;
+
+            var vLeft = SystemParameters.VirtualScreenLeft;
+            var vTop = SystemParameters.VirtualScreenTop;
+            var vWidth = SystemParameters.VirtualScreenWidth;
+            var vHeight = SystemParameters.VirtualScreenHeight;
+            if (vWidth <= 0 || vHeight <= 0) return;
+
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Width = Math.Min(Math.Max(s.WindowWidth, MinWidth), vWidth);
+            Height = Math.Min(Math.Max(s.WindowHeight, MinHeight), vHeight);
+            // Keep at least 160 px of the window reachable horizontally and the title bar visible.
+            Left = Math.Clamp(s.WindowLeft, vLeft - Width + 160, vLeft + vWidth - 160);
+            Top = Math.Clamp(s.WindowTop, vTop, Math.Max(vTop, vTop + vHeight - 80));
+            if (s.WindowMaximized) WindowState = WindowState.Maximized;
+        }
+        catch { }
+    }
+
+    private void SaveWindowPlacement()
+    {
+        try
+        {
+            var bounds = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
+            if (bounds.IsEmpty || bounds.Width < MinWidth || bounds.Height < MinHeight) return;
+            if (double.IsNaN(bounds.Left) || double.IsNaN(bounds.Top) || double.IsNaN(bounds.Width) || double.IsNaN(bounds.Height)) return;
+            var maximized = WindowState == WindowState.Maximized;
+            var s = _settings.Current;
+            var left = Math.Round(bounds.Left, 1);
+            var top = Math.Round(bounds.Top, 1);
+            var width = Math.Round(bounds.Width, 1);
+            var height = Math.Round(bounds.Height, 1);
+            if (s.WindowLeft == left && s.WindowTop == top && s.WindowWidth == width && s.WindowHeight == height && s.WindowMaximized == maximized)
+                return;
+            s.WindowLeft = left;
+            s.WindowTop = top;
+            s.WindowWidth = width;
+            s.WindowHeight = height;
+            s.WindowMaximized = maximized;
+            _settings.Save(s);
+        }
+        catch { }
     }
 
     // ---------- Frameless window: native move loop + resize pass-through ----------

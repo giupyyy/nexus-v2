@@ -337,6 +337,12 @@ async function main() {
   } else {
     check('Tracker table sorts ascending and descending', false, 'no rows');
   }
+  await evaluate(`document.querySelector('#tracker-stats-table [data-edit-match]')?.click()`);
+  await sleep(400);
+  const editDetails = await evaluate(`document.querySelector('#modal-container')?.innerText || ''`);
+  await evaluate(`document.getElementById('modal-close-x')?.click()`);
+  await sleep(250);
+  check('Match details show extra stats from the game source', /Stats from the game source/.test(editDetails) && /Headshot %/.test(editDetails) && /ADR/.test(editDetails) && /ACS/.test(editDetails), editDetails.replace(/\s+/g, ' ').slice(0, 180));
 
   // 6b. Wizard uses styled switches instead of plain checkboxes.
   await click('[data-setup="valorant"]');
@@ -410,9 +416,9 @@ async function main() {
   const shareModal = await evaluate(`(() => {
     const title = document.querySelector('#modal-container .modal-title')?.textContent || '';
     const canvas = document.getElementById('share-preview');
-    return { title, w: canvas?.width || 0, htmlBtn: !!document.getElementById('share-html'), copy: !!document.getElementById('share-copy'), save: !!document.getElementById('share-save') };
+    return { title, w: canvas?.width || 0, h: canvas?.height || 0, htmlBtn: !!document.getElementById('share-html'), copy: !!document.getElementById('share-copy'), save: !!document.getElementById('share-save') };
   })()`);
-  check('Comparison share modal renders a PNG preview', shareModal.title.includes('Share Comparison Image') && shareModal.w > 600, JSON.stringify(shareModal));
+  check('Comparison share modal renders a PNG preview with extra stat rows', shareModal.title.includes('Share Comparison Image') && shareModal.w > 600 && shareModal.h > 1400, JSON.stringify(shareModal));
   check('Sharing has only Save PNG and Copy PNG (no HTML)', shareModal.copy && shareModal.save && !shareModal.htmlBtn);
   await click('#share-close');
   await sleep(300);
@@ -516,7 +522,30 @@ async function main() {
   await evaluate(`document.getElementById('modal-close-x')?.click()`);
   check('Command palette opens with search actions', palette.includes('Command Palette') && palette.includes('Take the Tour'));
 
-  // 15. No uncaught JS errors.
+  // 15. The X button hides the window on the first click (prompt off, close to tray).
+  await nav('settings');
+  await sleep(500);
+  const closeSetup = await evaluate(`(() => {
+    const el = document.querySelector('#set-close-prompt');
+    if (!el) return false;
+    el.checked = false;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  })()`);
+  await click('#save-settings');
+  await sleep(900);
+  await evaluate(`(() => { const el = document.querySelector('#win-close'); if (!el) return false; el.click(); return true; })()`);
+  let closeHandle = '';
+  for (let i = 0; i < 10; i++) {
+    await sleep(400);
+    const ps = Bun.spawnSync(['powershell.exe', '-NoProfile', '-Command', `$p = Get-Process -Id ${app.pid} -ErrorAction SilentlyContinue; if ($p) { $p.MainWindowHandle } else { 'gone' }`]);
+    closeHandle = String(ps.stdout?.toString?.() || '').trim();
+    if (closeHandle === '0' || closeHandle === 'gone') break;
+  }
+  check('Close button hides the window on the first click', closeSetup && (closeHandle === '0' || closeHandle === 'gone'), `setup=${closeSetup} handle=${closeHandle}`);
+
+  // 16. No uncaught JS errors.
   check('No JavaScript exceptions during the run', errors.length === 0, errors.slice(0, 3).join(' | '));
 }
 

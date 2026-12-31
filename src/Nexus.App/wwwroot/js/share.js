@@ -239,7 +239,10 @@ export function buildComparisonShareModel(profile, result) {
   const games = (result?.games || []).map((g) => ({
     game: gameLabel(g.game),
     a: g.a || {},
-    b: g.b || {}
+    b: g.b || {},
+    extras: (g.extras || [])
+      .filter((e) => e && ((e.a !== null && e.a !== undefined) || (e.b !== null && e.b !== undefined)))
+      .map((e) => ({ label: e.label || '', unit: e.unit || 'num1', a: e.a, b: e.b, better: e.better || 'na' }))
   }));
   return {
     kind: 'comparison',
@@ -264,6 +267,27 @@ function fmtNum(v, digits = 1) {
   return Number(v).toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: 0 });
 }
 
+function fmtExtraDuration(v) {
+  const total = Math.max(0, Math.floor(Number(v) || 0));
+  const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
+  return h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m ${String(s).padStart(2, '0')}s`;
+}
+
+function fmtExtraValue(unit, v) {
+  if (v === null || v === undefined || !Number.isFinite(Number(v))) return 'N/A';
+  const n = Number(v);
+  switch (unit) {
+    case 'int': return Math.round(n).toLocaleString('en-US');
+    case 'num2': return n.toFixed(2);
+    case 'pct': return `${n.toFixed(1)}%`;
+    case 'm1': return `${n.toFixed(1)} m`;
+    case 'meters': return `${Math.round(n).toLocaleString('en-US')} m`;
+    case 'duration': return fmtExtraDuration(n);
+    case 'num1':
+    default: return n.toFixed(1);
+  }
+}
+
 async function renderComparisonCanvas(model, options = {}) {
   const opts = { player: true, avatar: true, branding: true, ...options };
   const accent = safeAccent();
@@ -286,7 +310,11 @@ async function renderComparisonCanvas(model, options = {}) {
   const games = model.games || [];
   const W = 1200, PADX = 64, ROW_H = 34, GAME_HEAD = 60, GAME_FOOT = 18, FOOTER_H = 76;
   const TOP_H = 250;
-  const height = Math.max(620, TOP_H + Math.max(1, games.length) * (GAME_HEAD + rowsDef.length * ROW_H + GAME_FOOT + 18) + FOOTER_H);
+  const rowCountFor = (g) => rowsDef.length + (Array.isArray(g.extras) ? g.extras.length : 0);
+  const totalGameH = games.length > 0
+    ? games.reduce((sum, g) => sum + GAME_HEAD + rowCountFor(g) * ROW_H + GAME_FOOT + 18, 0)
+    : GAME_HEAD + rowsDef.length * ROW_H + GAME_FOOT + 18;
+  const height = Math.max(620, TOP_H + totalGameH + FOOTER_H);
   const canvas = document.createElement('canvas');
   canvas.width = W; canvas.height = height;
   const ctx = canvas.getContext('2d');
@@ -343,7 +371,8 @@ async function renderComparisonCanvas(model, options = {}) {
   }
 
   for (const g of games) {
-    const blockH = GAME_HEAD + rowsDef.length * ROW_H + GAME_FOOT;
+    const extras = Array.isArray(g.extras) ? g.extras : [];
+    const blockH = GAME_HEAD + (rowsDef.length + extras.length) * ROW_H + GAME_FOOT;
     roundRect(ctx, PADX, y, innerW, blockH, 18);
     ctx.fillStyle = 'rgba(255,255,255,0.04)'; ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.lineWidth = 1; ctx.stroke();
@@ -364,6 +393,20 @@ async function renderComparisonCanvas(model, options = {}) {
       }
       ctx.font = `600 15.5px ${SANS_FONT}`; ctx.fillStyle = 'rgba(182,194,210,0.75)'; ctx.textAlign = 'center';
       ctx.fillText(label, W / 2, ry + 4);
+      ctx.font = `700 18px ${DISPLAY_FONT}`;
+      ctx.textAlign = 'right'; ctx.fillStyle = aTxt === 'N/A' ? 'rgba(148,163,184,0.55)' : (winA ? accent : '#F1F5F9');
+      ctx.fillText(aTxt, colA, ry + 4);
+      ctx.textAlign = 'left'; ctx.fillStyle = bTxt === 'N/A' ? 'rgba(148,163,184,0.55)' : (winB ? accent2 : '#F1F5F9');
+      ctx.fillText(bTxt, colB, ry + 4);
+      ctx.textAlign = 'left';
+      ry += ROW_H;
+    }
+    for (const e of extras) {
+      const aTxt = fmtExtraValue(e.unit, e.a);
+      const bTxt = fmtExtraValue(e.unit, e.b);
+      const winA = e.better === 'a', winB = e.better === 'b';
+      ctx.font = `600 15.5px ${SANS_FONT}`; ctx.fillStyle = 'rgba(182,194,210,0.75)'; ctx.textAlign = 'center';
+      ctx.fillText(e.label || '', W / 2, ry + 4);
       ctx.font = `700 18px ${DISPLAY_FONT}`;
       ctx.textAlign = 'right'; ctx.fillStyle = aTxt === 'N/A' ? 'rgba(148,163,184,0.55)' : (winA ? accent : '#F1F5F9');
       ctx.fillText(aTxt, colA, ry + 4);

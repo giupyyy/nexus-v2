@@ -11,6 +11,12 @@ public sealed class AppSettings
     public int ClipAutoMatchWindowMinutes { get; set; } = 15;
     public bool MinimizeToTray { get; set; }
     public bool CloseToTray { get; set; } = true;
+    // Last normal window position and size (0 = use the default centered 1440x900 window).
+    public double WindowLeft { get; set; }
+    public double WindowTop { get; set; }
+    public double WindowWidth { get; set; }
+    public double WindowHeight { get; set; }
+    public bool WindowMaximized { get; set; }
     // Show the themed "Minimize to tray / Quit NEXUS" dialog when the window is closed.
     public bool ClosePromptEnabled { get; set; } = true;
     public bool StartWithWindows { get; set; }
