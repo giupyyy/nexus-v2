@@ -195,15 +195,19 @@ export function buildSessionShareModel(profile, session, matches, tracked) {
   } else {
     const decided = archived.filter((m) => has(m.placement));
     const wins = decided.filter((m) => Number(m.placement) === 1).length;
+    const deathOf = (m) => has(m.deaths) ? Number(m.deaths) : (has(m.placement) ? (Number(m.placement) === 1 ? 0 : 1) : null);
+    const kdPairs = archived.filter((m) => has(m.eliminations) && deathOf(m) !== null);
+    const sumKills = kdPairs.reduce((a, m) => a + Number(m.eliminations), 0);
+    const sumDeaths = kdPairs.reduce((a, m) => a + deathOf(m), 0);
     model = {
       games: archived.length,
       wins,
       losses: decided.length - wins,
       decided: decided.length,
       winRate: decided.length ? (wins / decided.length) * 100 : null,
-      kd: null,
+      kd: kdPairs.length && sumDeaths > 0 ? sumKills / sumDeaths : null,
       kills: avg(archived, (m) => m.eliminations),
-      deaths: null,
+      deaths: avg(archived, (m) => deathOf(m)),
       damage: avg(archived, (m) => m.damageDealt),
       placement: avg(decided, (m) => m.placement),
       gameNames: 'Fortnite',
@@ -212,7 +216,7 @@ export function buildSessionShareModel(profile, session, matches, tracked) {
         game: 'Fortnite',
         meta: [m.dropSpot, m.mode].filter(Boolean).join(' · '),
         result: has(m.placement) ? `#${m.placement}` : 'N/A',
-        line: [has(m.eliminations) ? `${m.eliminations} elims` : 'elims N/A', has(m.assists) ? `${m.assists} assists` : ''].filter(Boolean).join(' · ')
+        line: [has(m.eliminations) ? `${m.eliminations} K` : '', deathOf(m) !== null ? `${deathOf(m)} D` : '', has(m.assists) ? `${m.assists} A` : ''].filter(Boolean).join(' · ')
       }))
     };
   }
@@ -228,7 +232,7 @@ export function buildSessionShareModel(profile, session, matches, tracked) {
       dateLabel: started && !Number.isNaN(started.getTime()) ? fmtDate(started) : '',
       ...model
     },
-    statsNote: 'Stats come from matches saved by NEXUS Auto Tracking. Missing values show N/A.',
+    statsNote: 'Saved by NEXUS Auto Tracking.',
     generatedAt: new Date()
   };
 }
@@ -251,7 +255,7 @@ export function buildComparisonShareModel(profile, result) {
     labelA: result?.labelA || 'Side A',
     labelB: result?.labelB || 'Side B',
     games,
-    statsNote: 'Stats come from matches saved by NEXUS Auto Tracking. Missing values show N/A.',
+    statsNote: 'Saved by NEXUS Auto Tracking.',
     generatedAt: new Date()
   };
 }
@@ -727,7 +731,7 @@ function openCardModal({ model, title, kindsMeta, optionsList, defaultName }) {
       <div class="share-layout">
         <div class="share-preview-col">
           <div class="share-preview-wrap"><canvas id="share-preview" class="share-canvas"></canvas></div>
-          <div class="share-preview-note">${icon('shield', 14)}<span>Only your name, picture and real stats are included. Local file paths and private data are never added.</span></div>
+          <div class="share-preview-note">${icon('shield', 14)}<span>Only your name, picture and stats are included. Local file paths and private data are never added.</span></div>
         </div>
         <div class="share-controls stack-12">
           <div>

@@ -81,6 +81,8 @@ public sealed class TrackingRuntime
                     if (match.Placement.HasValue) archived.Placement = match.Placement;
                     if (match.Kills.HasValue) archived.Eliminations = match.Kills;
                     if (match.Assists.HasValue) archived.Assists = match.Assists;
+                    if (match.Deaths.HasValue) archived.Deaths = match.Deaths;
+                    else if (!archived.Deaths.HasValue) archived.Deaths = GameStatsCalculator.ResolveDeaths(GameCatalog.Fortnite, null, archived.Placement);
                     if (match.Damage.HasValue) archived.DamageDealt = match.Damage;
                     if (match.DurationSeconds.HasValue && !archived.DurationSeconds.HasValue) archived.DurationSeconds = match.DurationSeconds;
                     if (!string.IsNullOrWhiteSpace(match.Notes)) archived.Notes = string.IsNullOrWhiteSpace(archived.Notes) ? match.Notes : archived.Notes;

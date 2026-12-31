@@ -637,7 +637,7 @@ export async function renderCompare(root, ctx) {
           ${sideCardHtml('b', 'B', result.labelB || 'B', result.overallB || {}, sessionMeta('b'))}
         </div>
         <div class="cmp-summary-foot">
-          <div class="cmp-hint">Only real saved values are used. Missing stats show N/A and are hidden when neither side has them.</div>
+          <div class="cmp-hint"></div>
           <button class="btn btn-sm" id="cmp-share-btn" type="button">${icon('share', 14)}<span>Share Image</span></button>
         </div>
       </section>

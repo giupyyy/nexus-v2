@@ -217,6 +217,33 @@ public class DataSafetyTests : IDisposable
     }
 
     [Fact]
+    public void Archive_Match_Deaths_Roundtrip_And_Backfill_From_Placement()
+    {
+        var db = new DatabaseService(_dir);
+        db.InsertSession(NewSession("s1"));
+        var loss = NewMatch("m-loss", "s1", "Game 1");
+        loss.Placement = 8;
+        loss.Deaths = null;
+        db.InsertMatch(loss);
+        Assert.Null(db.GetMatchById("m-loss")!.Deaths);
+
+        var backfilled = new DatabaseService(_dir);
+        Assert.Equal(1, backfilled.GetMatchById("m-loss")!.Deaths);
+
+        var edited = backfilled.GetMatchById("m-loss")!;
+        edited.Deaths = 3;
+        backfilled.UpdateMatchStats(edited);
+        Assert.Equal(3, backfilled.GetMatchById("m-loss")!.Deaths);
+
+        var win = NewMatch("m-win", "s1", "Game 2");
+        win.Placement = 1;
+        win.Deaths = null;
+        backfilled.InsertMatch(win);
+        var secondOpen = new DatabaseService(_dir);
+        Assert.Equal(0, secondOpen.GetMatchById("m-win")!.Deaths);
+    }
+
+    [Fact]
     public void Diagnostics_And_Repair_Report_Healthy_Database()
     {
         var db = new DatabaseService(_dir);

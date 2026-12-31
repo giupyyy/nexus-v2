@@ -160,7 +160,7 @@ export async function renderDashboard(root, ctx) {
         <div class="card-header" style="margin-bottom:0">
           <div>
             <div class="card-title">${icon('radar', 15)}<span>Your Games</span></div>
-            <div class="card-sub">Tracked matches per game · real values only, missing stats show N/A</div>
+            <div class="card-sub">Tracked matches per game</div>
           </div>
           <button class="btn btn-sm btn-ghost" id="dash-all-tracker" type="button">All stats</button>
         </div>
@@ -174,11 +174,15 @@ export async function renderDashboard(root, ctx) {
             <div class="dash-supported">${GAME_ORDER.map((id) => `<span class="badge">${esc(gameMeta(id).name)}</span>`).join('')}</div>`
           : `<div class="dash-games-grid">
               ${gamesWithData.map(({ id, meta, s: gs }) => {
-                const fourth = gs.providesDamage && hasNum(gs.avgDamage)
-                  ? { label: 'Avg damage', value: Math.round(Number(gs.avgDamage)).toLocaleString('en-US') }
-                  : gs.providesPlacement && hasNum(gs.avgPlacement)
-                    ? { label: 'Avg placement', value: `#${Number(gs.avgPlacement).toFixed(1)}` }
-                    : { label: 'Avg assists', value: fmtAvg(gs.avgAssists) };
+                const metrics = [
+                  { label: 'Win rate', value: gs.winRate !== null && gs.winRate !== undefined ? `${Math.round(gs.winRate)}%` : 'N/A' },
+                  { label: 'K/D', value: fmtAvg(gs.kd, 2) },
+                  { label: 'Avg kills', value: fmtAvg(gs.avgKills, 1) }
+                ];
+                if (hasNum(gs.avgDeaths)) metrics.push({ label: 'Avg deaths', value: fmtAvg(gs.avgDeaths, 1) });
+                if (hasNum(gs.avgAssists)) metrics.push({ label: 'Avg assists', value: fmtAvg(gs.avgAssists, 1) });
+                if (gs.providesDamage && hasNum(gs.avgDamage)) metrics.push({ label: 'Avg damage', value: Math.round(Number(gs.avgDamage)).toLocaleString('en-US') });
+                else if (gs.providesPlacement && hasNum(gs.avgPlacement)) metrics.push({ label: 'Avg placement', value: `#${Number(gs.avgPlacement).toFixed(1)}` });
                 return `
                   <button class="dash-game-tile" type="button" data-game-tile="${esc(id)}" title="Open tracked stats">
                     <span class="dash-game-head">
@@ -187,10 +191,7 @@ export async function renderDashboard(root, ctx) {
                       <span class="dash-game-count">${gs.matches} match${gs.matches === 1 ? '' : 'es'}</span>
                     </span>
                     <span class="dash-game-metrics">
-                      <span class="dash-game-metric"><span>Win rate</span><strong>${gs.winRate !== null && gs.winRate !== undefined ? `${Math.round(gs.winRate)}%` : 'N/A'}</strong></span>
-                      <span class="dash-game-metric"><span>K/D</span><strong>${fmtAvg(gs.kd, 2)}</strong></span>
-                      <span class="dash-game-metric"><span>Avg kills</span><strong>${fmtAvg(gs.avgKills, 1)}</strong></span>
-                      <span class="dash-game-metric"><span>${fourth.label}</span><strong>${fourth.value}</strong></span>
+                      ${metrics.map((mt) => `<span class="dash-game-metric"><span>${mt.label}</span><strong>${mt.value}</strong></span>`).join('')}
                     </span>
                     ${gs.bestMatchLabel ? `<span class="dash-game-best">${esc(gs.bestMatchLabel)}</span>` : ''}
                   </button>`;
@@ -211,7 +212,7 @@ export async function renderDashboard(root, ctx) {
           ? emptyState({
               iconName: 'matches',
               title: 'No tracked matches yet',
-              desc: 'Play a tracked game. Each finished match appears here automatically with the stats the game provides.',
+              desc: 'Play a tracked game. Each finished match appears here automatically.',
               actionHtml: `<button class="btn btn-primary btn-sm" id="dash-recent-setup" type="button">${icon('radar', 14)}<span>Open Auto Tracking</span></button>`
             })
           : `<div class="table-wrap">

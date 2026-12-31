@@ -999,6 +999,7 @@ public sealed class NexusBridge : IDisposable
         if (p?.ContainsKey("mode") == true) m.Mode = GetString(p, "mode");
         if (p?.ContainsKey("placement") == true) m.Placement = GetInt(p, "placement");
         if (p?.ContainsKey("eliminations") == true) m.Eliminations = GetInt(p, "eliminations");
+        if (p?.ContainsKey("deaths") == true) m.Deaths = GetInt(p, "deaths");
         if (p?.ContainsKey("assists") == true) m.Assists = GetInt(p, "assists");
         if (p?.ContainsKey("damageDealt") == true) m.DamageDealt = GetInt(p, "damageDealt");
         if (p?.ContainsKey("damageTaken") == true) m.DamageTaken = GetInt(p, "damageTaken");
@@ -1036,13 +1037,13 @@ public sealed class NexusBridge : IDisposable
 
             var matches = GetMatches(null, null);
             var sb = new StringBuilder();
-            sb.AppendLine("Label,Session,Tournament,RecordedAtUTC,Mode,Placement,Eliminations,Assists,DamageDealt,DamageTaken,DurationSec,Points,DropSpot,Tags,Notes,OriginalFile");
+            sb.AppendLine("Label,Session,Tournament,RecordedAtUTC,Mode,Placement,Eliminations,Deaths,Assists,DamageDealt,DamageTaken,DurationSec,Points,DropSpot,Tags,Notes,OriginalFile");
             foreach (var m in matches)
             {
                 sb.AppendLine(string.Join(",",
                     Csv(m.Label), Csv(m.SessionName), Csv(m.TournamentName), Csv(m.RecordedAtUtc),
                     Csv(m.Mode), m.Placement?.ToString() ?? "", m.Eliminations?.ToString() ?? "",
-                    m.Assists?.ToString() ?? "", m.DamageDealt?.ToString() ?? "", m.DamageTaken?.ToString() ?? "",
+                    m.Deaths?.ToString() ?? "", m.Assists?.ToString() ?? "", m.DamageDealt?.ToString() ?? "", m.DamageTaken?.ToString() ?? "",
                     m.DurationSeconds?.ToString() ?? "", m.ComputedPoints.ToString("0.##"),
                     Csv(m.DropSpot), Csv(m.Tags), Csv(m.Notes), Csv(m.OriginalFileName)));
             }

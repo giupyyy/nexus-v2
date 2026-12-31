@@ -99,6 +99,7 @@ public sealed class DatabaseService
                     mode TEXT NOT NULL DEFAULT '',
                     placement INTEGER NULL,
                     eliminations INTEGER NULL,
+                    deaths INTEGER NULL,
                     assists INTEGER NULL,
                     damage_dealt INTEGER NULL,
                     damage_taken INTEGER NULL,
@@ -200,6 +201,13 @@ public sealed class DatabaseService
             EnsureColumn(conn, "sessions", "game", "TEXT NOT NULL DEFAULT ''");
             EnsureColumn(conn, "sessions", "source", "TEXT NOT NULL DEFAULT 'manual'");
             EnsureColumn(conn, "tracked_matches", "extra_json", "TEXT NOT NULL DEFAULT '{}'");
+            EnsureColumn(conn, "matches", "deaths", "INTEGER NULL");
+            using (var backfill = conn.CreateCommand())
+            {
+                // Old archive rows have no deaths. A battle royale match the player did not win ends in a death.
+                backfill.CommandText = "UPDATE matches SET deaths = CASE WHEN placement = 1 THEN 0 WHEN placement > 1 THEN 1 ELSE NULL END WHERE deaths IS NULL AND placement IS NOT NULL";
+                backfill.ExecuteNonQuery();
+            }
         }
     }
 
@@ -716,7 +724,7 @@ public sealed class DatabaseService
                 SELECT m.id, m.session_id, s.name, m.tournament_id, t.name, m.game_number, m.label,
                        m.original_file_name, m.original_file_path, m.archived_file_path, m.file_hash,
                        m.file_size_bytes, m.recorded_at_utc, m.duration_seconds, m.changelist,
-                       m.is_encrypted, m.mode, m.placement, m.eliminations, m.assists,
+                       m.is_encrypted, m.mode, m.placement, m.eliminations, m.assists, m.deaths,
                        m.damage_dealt, m.damage_taken, m.drop_spot, m.tags, m.notes, m.created_at_utc,
                        (SELECT COUNT(*) FROM clips c WHERE c.match_id = m.id) AS clip_count
                 FROM matches m
@@ -744,7 +752,7 @@ public sealed class DatabaseService
                 SELECT m.id, m.session_id, s.name, m.tournament_id, t.name, m.game_number, m.label,
                        m.original_file_name, m.original_file_path, m.archived_file_path, m.file_hash,
                        m.file_size_bytes, m.recorded_at_utc, m.duration_seconds, m.changelist,
-                       m.is_encrypted, m.mode, m.placement, m.eliminations, m.assists,
+                       m.is_encrypted, m.mode, m.placement, m.eliminations, m.assists, m.deaths,
                        m.damage_dealt, m.damage_taken, m.drop_spot, m.tags, m.notes, m.created_at_utc,
                        (SELECT COUNT(*) FROM clips c WHERE c.match_id = m.id) AS clip_count
                 FROM matches m
@@ -784,13 +792,14 @@ public sealed class DatabaseService
             Placement = placement,
             Eliminations = elims,
             Assists = r.IsDBNull(19) ? null : r.GetInt32(19),
-            DamageDealt = r.IsDBNull(20) ? null : r.GetInt32(20),
-            DamageTaken = r.IsDBNull(21) ? null : r.GetInt32(21),
-            DropSpot = r.GetString(22),
-            Tags = r.GetString(23),
-            Notes = r.GetString(24),
-            CreatedAtUtc = r.GetString(25),
-            ClipCount = r.GetInt32(26),
+            Deaths = r.IsDBNull(20) ? null : r.GetInt32(20),
+            DamageDealt = r.IsDBNull(21) ? null : r.GetInt32(21),
+            DamageTaken = r.IsDBNull(22) ? null : r.GetInt32(22),
+            DropSpot = r.GetString(23),
+            Tags = r.GetString(24),
+            Notes = r.GetString(25),
+            CreatedAtUtc = r.GetString(26),
+            ClipCount = r.GetInt32(27),
             StatsComplete = placement.HasValue && elims.HasValue
         };
     }
@@ -806,13 +815,13 @@ public sealed class DatabaseService
                     id, session_id, tournament_id, game_number, label,
                     original_file_name, original_file_path, archived_file_path, file_hash,
                     file_size_bytes, recorded_at_utc, duration_seconds, changelist, is_encrypted,
-                    mode, placement, eliminations, assists, damage_dealt, damage_taken,
+                    mode, placement, eliminations, assists, deaths, damage_dealt, damage_taken,
                     drop_spot, tags, notes, created_at_utc
                 ) VALUES (
                     $id, $sid, $tid, $gnum, $label,
                     $oname, $opath, $apath, $hash,
                     $size, $rec, $dur, $cl, $enc,
-                    $mode, $place, $elims, $assists, $dmgD, $dmgT,
+                    $mode, $place, $elims, $assists, $deaths, $dmgD, $dmgT,
                     $drop, $tags, $notes, $created
                 )
                 """;
@@ -834,6 +843,7 @@ public sealed class DatabaseService
             cmd.Parameters.AddWithValue("$place", (object?)m.Placement ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$elims", (object?)m.Eliminations ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$assists", (object?)m.Assists ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$deaths", (object?)m.Deaths ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$dmgD", (object?)m.DamageDealt ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$dmgT", (object?)m.DamageTaken ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$drop", m.DropSpot ?? string.Empty);
@@ -858,6 +868,7 @@ public sealed class DatabaseService
                     placement = $place,
                     eliminations = $elims,
                     assists = $assists,
+                    deaths = $deaths,
                     damage_dealt = $dmgD,
                     damage_taken = $dmgT,
                     duration_seconds = $dur,
@@ -873,6 +884,7 @@ public sealed class DatabaseService
             cmd.Parameters.AddWithValue("$place", (object?)m.Placement ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$elims", (object?)m.Eliminations ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$assists", (object?)m.Assists ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$deaths", (object?)m.Deaths ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$dmgD", (object?)m.DamageDealt ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$dmgT", (object?)m.DamageTaken ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$dur", (object?)m.DurationSeconds ?? DBNull.Value);

@@ -17,7 +17,7 @@ const STEPS = [
   {
     target: '.nav-item[data-nav="tracker"]',
     title: 'Auto Tracking works on its own',
-    text: 'Turn on a game once. NEXUS detects it, records each finished match and ends the session by itself — also while the window is closed in the tray or during a game. Missing values stay N/A; nothing is invented.'
+    text: 'Turn on a game once. NEXUS detects it, records each finished match and ends the session by itself — also while the window is closed in the tray or during a game.'
   },
   {
     target: '.nav-item[data-nav="sessions"]',

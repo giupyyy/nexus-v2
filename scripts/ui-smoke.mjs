@@ -305,8 +305,8 @@ async function main() {
   });
   // Manual replay-archive session (no tracked rows): the Compare tab must still include it.
   db.prepare(`INSERT OR REPLACE INTO matches
-    (id, session_id, tournament_id, game_number, label, original_file_name, original_file_path, archived_file_path, file_hash, file_size_bytes, recorded_at_utc, duration_seconds, changelist, is_encrypted, mode, placement, eliminations, assists, damage_dealt, damage_taken, drop_spot, tags, notes, created_at_utc)
-    VALUES (?, 'smoke-sess-fn', NULL, 1, 'Game 1', 'replay.replay', '', '', 'arch-smoke-fn-1', 0, ?, 600, NULL, 0, 'Solo', 8, 5, 1, 1300, NULL, 'Tilted', '', '', ?)`)
+    (id, session_id, tournament_id, game_number, label, original_file_name, original_file_path, archived_file_path, file_hash, file_size_bytes, recorded_at_utc, duration_seconds, changelist, is_encrypted, mode, placement, eliminations, deaths, assists, damage_dealt, damage_taken, drop_spot, tags, notes, created_at_utc)
+    VALUES (?, 'smoke-sess-fn', NULL, 1, 'Game 1', 'replay.replay', '', '', 'arch-smoke-fn-1', 0, ?, 600, NULL, 0, 'Solo', 8, 5, 1, 1, 1300, NULL, 'Tilted', '', '', ?)`)
     .run('smoke-arch-fn-1', new Date(now - 8.7 * H).toISOString(), new Date(now).toISOString());
   db.close();
 
@@ -361,9 +361,12 @@ async function main() {
   const dashData = await evaluate(`({
     tiles: document.querySelectorAll('.dash-game-tile').length,
     rows: document.querySelectorAll('[data-widget="recentMatches"] tbody tr').length,
-    statuses: document.querySelectorAll('.dash-status-row').length
+    statuses: document.querySelectorAll('.dash-status-row').length,
+    fnTile: document.querySelector('[data-game-tile="fortnite"]')?.innerText || '',
+    tileText: document.querySelector('[data-widget="games"]')?.innerText || ''
   })`);
-  check('Dashboard shows game tiles, recent tracked matches and tracking status', dashData.tiles >= 3 && dashData.rows >= 5 && dashData.statuses >= 5, JSON.stringify(dashData));
+  check('Dashboard shows game tiles, recent tracked matches and tracking status', dashData.tiles >= 3 && dashData.rows >= 5 && dashData.statuses >= 5, JSON.stringify({ tiles: dashData.tiles, rows: dashData.rows, statuses: dashData.statuses }));
+  check('Dashboard game tile shows deaths and assists without disclaimer text', /AVG DEATHS/i.test(dashData.fnTile) && /AVG ASSISTS/i.test(dashData.fnTile) && !/real values only/i.test(dashData.tileText) && !/missing stats/i.test(dashData.tileText), dashData.fnTile.replace(/\s+/g, ' ').slice(0, 160));
 
   // 6d. Clips page is always available and free of Rewind branding.
   await nav('clips');
@@ -432,10 +435,26 @@ async function main() {
   const tournShare = await evaluate(`!!document.getElementById('t-share-btn') || document.body.innerHTML.includes('Share Result')`);
   check('Tournament sharing is removed', !tournShare);
 
-  // 9. Sessions page loads.
+  // 9. Sessions page loads and shows deaths/assists for archived Fortnite games.
   await nav('sessions');
   const sessionsText = await evaluate(`document.getElementById('view-root')?.innerText?.trim()?.length || 0`);
   check('Sessions view renders', sessionsText > 20, `${sessionsText} chars`);
+  await sleep(400);
+  await click('.ses-pick[data-id="smoke-sess-fn"]');
+  await sleep(700);
+  const sesFn = await evaluate(`(() => {
+    const table = document.querySelector('#view-root .grid-12 .col-span-8 table.data-table');
+    const headers = table ? [...table.querySelectorAll('thead th')].map(th => (th.textContent || '').trim()) : [];
+    const row = table?.querySelector('tbody tr');
+    const cells = row ? [...row.querySelectorAll('td')].map(td => td.innerText.trim()) : [];
+    const chips = [...document.querySelectorAll('#view-root .stat-chip')].map(e => (e.textContent || '').trim());
+    return { headers, cells, chips };
+  })()`);
+  const deathIdx = sesFn.headers.indexOf('Deaths');
+  const assistIdx = sesFn.headers.indexOf('Assists');
+  check('Sessions show deaths, assists and totals for archived Fortnite matches',
+    deathIdx >= 0 && assistIdx >= 0 && sesFn.cells[deathIdx] === '1' && sesFn.cells[assistIdx] === '1' && sesFn.chips.some(c => /^Deaths\s+1$/i.test(c)) && sesFn.chips.some(c => /^Assists\s+1$/i.test(c)),
+    JSON.stringify({ headers: sesFn.headers, cells: sesFn.cells, chips: sesFn.chips }));
 
   // 10. NEXUS memory shown in topbar and System Monitor.
   await nav('monitor');

@@ -17,6 +17,9 @@ export async function renderSessions(root, ctx, options = {}) {
   if (selectedId) {
     detail = await invoke('sessions:get', { id: selectedId });
   }
+  const deathOf = (m) => (m.deaths !== null && m.deaths !== undefined) ? m.deaths : (m.placement === 1 ? 0 : m.placement ? 1 : null);
+  const archiveDeaths = detail ? detail.matches.reduce((a, m) => a + (deathOf(m) ?? 0), 0) : 0;
+  const archiveAssists = detail ? detail.matches.reduce((a, m) => a + (m.assists ?? 0), 0) : 0;
 
   root.innerHTML = `
     <div class="stack-16">
@@ -100,6 +103,8 @@ export async function renderSessions(root, ctx, options = {}) {
               <div class="row-wrap" style="margin-bottom:14px">
                 <span class="stat-chip">Games <strong>${detail.matches.length}</strong></span>
                 <span class="stat-chip">Elims <strong>${detail.session.totalElims}</strong></span>
+                <span class="stat-chip">Deaths <strong>${archiveDeaths}</strong></span>
+                <span class="stat-chip">Assists <strong>${archiveAssists}</strong></span>
                 <span class="stat-chip">Wins <strong>${detail.session.wins}</strong></span>
                 ${detail.session.tournamentId ? `<span class="stat-chip" style="color:var(--accent-volt)">Points <strong>${detail.session.totalPoints}</strong></span>` : ''}
               </div>
@@ -122,6 +127,8 @@ export async function renderSessions(root, ctx, options = {}) {
                           <th>Duration</th>
                           <th>Place</th>
                           <th>Elims</th>
+                          <th>Deaths</th>
+                          <th>Assists</th>
                           <th>Dmg</th>
                           <th>Size</th>
                           <th></th>
@@ -141,6 +148,8 @@ export async function renderSessions(root, ctx, options = {}) {
                             <td class="mono">${fmtDuration(m.durationSeconds)}</td>
                             <td class="mono">${m.placement ? `#${m.placement}` : `<span class="badge badge-warn">Missing</span>`}</td>
                             <td class="mono">${m.eliminations !== null && m.eliminations !== undefined ? m.eliminations : '—'}</td>
+                            <td class="mono">${deathOf(m) !== null ? deathOf(m) : '—'}</td>
+                            <td class="mono">${m.assists !== null && m.assists !== undefined ? m.assists : '—'}</td>
                             <td class="mono">${m.damageDealt !== null && m.damageDealt !== undefined ? m.damageDealt : '—'}</td>
                             <td class="mono" style="color:var(--text-muted)">${fmtBytes(m.fileSizeBytes)}</td>
                             <td style="text-align:right;white-space:nowrap">

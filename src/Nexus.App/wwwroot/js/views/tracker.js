@@ -202,7 +202,7 @@ export async function renderTracker(root, ctx) {
             ${icon('target', 20)}
             <div class="tracker-empty-title">No tracked matches yet</div>
             <div class="tracker-empty-desc">${activeTab === 'all'
-              ? 'Enable a game above and play. Each finished match is saved here automatically with the stats its source provides.'
+              ? 'Enable a game above and play. Each finished match is saved here automatically.'
               : `${esc(gameName(activeTab))} has no saved matches yet. Enable it above and play a match.`}</div>
           </div>
           ${pendingHtml()}
@@ -212,8 +212,8 @@ export async function renderTracker(root, ctx) {
 
     const kpis = [
       kpi('Matches', String(s.matches)),
-      kpi('Record', s.decided > 0 ? `${s.wins}W – ${s.losses}L` : 'N/A', s.winRate !== null && s.winRate !== undefined ? `${s.winRate}% win rate` : 'Win/loss not available'),
-      kpi('Avg K/D', rate(s.kd, 2), s.kd === null || s.kd === undefined ? 'Deaths not provided' : 'Kills ÷ deaths'),
+      kpi('Record', s.decided > 0 ? `${s.wins}W – ${s.losses}L` : 'N/A', s.winRate !== null && s.winRate !== undefined ? `${s.winRate}% win rate` : ''),
+      kpi('Avg K/D', rate(s.kd, 2), s.kd === null || s.kd === undefined ? '' : 'Kills ÷ deaths'),
       kpi('Avg Kills', rate(s.avgKills, 1), s.totalKills !== null && s.totalKills !== undefined ? `${Math.round(s.totalKills)} total` : ''),
       kpi('Avg Deaths', rate(s.avgDeaths, 1)),
       kpi('Avg Assists', rate(s.avgAssists, 1)),
@@ -253,7 +253,6 @@ export async function renderTracker(root, ctx) {
       <div class="card stack-12">
         <div class="card-header" style="margin-bottom:2px">
           <div class="card-title">${icon('matches', 15)}<span>Tracked Stats</span></div>
-          <span class="card-sub">Only values the game source provides. Missing values show N/A.</span>
         </div>
         <div class="row-wrap" style="gap:6px">${tabs}</div>
         <div class="tracker-best">
@@ -416,7 +415,7 @@ export async function renderTracker(root, ctx) {
       fortnite: [
         'Start Fortnite normally. Nothing else is needed.',
         'NEXUS watches your Fortnite Demos folder read-only and copies each new finished replay into the active session.',
-        'Every copy is parsed in a separate worker process with a timeout and an EventsOnly fallback. A failed parse keeps the match with N/A stats.',
+        'Every copy is parsed in a separate worker process with a timeout and an EventsOnly fallback.',
         'Stats saved per match: eliminations, deaths, assists, damage, placement, win, accuracy and lobby size.'
       ],
       valorant: [
@@ -429,19 +428,18 @@ export async function renderTracker(root, ctx) {
         'Find the Counter-Strike Global Offensive folder (auto-detect uses your Steam libraries).',
         'Write the NEXUS config file into game\\csgo\\cfg. NEXUS asks before writing.',
         'Start CS2. The game reads the config at launch and sends map data to 127.0.0.1 in real time.',
-        'Each played map (competitive, casual, wingman…) is saved when the map ends. Kills, deaths, assists, score, MVPs, rounds and win/loss are saved. Damage is not in CS2 GSI (N/A).'
+        'Each played map (competitive, casual, wingman…) is saved when the map ends. Kills, deaths, assists, score, MVPs, rounds and win/loss are saved.'
       ],
       lol: [
         'No setup and no key are needed.',
         'While League of Legends runs, NEXUS reads the official Live Client Data API on 127.0.0.1:2999 (only available in a match).',
-        'The game is saved when the match ends. Kills, deaths, assists, CS, wards, level and win/loss are saved.',
-        'Damage dealt is not provided by the API (N/A).'
+        'The game is saved when the match ends. Kills, deaths, assists, CS, wards, level and win/loss are saved.'
       ],
       dota2: [
         'Find the dota 2 beta folder (auto-detect uses your Steam libraries).',
         'Write the NEXUS config file into game\\dota\\cfg\\gamestate_integration. NEXUS asks before writing.',
         'Start Dota 2. The game reads the config at launch and sends game data to 127.0.0.1 in real time.',
-        'Each game is saved when it ends. Kills, deaths, assists, hero damage, GPM, XPM, last hits, denies, hero level, net worth and win/loss are saved. Placement does not exist (N/A).'
+        'Each game is saved when it ends. Kills, deaths, assists, hero damage, GPM, XPM, last hits, denies, hero level, net worth and win/loss are saved.'
       ],
       pubg: [
         'Create a free developer account at developer.pubg.com and copy your API key.',
@@ -453,7 +451,7 @@ export async function renderTracker(root, ctx) {
         'No API key is needed. Enter your exact in-game Rocket League name so NEXUS can find your row in the stats.',
         'NEXUS writes the official Stats API settings (PacketSendRate=5, Port=49123) into TAStatsAPI.ini in the game folder. Close Rocket League first; NEXUS asks before writing.',
         'Start Rocket League. While it runs, NEXUS connects to the local Stats API on 127.0.0.1:49123.',
-        'When a match ends, goals, assists, saves, shots, demos, score and win/loss are saved automatically. Deaths and damage do not exist in the Stats API (N/A).'
+        'When a match ends, goals, assists, saves, shots, demos, score and win/loss are saved automatically.'
       ]
     }[game] || [];
 
@@ -851,7 +849,7 @@ export async function renderTracker(root, ctx) {
       title: `Match Details & Correction · ${gameName(m.game)}`,
       size: 'wide',
       bodyHtml: `
-        <div class="notice-bar">${icon('edit', 16)}<span>Automatic values stay as recorded. Use this only to fix mistakes. Leave a field empty when the value is unknown (shown as N/A).</span></div>
+        <div class="notice-bar">${icon('edit', 16)}<span>Edit the recorded match values below.</span></div>
         ${extraChipsHtml(m)}
         <div class="form-grid-2">
           <div class="field"><label class="field-label" for="em-k">Kills</label><input class="input" id="em-k" type="number" min="0" value="${esc(val(m.kills))}" /></div>
@@ -861,7 +859,7 @@ export async function renderTracker(root, ctx) {
           <div class="field"><label class="field-label" for="em-place">Placement</label><input class="input" id="em-place" type="number" min="1" value="${esc(val(m.placement))}" /></div>
           <div class="field"><label class="field-label" for="em-win">Result</label>
             <select class="select" id="em-win">
-              <option value="" ${m.win === null || m.win === undefined ? 'selected' : ''}>N/A</option>
+              <option value="" ${m.win === null || m.win === undefined ? 'selected' : ''}>Not set</option>
               <option value="true" ${m.win === true ? 'selected' : ''}>Win</option>
               <option value="false" ${m.win === false ? 'selected' : ''}>Loss</option>
             </select>

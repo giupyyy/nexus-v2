@@ -144,6 +144,8 @@ export async function renderMatches(root, ctx, options = {}) {
                         <th data-sort="recorded" data-sort-type="text">Recorded</th>
                         <th data-sort="place" data-sort-type="num">Place</th>
                         <th data-sort="elims" data-sort-type="num">Elims</th>
+                        <th data-sort="deaths" data-sort-type="num">Deaths</th>
+                        <th data-sort="assists" data-sort-type="num">Assists</th>
                         <th data-sort="dmg" data-sort-type="num">Dmg</th>
                         <th data-sort="dur" data-sort-type="num">Dur</th>
                         <th data-sort="pts" data-sort-type="num">Pts</th>
@@ -165,6 +167,8 @@ export async function renderMatches(root, ctx, options = {}) {
                           <td style="font-size:11.5px;color:var(--text-secondary)" data-sort-value="${esc(m.recordedAtUtc || '')}">${fmtDateTime(m.recordedAtUtc)}</td>
                           <td class="mono" data-sort-value="${m.placement ?? ''}">${m.placement ? `<span class="${m.placement === 1 ? 'badge badge-volt' : ''}">#${m.placement}</span>` : `<span class="badge badge-warn">Edit</span>`}</td>
                           <td class="mono" data-sort-value="${m.eliminations ?? ''}">${m.eliminations ?? '—'}</td>
+                          <td class="mono" data-sort-value="${m.deaths ?? ''}">${m.deaths ?? '—'}</td>
+                          <td class="mono" data-sort-value="${m.assists ?? ''}">${m.assists ?? '—'}</td>
                           <td class="mono" data-sort-value="${m.damageDealt ?? ''}">${m.damageDealt ?? '—'}</td>
                           <td class="mono" style="color:var(--text-secondary)" data-sort-value="${m.durationSeconds ?? ''}">${fmtDuration(m.durationSeconds)}</td>
                           <td class="mono" style="color:var(--accent-volt);font-weight:700" data-sort-value="${m.tournamentId ? m.computedPoints : ''}">${m.tournamentId ? m.computedPoints : '—'}</td>
@@ -350,6 +354,7 @@ export function openEditMatchModal(match, tournaments, onSaved) {
       <div class="form-grid-4">
         <div class="field"><label class="field-label">Placement (#)</label><input class="input mono" type="number" min="1" max="100" id="em-place" value="${match.placement ?? ''}" placeholder="1–100" /></div>
         <div class="field"><label class="field-label">Eliminations</label><input class="input mono" type="number" min="0" id="em-elims" value="${match.eliminations ?? ''}" placeholder="0" /></div>
+        <div class="field"><label class="field-label">Deaths</label><input class="input mono" type="number" min="0" id="em-deaths" value="${match.deaths ?? ''}" placeholder="0" /></div>
         <div class="field"><label class="field-label">Assists</label><input class="input mono" type="number" min="0" id="em-assists" value="${match.assists ?? ''}" placeholder="0" /></div>
         <div class="field"><label class="field-label">Duration (sec)</label><input class="input mono" type="number" min="0" id="em-dur" value="${match.durationSeconds ?? ''}" placeholder="sec" /></div>
       </div>
@@ -377,6 +382,7 @@ export function openEditMatchModal(match, tournaments, onSaved) {
             tournamentId: el.querySelector('#em-tourney').value || null,
             placement: numOrNull('#em-place'),
             eliminations: numOrNull('#em-elims'),
+            deaths: numOrNull('#em-deaths'),
             assists: numOrNull('#em-assists'),
             durationSeconds: numOrNull('#em-dur'),
             damageDealt: numOrNull('#em-dmgd'),

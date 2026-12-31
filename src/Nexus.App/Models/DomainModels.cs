@@ -180,6 +180,7 @@ public sealed class MatchRecord
     public string Mode { get; set; } = string.Empty;
     public int? Placement { get; set; }
     public int? Eliminations { get; set; }
+    public int? Deaths { get; set; }
     public int? Assists { get; set; }
     public int? DamageDealt { get; set; }
     public int? DamageTaken { get; set; }

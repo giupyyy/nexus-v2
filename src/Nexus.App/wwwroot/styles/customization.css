@@ -606,7 +606,7 @@ body.glow-on .status-dot.live {
 }
 .dash-game-name { font-weight: 650; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dash-game-count { margin-left: auto; font-size: 11px; color: var(--text-muted); white-space: nowrap; }
-.dash-game-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; }
+.dash-game-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 10px; width: 100%; }
 .dash-game-metric { display: flex; flex-direction: column; gap: 1px; }
 .dash-game-metric span { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); }
 .dash-game-metric strong { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
