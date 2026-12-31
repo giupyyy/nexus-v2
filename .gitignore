@@ -1,0 +1,26 @@
+# Build outputs
+bin/
+obj/
+publish/
+*.zip
+*.user
+*.suo
+*.log
+
+# Visual Studio / VS Code
+.vs/
+.vscode/
+
+# Runtime data (never commit local user DB or replays)
+*.db
+*.db-shm
+*.db-wal
+*.replay
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Local agent workspace
+.freebuff/

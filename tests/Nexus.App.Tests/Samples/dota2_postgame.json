@@ -1,0 +1,27 @@
+{
+  "auth": { "token": "test-token" },
+  "provider": { "name": "Dota 2", "appid": 570, "version": 47, "timestamp": 1734502400 },
+  "map": {
+    "name": "dota",
+    "matchid": "7912345678",
+    "game_time": 2284,
+    "clock_time": 2194,
+    "game_state": "DOTA_GAMERULES_STATE_POST_GAME",
+    "win_team": "radiant"
+  },
+  "player": {
+    "steamid": "76561198000000001",
+    "name": "TestPlayer",
+    "activity": "playing",
+    "kills": 12,
+    "deaths": 5,
+    "assists": 18,
+    "last_hits": 260,
+    "denies": 14,
+    "team_name": "radiant",
+    "gpm": 560,
+    "xpm": 690,
+    "hero_damage": 32450
+  },
+  "hero": { "id": 74, "name": "npc_dota_hero_invoker", "level": 25 }
+}

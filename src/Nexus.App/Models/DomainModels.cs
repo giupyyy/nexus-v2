@@ -1,0 +1,320 @@
+using System.Text.Json.Serialization;
+
+namespace Nexus.App.Models;
+
+public sealed class AppSettings
+{
+    public string ReplaySourceFolder { get; set; } = string.Empty;
+    public string ArchiveFolder { get; set; } = string.Empty;
+    public List<string> ClipFolders { get; set; } = new();
+    public bool ClipsEnabled { get; set; }
+    public int ClipAutoMatchWindowMinutes { get; set; } = 15;
+    public bool MinimizeToTray { get; set; }
+    public bool CloseToTray { get; set; } = true;
+    public bool StartWithWindows { get; set; }
+    public bool NotifyOnMatchSaved { get; set; } = true;
+    public bool ConfirmStopSession { get; set; } = true;
+    public string DefaultGameMode { get; set; } = "Ranked Solo";
+}
+
+public sealed class ProfileInfo
+{
+    // Simple profile: a name and a picture. Older saved profiles still load because unknown JSON fields are ignored.
+    public string DisplayName { get; set; } = string.Empty;
+    // Small embedded picture (data URL). Keeps the profile portable and safe for exports.
+    public string AvatarDataUrl { get; set; } = string.Empty;
+
+    public static ProfileInfo CreateDefault() => new();
+}
+
+public sealed class WidgetLayout
+{
+    public string Id { get; set; } = string.Empty;
+    public bool Visible { get; set; } = true;
+    public int Span { get; set; } = 1; // 1 = half, 2 = full
+    public int Order { get; set; }
+}
+
+public sealed class CustomizationSettings
+{
+    public string Preset { get; set; } = "obsidian";
+    public string AccentColor { get; set; } = "#C8F135";
+    public string Accent2Color { get; set; } = "#22D3EE";
+    public string BackgroundColor { get; set; } = "#090B0E";
+    public string CardColor { get; set; } = "#12171F";
+    public string FontPairing { get; set; } = "modern"; // modern | tactical | technical
+    public string BackgroundPattern { get; set; } = "aurora"; // aurora | none | grid | dots | diagonal
+    public bool Glow { get; set; }
+    public double FontScale { get; set; } = 1.0;
+    public string Density { get; set; } = "comfortable"; // compact | comfortable | spacious
+    public int CornerRadius { get; set; } = 11;
+    public int Transparency { get; set; } = 0; // 0..35 percent card translucency
+    public bool Animations { get; set; } = true;
+    public string BackgroundImagePath { get; set; } = string.Empty;
+    public int BackgroundDim { get; set; } = 55; // 0..90 percent
+    public int BackgroundBlur { get; set; } = 0; // 0..24 px
+    public bool AdaptiveBackground { get; set; } = true; // accent + surface colors follow the background image
+    public bool SidebarCollapsed { get; set; }
+    public List<string> SidebarOrder { get; set; } = new();
+    public List<string> HiddenNav { get; set; } = new();
+    public List<WidgetLayout> DashboardWidgets { get; set; } = new();
+    [JsonIgnore]
+    public string BackgroundImageUrl { get; set; } = string.Empty;
+
+    // "settings" is always visible. "info" is pinned at the very bottom of the sidebar and is not part of this list.
+    public static readonly string[] DefaultSidebarOrder =
+    {
+        "dashboard", "tracker", "sessions", "compare", "tournaments", "matches", "customization", "monitor", "clips", "settings"
+    };
+
+    public static readonly (string Id, int Span)[] DefaultWidgets =
+    {
+        ("hero", 2),
+        ("telemetry", 1),
+        ("tournaments", 1),
+        ("insights", 2),
+        ("goals", 2),
+        ("recentMatches", 2),
+        ("recentSessions", 1),
+        ("recentClips", 1)
+    };
+
+    public static CustomizationSettings CreateDefault()
+    {
+        return new CustomizationSettings
+        {
+            Preset = "obsidian",
+            AccentColor = "#C8F135",
+            Accent2Color = "#22D3EE",
+            BackgroundColor = "#090B0E",
+            CardColor = "#12171F",
+            FontPairing = "modern",
+            BackgroundPattern = "aurora",
+            Glow = false,
+            FontScale = 1.0,
+            Density = "comfortable",
+            CornerRadius = 11,
+            Transparency = 0,
+            Animations = true,
+            BackgroundImagePath = string.Empty,
+            BackgroundDim = 55,
+            BackgroundBlur = 0,
+            AdaptiveBackground = true,
+            SidebarCollapsed = false,
+            SidebarOrder = DefaultSidebarOrder.ToList(),
+            HiddenNav = new List<string>(),
+            DashboardWidgets = DefaultWidgets.Select((w, i) => new WidgetLayout
+            {
+                Id = w.Id,
+                Span = w.Span,
+                Visible = true,
+                Order = i
+            }).ToList()
+        };
+    }
+}
+
+public sealed class ReplayHeaderInfo
+{
+    public bool IsValid { get; set; }
+    public uint FileVersion { get; set; }
+    public uint LengthInMs { get; set; }
+    public uint NetworkVersion { get; set; }
+    public uint Changelist { get; set; }
+    public string FriendlyName { get; set; } = string.Empty;
+    public bool IsLive { get; set; }
+    public DateTime? RecordedAtUtc { get; set; }
+    public bool IsCompressed { get; set; }
+    public bool IsEncrypted { get; set; }
+    public string? Error { get; set; }
+}
+
+public sealed class SessionRecord
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Mode { get; set; } = string.Empty;
+    public string? TournamentId { get; set; }
+    public string? TournamentName { get; set; }
+    public string StartedAtUtc { get; set; } = string.Empty;
+    public string? EndedAtUtc { get; set; }
+    public string Status { get; set; } = "active"; // active | completed
+    public string ArchivePath { get; set; } = string.Empty;
+    public string Notes { get; set; } = string.Empty;
+    public string Game { get; set; } = string.Empty;
+    public string Source { get; set; } = "manual"; // manual | auto
+    public int MatchCount { get; set; }
+    public int TotalElims { get; set; }
+    public int Wins { get; set; }
+    public double TotalPoints { get; set; }
+}
+
+public sealed class MatchRecord
+{
+    public string Id { get; set; } = string.Empty;
+    public string? SessionId { get; set; }
+    public string? SessionName { get; set; }
+    public string? TournamentId { get; set; }
+    public string? TournamentName { get; set; }
+    public int GameNumber { get; set; }
+    public string Label { get; set; } = string.Empty; // Game 1, Game 2, ...
+    public string OriginalFileName { get; set; } = string.Empty;
+    public string OriginalFilePath { get; set; } = string.Empty;
+    public string ArchivedFilePath { get; set; } = string.Empty;
+    public string FileHash { get; set; } = string.Empty;
+    public long FileSizeBytes { get; set; }
+    public string RecordedAtUtc { get; set; } = string.Empty;
+    public int? DurationSeconds { get; set; }
+    public uint? Changelist { get; set; }
+    public bool IsEncrypted { get; set; }
+    public bool StatsComplete { get; set; }
+    public string Mode { get; set; } = string.Empty;
+    public int? Placement { get; set; }
+    public int? Eliminations { get; set; }
+    public int? Assists { get; set; }
+    public int? DamageDealt { get; set; }
+    public int? DamageTaken { get; set; }
+    public string DropSpot { get; set; } = string.Empty;
+    public string Tags { get; set; } = string.Empty;
+    public string Notes { get; set; } = string.Empty;
+    public double ComputedPoints { get; set; }
+    public int ClipCount { get; set; }
+    public string CreatedAtUtc { get; set; } = string.Empty;
+}
+
+public sealed class ClipRecord
+{
+    public string Id { get; set; } = string.Empty;
+    public string FileName { get; set; } = string.Empty;
+    public string FilePath { get; set; } = string.Empty;
+    public string FolderGroup { get; set; } = string.Empty;
+    public string SourceRoot { get; set; } = string.Empty;
+    public long FileSizeBytes { get; set; }
+    public string CreatedAtUtc { get; set; } = string.Empty;
+    public string ModifiedAtUtc { get; set; } = string.Empty;
+    public string? MatchId { get; set; }
+    public string? MatchLabel { get; set; }
+    public string? SuggestedMatchId { get; set; }
+    public string? SuggestedMatchLabel { get; set; }
+    public bool IsFavorite { get; set; }
+    public string Tags { get; set; } = string.Empty;
+    public string Notes { get; set; } = string.Empty;
+    public string MediaUrl { get; set; } = string.Empty;
+}
+
+public sealed class PlacementPointRule
+{
+    public int Placement { get; set; }
+    public double Points { get; set; }
+}
+
+public sealed class TournamentScoringConfig
+{
+    public double PointsPerElimination { get; set; } = 2.0;
+    public double? MaxEliminationPoints { get; set; }
+    public int MaxGames { get; set; } = 10;
+    public List<PlacementPointRule> PlacementThresholds { get; set; } = new();
+}
+
+public sealed class TournamentRecord
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Format { get; set; } = "Solo";
+    public string Region { get; set; } = "EU";
+    public string EventDate { get; set; } = string.Empty;
+    public string Status { get; set; } = "upcoming"; // upcoming | active | completed
+    public string Notes { get; set; } = string.Empty;
+    public TournamentScoringConfig Scoring { get; set; } = new();
+    public string CreatedAtUtc { get; set; } = string.Empty;
+    public int MatchCount { get; set; }
+    public double TotalPoints { get; set; }
+    public int TotalElims { get; set; }
+    public int Wins { get; set; }
+    public double? AvgPlacement { get; set; }
+    public double? AvgPoints { get; set; }
+}
+
+public sealed class DiskDriveSnapshot
+{
+    public string Name { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public long TotalBytes { get; set; }
+    public long FreeBytes { get; set; }
+    public double UsedPercent { get; set; }
+}
+
+public sealed class SystemHardwareInfo
+{
+    public string CpuName { get; set; } = "Unknown CPU";
+    public int CpuCores { get; set; }
+    public int CpuThreads { get; set; }
+    public string GpuName { get; set; } = "Unknown GPU";
+    public long? GpuVramBytes { get; set; }
+    public long TotalRamBytes { get; set; }
+    public string OsVersion { get; set; } = string.Empty;
+    public string MachineName { get; set; } = string.Empty;
+}
+
+public sealed class SystemSnapshot
+{
+    public string TimestampUtc { get; set; } = string.Empty;
+    public double? CpuPercent { get; set; }
+    public double RamPercent { get; set; }
+    public long RamUsedBytes { get; set; }
+    public long RamTotalBytes { get; set; }
+    public double? GpuPercent { get; set; }
+    public double? CpuTempC { get; set; }
+    public double? GpuTempC { get; set; }
+    public double NetDownKbps { get; set; }
+    public double NetUpKbps { get; set; }
+    public double? DiskReadKbps { get; set; }
+    public double? DiskWriteKbps { get; set; }
+    public long UptimeSeconds { get; set; }
+    public List<DiskDriveSnapshot> Drives { get; set; } = new();
+    public SystemHardwareInfo Hardware { get; set; } = new();
+}
+
+public sealed class CandidateReplayFile
+{
+    public string FileName { get; set; } = string.Empty;
+    public string FilePath { get; set; } = string.Empty;
+    public long FileSizeBytes { get; set; }
+    public string RecordedAtUtc { get; set; } = string.Empty;
+    public int? DurationSeconds { get; set; }
+    public bool IsEncrypted { get; set; }
+    public bool IsLive { get; set; }
+    public uint? Changelist { get; set; }
+    public string FriendlyName { get; set; } = string.Empty;
+    public bool AlreadyArchived { get; set; }
+}
+
+public sealed class WatcherStatus
+{
+    public bool IsWatching { get; set; }
+    public string SourceFolder { get; set; } = string.Empty;
+    public bool SourceFolderExists { get; set; }
+    public int SourceReplayCount { get; set; }
+    public string? LastArchivedLabel { get; set; }
+    public string? LastArchivedAtUtc { get; set; }
+    public string? LastError { get; set; }
+}
+
+public sealed class DashboardSummary
+{
+    public SessionRecord? ActiveSession { get; set; }
+    public WatcherStatus Watcher { get; set; } = new();
+    public int TotalSessions { get; set; }
+    public int TotalMatches { get; set; }
+    public int TotalClips { get; set; }
+    public int TotalTournaments { get; set; }
+    public int MatchesMissingStats { get; set; }
+    public List<SessionRecord> RecentSessions { get; set; } = new();
+    public List<MatchRecord> RecentMatches { get; set; } = new();
+    public List<ClipRecord> RecentClips { get; set; } = new();
+    public TournamentRecord? ActiveTournament { get; set; }
+    public bool ClipsEnabled { get; set; }
+    public bool DemosFolderFound { get; set; }
+    public bool RewindFolderFound { get; set; }
+    public TrackingOverview? Tracking { get; set; }
+}

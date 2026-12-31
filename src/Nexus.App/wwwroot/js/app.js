@@ -1,0 +1,721 @@
+import { invoke, on } from './bridge.js';
+import { icon } from './icons.js';
+import { esc, toast, openModal, closeModal, fmtElapsed } from './ui.js';
+import { applyCustomization, sanitizeCustomization, DEFAULT_CUSTOMIZATION } from './customization.js';
+import { renderDashboard } from './views/dashboard.js';
+import { renderTracker } from './views/tracker.js';
+import { renderSessions } from './views/sessions.js';
+import { renderCompare } from './views/compare.js';
+import { renderTournaments } from './views/tournaments.js';
+import { renderMatches, openEditMatchModal } from './views/matches.js';
+import { renderClips, openClipPlayerModal } from './views/clips.js';
+import { renderMonitor } from './views/monitor.js';
+import { renderCustomization } from './views/customization.js';
+import { renderSettings } from './views/settings.js';
+import { renderInfo } from './views/info.js';
+
+export const NAV_ITEMS = [
+  { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', subtitle: 'Your overview, live session and system status' },
+  { id: 'tracker', label: 'Auto Tracking', icon: 'radar', subtitle: 'Automatic game detection, sessions and per-game stats' },
+  { id: 'sessions', label: 'Sessions', icon: 'sessions', subtitle: 'Auto-archive Fortnite replays as Game 1, 2…' },
+  { id: 'compare', label: 'Compare', icon: 'compare', subtitle: 'Compare sessions or time periods, per game' },
+  { id: 'tournaments', label: 'Tournaments', icon: 'trophy', subtitle: 'Configurable scoring and event tracking' },
+  { id: 'matches', label: 'Matches & Stats', icon: 'matches', subtitle: 'Replay archive, manual stats and charts' },
+  { id: 'clips', label: 'Clips', icon: 'clips', subtitle: 'Optional read-only Rewind clip library' },
+  { id: 'monitor', label: 'System Monitor', icon: 'monitor', subtitle: 'Real-time Windows hardware telemetry' },
+  { id: 'customization', label: 'Customization', icon: 'palette', subtitle: 'Themes, colors, layout and widget studio' },
+  { id: 'info', label: 'Info', icon: 'info', subtitle: 'About NEXUS and its creator', pinned: true },
+  { id: 'settings', label: 'Settings', icon: 'settings', subtitle: 'Profile, paths, optional clips, backups and preferences', locked: true }
+];
+
+const PAGE_MAP = Object.fromEntries(NAV_ITEMS.map((p) => [p.id, p]));
+
+export const appState = {
+  route: 'dashboard',
+  activeSession: null,
+  clipsEnabled: false,
+  customization: sanitizeCustomization(DEFAULT_CUSTOMIZATION),
+  profile: null,
+  latestSys: null,
+  sysHistory: [],
+  cleanupFn: null,
+  dashboardCounts: { matches: 0, clips: 0 }
+};
+
+let saveTimer = null;
+
+export function isNavVisible(id) {
+  if (id === 'settings' || id === 'info') return true;
+  if (id === 'clips' && !appState.clipsEnabled) return false;
+  return !appState.customization.hiddenNav.includes(id);
+}
+
+export function getVisibleNavItems() {
+  const main = appState.customization.sidebarOrder
+    .filter((id) => id !== 'info')
+    .filter(isNavVisible)
+    .map((id) => PAGE_MAP[id])
+    .filter(Boolean);
+  return [...main, PAGE_MAP.info];
+}
+
+async function emitCustomizationStatus(text, state = 'ok') {
+  document.dispatchEvent(new CustomEvent('nexus:customization-status', { detail: { text, state } }));
+}
+
+export async function saveCustomization(next, options = {}) {
+  appState.customization = sanitizeCustomization(next);
+  applyCustomization(appState.customization);
+  buildSidebar();
+  if (appState.route === 'dashboard' && !options.skipDashboardRefresh) {
+    navigate('dashboard');
+  }
+  if (typeof options.onApplied === 'function') options.onApplied(appState.customization);
+
+  clearTimeout(saveTimer);
+  await emitCustomizationStatus('Saving…', 'saving');
+  saveTimer = setTimeout(async () => {
+    try {
+      const saved = await invoke('customization:save', appState.customization);
+      appState.customization = sanitizeCustomization(saved);
+      applyCustomization(appState.customization);
+      buildSidebar();
+      await emitCustomizationStatus('Saved automatically', 'ok');
+      if (typeof options.onSaved === 'function') options.onSaved(appState.customization);
+    } catch (err) {
+      await emitCustomizationStatus(`Save failed: ${err.message}`, 'error');
+    }
+  }, 350);
+}
+
+export function navigate(route, options = {}) {
+  let page = PAGE_MAP[route] || PAGE_MAP.dashboard;
+  if (!isNavVisible(page.id)) page = PAGE_MAP.dashboard;
+  appState.route = page.id;
+
+  document.getElementById('page-title').textContent = page.label;
+  document.getElementById('page-subtitle').textContent = page.subtitle;
+
+  document.querySelectorAll('.nav-item').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.nav === page.id);
+  });
+
+  if (typeof appState.cleanupFn === 'function') {
+    try { appState.cleanupFn(); } catch { }
+    appState.cleanupFn = null;
+  }
+
+  const root = document.getElementById('view-root');
+  root.classList.remove('view-enter');
+  void root.offsetWidth;
+  root.classList.add('view-enter');
+  root.scrollTop = 0;
+
+  const ctx = {
+    navigate,
+    appState,
+    refreshShellStatus,
+    saveCustomization,
+    stopActiveSession: stopActiveSessionWithFeedback,
+    openStartSessionModal,
+    openEditMatchModal: (match, tournaments, onSaved) => openEditMatchModal(match, tournaments, async () => {
+      await refreshShellStatus();
+      if (onSaved) onSaved();
+    }),
+    openClipPlayerModal
+  };
+
+  const rendererMap = {
+    dashboard: renderDashboard,
+    tracker: renderTracker,
+    sessions: renderSessions,
+    compare: renderCompare,
+    tournaments: renderTournaments,
+    matches: renderMatches,
+    clips: renderClips,
+    monitor: renderMonitor,
+    customization: renderCustomization,
+    settings: renderSettings,
+    info: renderInfo
+  };
+
+  const fn = rendererMap[page.id] || renderDashboard;
+  Promise.resolve(fn(root, ctx, options)).then((cleanup) => {
+    if (appState.route === page.id && typeof cleanup === 'function') {
+      appState.cleanupFn = cleanup;
+    }
+  }).catch((err) => {
+    root.innerHTML = `<div class="notice-bar warn">${icon('info', 16)}<span>Failed to load view: ${esc(err.message)}</span></div>`;
+  });
+}
+
+export function buildSidebar() {
+  const nav = document.getElementById('sidebar-nav');
+  nav.innerHTML = getVisibleNavItems().filter((item) => item.id !== 'info').map((item) => `
+    <button class="nav-item" type="button" data-nav="${item.id}" title="${esc(item.label)}">
+      ${icon(item.icon, 16)}
+      <span>${esc(item.label)}</span>
+      ${item.id === 'sessions' ? '<span class="nav-badge hidden" id="nav-badge-session"></span>' : ''}
+      ${item.id === 'matches' ? '<span class="nav-badge hidden" id="nav-badge-matches"></span>' : ''}
+      ${item.id === 'clips' ? '<span class="nav-badge hidden" id="nav-badge-clips"></span>' : ''}
+    </button>
+  `).join('');
+
+  nav.querySelectorAll('.nav-item').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.nav === appState.route);
+    btn.addEventListener('click', () => navigate(btn.dataset.nav));
+  });
+
+  const infoBtn = document.getElementById('sidebar-info-btn');
+  if (infoBtn) {
+    infoBtn.classList.toggle('active', appState.route === 'info');
+    infoBtn.onclick = () => navigate('info');
+  }
+
+  const collapseBtn = document.getElementById('sidebar-collapse-btn');
+  if (collapseBtn) {
+    const collapsed = appState.customization.sidebarCollapsed;
+    collapseBtn.innerHTML = icon(collapsed ? 'expand' : 'collapse', 15);
+    collapseBtn.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+    collapseBtn.onclick = () => saveCustomization({
+      ...appState.customization,
+      sidebarCollapsed: !appState.customization.sidebarCollapsed
+    });
+  }
+
+  document.getElementById('cmd-trigger-label').innerHTML = `${icon('search', 13)}<span>Quick jump…</span>`;
+  document.getElementById('cmd-palette-trigger').onclick = openCommandPalette;
+
+  document.querySelectorAll('#topbar-telemetry [data-nav]').forEach((el) => {
+    el.onclick = () => navigate(el.dataset.nav);
+  });
+
+  document.getElementById('topbar-session-btn').onclick = async () => {
+    if (appState.activeSession) {
+      await stopActiveSessionWithFeedback();
+    } else {
+      await openStartSessionModal();
+    }
+  };
+}
+
+export async function refreshShellStatus() {
+  try {
+    const dash = await invoke('dashboard:get');
+    const clipsChanged = appState.clipsEnabled !== Boolean(dash.clipsEnabled);
+    appState.clipsEnabled = Boolean(dash.clipsEnabled);
+    appState.activeSession = dash.activeSession || null;
+    appState.dashboardCounts = { matches: dash.totalMatches ?? 0, clips: dash.totalClips ?? 0 };
+    updateSessionChrome();
+    updateNavBadges(dash);
+    if (clipsChanged) buildSidebar();
+  } catch { }
+}
+
+function updateNavBadges(dash) {
+  const sBadge = document.getElementById('nav-badge-session');
+  if (sBadge) {
+    if (dash.activeSession) {
+      sBadge.textContent = 'LIVE';
+      sBadge.className = 'nav-badge live';
+    } else {
+      sBadge.className = 'nav-badge hidden';
+    }
+  }
+  const mBadge = document.getElementById('nav-badge-matches');
+  if (mBadge) {
+    if (dash.totalMatches > 0) {
+      mBadge.textContent = String(dash.totalMatches);
+      mBadge.className = 'nav-badge';
+    } else mBadge.className = 'nav-badge hidden';
+  }
+  const cBadge = document.getElementById('nav-badge-clips');
+  if (cBadge) {
+    if (dash.clipsEnabled && dash.totalClips > 0) {
+      cBadge.textContent = String(dash.totalClips);
+      cBadge.className = 'nav-badge';
+    } else cBadge.className = 'nav-badge hidden';
+  }
+}
+
+function updateSessionChrome() {
+  const dot = document.getElementById('sb-session-dot');
+  const lbl = document.getElementById('sb-session-label');
+  const meta = document.getElementById('sb-session-meta');
+  const btn = document.getElementById('topbar-session-btn');
+
+  if (appState.activeSession) {
+    dot.className = 'status-dot live';
+    lbl.textContent = appState.activeSession.name;
+    meta.textContent = `${appState.activeSession.matchCount} game(s) · ${fmtElapsed(appState.activeSession.startedAtUtc)}`;
+    btn.className = 'btn btn-danger btn-sm';
+    btn.innerHTML = `${icon('stop', 13)}<span>Stop Session</span>`;
+  } else {
+    dot.className = 'status-dot idle';
+    lbl.textContent = 'No Active Session';
+    meta.textContent = 'Ready to archive replays';
+    btn.className = 'btn btn-primary btn-sm';
+    btn.innerHTML = `${icon('play', 13)}<span>Start Session</span>`;
+  }
+}
+
+function updateTelemetryChrome(snap) {
+  if (!snap) return;
+  const cpuEl = document.getElementById('tb-cpu');
+  const ramEl = document.getElementById('tb-ram');
+  if (cpuEl) cpuEl.textContent = snap.cpuPercent !== null && snap.cpuPercent !== undefined ? `${Math.round(snap.cpuPercent)}%` : 'N/A';
+  if (ramEl) ramEl.textContent = `${Math.round(snap.ramPercent)}%`;
+}
+
+export async function openStartSessionModal(onStarted) {
+  let tournaments = [];
+  let defaultMode = 'Ranked Solo';
+  try {
+    const [tList, cfg] = await Promise.all([invoke('tournaments:list'), invoke('settings:get')]);
+    tournaments = tList || [];
+    defaultMode = cfg?.settings?.defaultGameMode || defaultMode;
+  } catch { }
+
+  const nowLabel = new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const nowTime = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+
+  openModal({
+    title: 'Start New Session',
+    bodyHtml: `
+      <div class="notice-bar">
+        ${icon('shield', 16)}
+        <span>NEXUS watches your Fortnite Demos folder read-only and copies each finished replay as <strong>Game 1, Game 2, …</strong> Originals are never modified or deleted.</span>
+      </div>
+      <div class="field">
+        <label class="field-label" for="ss-name">Session Name</label>
+        <input class="input" id="ss-name" value="Grind · ${esc(nowLabel)} ${esc(nowTime)}" placeholder="e.g. Solo Cash Cup Open" />
+      </div>
+      <div class="form-grid-2">
+        <div class="field">
+          <label class="field-label" for="ss-mode">Mode</label>
+          <select class="select" id="ss-mode">
+            ${['Ranked Solo', 'Ranked Duo', 'Tournament Solo', 'Tournament Duo', 'Tournament Trio', 'Reload', 'Scrims', 'Creative / 1v1']
+              .map((m) => `<option ${defaultMode === m ? 'selected' : ''}>${m}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field">
+          <label class="field-label" for="ss-tourney">Link Tournament (optional)</label>
+          <select class="select" id="ss-tourney">
+            <option value="">None</option>
+            ${tournaments.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label class="field-label" for="ss-notes">Notes (optional)</label>
+        <textarea class="textarea" id="ss-notes" placeholder="Warmup routine, drop spot focus, duo partner…"></textarea>
+      </div>
+    `,
+    footerHtml: `
+      <button class="btn btn-ghost" type="button" id="ss-cancel">Cancel</button>
+      <button class="btn btn-primary" type="button" id="ss-start">${icon('play', 14)}<span>Start Watching &amp; Archiving</span></button>
+    `,
+    onMount: (el, close) => {
+      el.querySelector('#ss-cancel').addEventListener('click', close);
+      el.querySelector('#ss-start').addEventListener('click', async () => {
+        const name = el.querySelector('#ss-name').value.trim();
+        const mode = el.querySelector('#ss-mode').value;
+        const tournamentId = el.querySelector('#ss-tourney').value || null;
+        const notes = el.querySelector('#ss-notes').value.trim();
+        try {
+          const s = await invoke('sessions:start', { name, mode, tournamentId, notes });
+          appState.activeSession = s;
+          close();
+          toast(`Session "${s.name}" started. Watching for new replays.`, 'ok');
+          await refreshShellStatus();
+          if (typeof onStarted === 'function') onStarted(s);
+          else if (appState.route === 'dashboard' || appState.route === 'sessions') navigate(appState.route);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      });
+      setTimeout(() => el.querySelector('#ss-name')?.focus(), 40);
+    }
+  });
+}
+
+async function completeStopActiveSession() {
+  try {
+    const stopped = await invoke('sessions:stop');
+    appState.activeSession = null;
+    if (stopped) {
+      toast(`Stopped "${stopped.name}" (${stopped.matchCount} game(s) archived).`, 'ok');
+    }
+    await refreshShellStatus();
+    if (appState.route === 'dashboard' || appState.route === 'sessions') navigate(appState.route);
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+export async function stopActiveSessionWithFeedback() {
+  if (!appState.activeSession) return;
+  let confirmStop = true;
+  try {
+    const cfg = await invoke('settings:get');
+    confirmStop = cfg?.settings?.confirmStopSession !== false;
+  } catch { }
+
+  if (!confirmStop) {
+    await completeStopActiveSession();
+    return;
+  }
+
+  openModal({
+    title: 'Stop Active Session?',
+    bodyHtml: `<p style="color:var(--text-secondary)">NEXUS will stop watching for new replays. Archived copies stay in your library and original replays are untouched.</p>`,
+    footerHtml: `<button class="btn btn-ghost" id="stop-keep" type="button">Keep Running</button><button class="btn btn-danger" id="stop-confirm" type="button">${icon('stop', 14)}<span>Stop Session</span></button>`,
+    onMount: (el, close) => {
+      el.querySelector('#stop-keep').addEventListener('click', close);
+      el.querySelector('#stop-confirm').addEventListener('click', async () => {
+        close();
+        await completeStopActiveSession();
+      });
+    }
+  });
+}
+
+function isTypingTarget(target) {
+  if (!target) return false;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+}
+
+function openShortcutsModal() {
+  const rows = [
+    ['Ctrl + K', 'Open the command palette'],
+    ['Alt + 1…9', 'Jump to a sidebar view'],
+    ['N', 'Start or stop a session'],
+    ['/', 'Focus the search box on Matches or Clips'],
+    ['?', 'Show this shortcut list'],
+    ['Esc', 'Close a modal or the palette']
+  ];
+  openModal({
+    title: 'Keyboard Shortcuts',
+    bodyHtml: `
+      <div class="stack-8">
+        ${rows.map(([keys, desc]) => `
+          <div class="inline-list-row">
+            <span style="font-size:12.5px;color:var(--text-secondary)">${esc(desc)}</span>
+            <kbd>${esc(keys)}</kbd>
+          </div>
+        `).join('')}
+      </div>
+      <div class="notice-bar">${icon('shield', 16)}<span>Shortcuts are ignored while you type in a text field.</span></div>
+    `
+  });
+}
+
+async function loadPaletteData() {
+  try {
+    const [matches, sessions, tournaments] = await Promise.all([
+      invoke('matches:list'),
+      invoke('sessions:list'),
+      invoke('tournaments:list')
+    ]);
+    return { matches: matches || [], sessions: sessions || [], tournaments: tournaments || [] };
+  } catch {
+    return { matches: [], sessions: [], tournaments: [] };
+  }
+}
+
+function openCommandPalette() {
+  const actions = [
+    ...getVisibleNavItems().map((p) => ({ label: `Go to ${p.label}`, hint: 'Navigate', icon: p.icon, run: () => navigate(p.id) })),
+    {
+      label: appState.activeSession ? 'Stop Active Session' : 'Start New Session',
+      hint: 'Session',
+      icon: appState.activeSession ? 'stop' : 'play',
+      run: () => appState.activeSession ? stopActiveSessionWithFeedback() : openStartSessionModal()
+    },
+    { label: 'Customize Appearance', hint: 'Personalize', icon: 'palette', run: () => navigate('customization') },
+    { label: 'Keyboard Shortcuts', hint: 'Help', icon: 'keyboard', run: openShortcutsModal },
+    ...(appState.clipsEnabled ? [{
+      label: 'Rescan Clips', hint: 'Clips', icon: 'refresh',
+      run: async () => {
+        await invoke('clips:scan');
+        toast('Clips refreshed.', 'ok');
+        await refreshShellStatus();
+        if (appState.route === 'clips' || appState.route === 'dashboard') navigate(appState.route);
+      }
+    }] : [])
+  ];
+
+  openModal({
+    title: 'Command Palette',
+    bodyHtml: `
+      <input class="cmd-input" id="cmd-search" placeholder="Search views, actions, matches, sessions…" autocomplete="off" spellcheck="false" />
+      <div class="cmd-list" id="cmd-list"></div>
+      <div class="cmd-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>
+    `,
+    onMount: (el, close) => {
+      const input = el.querySelector('#cmd-search');
+      const list = el.querySelector('#cmd-list');
+      let results = [];
+      let selected = 0;
+      let data = { matches: [], sessions: [], tournaments: [] };
+      let dataLoaded = false;
+
+      const matchesNeedle = (text, needle) => String(text || '').toLowerCase().includes(needle);
+
+      const runItem = (item) => {
+        close();
+        if (item) item.run();
+      };
+
+      const draw = (q) => {
+        const needle = (q || '').trim().toLowerCase();
+        const items = actions.filter((a) => !needle || matchesNeedle(a.label, needle) || matchesNeedle(a.hint, needle));
+        if (needle.length >= 2 && dataLoaded) {
+          const hits = [];
+          for (const m of data.matches) {
+            if (matchesNeedle(`${m.label} ${m.sessionName || ''} ${m.dropSpot || ''} ${m.tags || ''} ${m.originalFileName || ''}`, needle)) {
+              hits.push({
+                label: `${m.label}${m.sessionName ? ` · ${m.sessionName}` : ''}${m.placement ? ` · #${m.placement}` : ''}`,
+                hint: 'Match', icon: 'matches',
+                run: () => navigate('matches', { search: (q || '').trim() })
+              });
+              if (hits.filter((h) => h.hint === 'Match').length >= 5) break;
+            }
+          }
+          for (const s of data.sessions) {
+            if (matchesNeedle(`${s.name} ${s.mode || ''} ${s.notes || ''}`, needle)) {
+              hits.push({
+                label: s.name, hint: 'Session', icon: 'sessions',
+                run: () => navigate('sessions', { selectedId: s.id })
+              });
+              if (hits.filter((h) => h.hint === 'Session').length >= 4) break;
+            }
+          }
+          for (const t of data.tournaments) {
+            if (matchesNeedle(`${t.name} ${t.format || ''} ${t.region || ''}`, needle)) {
+              hits.push({
+                label: t.name, hint: 'Tournament', icon: 'trophy',
+                run: () => navigate('tournaments', { selectedId: t.id })
+              });
+              if (hits.filter((h) => h.hint === 'Tournament').length >= 4) break;
+            }
+          }
+          items.push(...hits);
+        }
+
+        results = items;
+        if (selected >= results.length) selected = 0;
+        list.innerHTML = results.length === 0
+          ? `<div style="padding:18px;text-align:center;color:var(--text-muted)">No matching commands or records</div>`
+          : results.map((a, idx) => `
+            <button class="cmd-item ${idx === selected ? 'selected' : ''}" type="button" data-idx="${idx}">
+              <span class="cmd-item-left">${icon(a.icon, 15)}<span>${esc(a.label)}</span></span>
+              <span class="badge">${esc(a.hint)}</span>
+            </button>
+          `).join('');
+        list.querySelectorAll('.cmd-item').forEach((btn) => {
+          btn.addEventListener('mousemove', () => {
+            const idx = Number(btn.dataset.idx);
+            if (idx !== selected) { selected = idx; highlight(); }
+          });
+          btn.addEventListener('click', () => runItem(results[Number(btn.dataset.idx)]));
+        });
+      };
+
+      const highlight = () => {
+        list.querySelectorAll('.cmd-item').forEach((btn, idx) => {
+          btn.classList.toggle('selected', idx === selected);
+          if (idx === selected) btn.scrollIntoView({ block: 'nearest' });
+        });
+      };
+
+      draw('');
+      loadPaletteData().then((d) => {
+        data = d;
+        dataLoaded = true;
+        if (input.value.trim().length >= 2) draw(input.value);
+      });
+
+      input.addEventListener('input', () => { selected = 0; draw(input.value); });
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          if (results.length) { selected = (selected + 1) % results.length; highlight(); }
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          if (results.length) { selected = (selected - 1 + results.length) % results.length; highlight(); }
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          runItem(results[selected]);
+        }
+      });
+      setTimeout(() => input.focus(), 30);
+    }
+  });
+}
+
+function initWindowChrome() {
+  const minBtn = document.getElementById('win-min');
+  const maxBtn = document.getElementById('win-max');
+  const closeBtn = document.getElementById('win-close');
+  minBtn?.addEventListener('click', () => invoke('window:minimize').catch(() => { }));
+  maxBtn?.addEventListener('click', () => invoke('window:maximize').catch(() => { }));
+  closeBtn?.addEventListener('click', () => invoke('window:close').catch(() => { }));
+
+  let windowMaximized = false;
+  const paintMax = (isMax) => {
+    windowMaximized = Boolean(isMax);
+    if (!maxBtn) return;
+    maxBtn.innerHTML = icon(isMax ? 'winRestore' : 'winMax', 14);
+    maxBtn.title = isMax ? 'Restore' : 'Maximize';
+    maxBtn.setAttribute('aria-label', isMax ? 'Restore' : 'Maximize');
+  };
+  invoke('window:isMaximized').then(paintMax).catch(() => { });
+  on('window:state', (st) => paintMax(Boolean(st?.isMaximized)));
+
+  // Edge resize: the WebView content owns every pixel, so the edges are detected here
+  // and the native resize loop (snapping and minimum size included) is started from JS.
+  const edgeAt = (e) => {
+    if (windowMaximized) return '';
+    const w = window.innerWidth, h = window.innerHeight;
+    const x = e.clientX, y = e.clientY;
+    const t = 6;
+    const left = x <= t, right = x >= w - t, top = y <= t, bottom = y >= h - t;
+    if (top && left) return 'nw';
+    if (top && right) return 'ne';
+    if (bottom && left) return 'sw';
+    if (bottom && right) return 'se';
+    if (left) return 'w';
+    if (right) return 'e';
+    if (top) return 'n';
+    if (bottom) return 's';
+    return '';
+  };
+  const paintEdge = (edge) => {
+    if (edge) document.body.dataset.resizeEdge = edge;
+    else delete document.body.dataset.resizeEdge;
+  };
+  document.addEventListener('mousemove', (e) => {
+    if (document.body.classList.contains('fx-paused')) return;
+    paintEdge(edgeAt(e));
+  });
+  document.addEventListener('mouseleave', () => paintEdge(''));
+  window.addEventListener('blur', () => paintEdge(''));
+  window.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    const edge = edgeAt(e);
+    if (!edge) return;
+    e.preventDefault();
+    e.stopPropagation();
+    paintEdge('');
+    invoke('window:resize', { edge }).catch(() => { });
+  }, true);
+
+  // Frameless window: drag from any empty header/brand area; double-click maximizes.
+  const isDragTarget = (target) => {
+    if (!(target instanceof Element)) return false;
+    if (target.closest('button, a, input, select, textarea, label, [data-no-drag]')) return false;
+    return Boolean(target.closest('.drag-region, .topbar, .sidebar-brand'));
+  };
+  document.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || !isDragTarget(e.target)) return;
+    e.preventDefault();
+    invoke('window:drag').catch(() => { });
+  });
+  document.addEventListener('dblclick', (e) => {
+    if (!isDragTarget(e.target)) return;
+    invoke('window:maximize').catch(() => { });
+  });
+}
+
+async function init() {
+  try {
+    const [history, cust, profile] = await Promise.all([
+      invoke('system:history'),
+      invoke('customization:get'),
+      invoke('profile:get')
+    ]);
+    appState.sysHistory = Array.isArray(history) ? history : [];
+    appState.latestSys = appState.sysHistory[appState.sysHistory.length - 1] || null;
+    appState.customization = sanitizeCustomization(cust);
+    appState.profile = profile;
+  } catch { }
+
+  applyCustomization(appState.customization);
+  buildSidebar();
+  initWindowChrome();
+  updateTelemetryChrome(appState.latestSys);
+
+  window.addEventListener('keydown', (e) => {
+    const typing = isTypingTarget(e.target);
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      openCommandPalette();
+      return;
+    }
+    if (e.key === 'Escape') {
+      closeModal();
+      return;
+    }
+    if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+    const modalOpen = !document.getElementById('modal-backdrop')?.classList.contains('hidden');
+    if (modalOpen) return;
+
+    if (e.key === '?') {
+      e.preventDefault();
+      openShortcutsModal();
+    } else if (e.key.toLowerCase() === 'n') {
+      e.preventDefault();
+      if (appState.activeSession) stopActiveSessionWithFeedback();
+      else openStartSessionModal();
+    } else if (e.key === '/') {
+      const searchEl = document.querySelector('#view-root #m-search, #view-root #cl-search');
+      if (searchEl) {
+        e.preventDefault();
+        searchEl.focus();
+        if (typeof searchEl.select === 'function') searchEl.select();
+      }
+    }
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (!e.altKey || e.ctrlKey || e.metaKey) return;
+    const digit = Number(e.key);
+    if (!Number.isInteger(digit) || digit < 1 || digit > 9) return;
+    const page = getVisibleNavItems()[digit - 1];
+    if (page) {
+      e.preventDefault();
+      navigate(page.id);
+    }
+  });
+
+  on('system:snapshot', (snap) => {
+    appState.latestSys = snap;
+    appState.sysHistory.push(snap);
+    if (appState.sysHistory.length > 120) appState.sysHistory.shift();
+    updateTelemetryChrome(snap);
+  });
+
+  on('replay:archived', (match) => {
+    toast(`Archived ${match.label} (${match.originalFileName})`, 'ok');
+    refreshShellStatus();
+  });
+
+  on('watcher:status', () => refreshShellStatus());
+
+  on('tracking:match', (match) => {
+    const name = (match?.game || 'game').charAt(0).toUpperCase() + (match?.game || 'game').slice(1);
+    toast(`Match saved · ${name}`, 'ok');
+    refreshShellStatus();
+  });
+
+  setInterval(() => {
+    if (appState.activeSession) updateSessionChrome();
+  }, 1000);
+
+  await refreshShellStatus();
+  navigate('dashboard');
+}
+
+init();
