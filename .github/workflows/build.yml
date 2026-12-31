@@ -86,9 +86,25 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
+      - name: Build installer (Inno Setup, Start menu entry)
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          ./scripts/build-installer.ps1 -SkipPublish
+
+      - name: Upload NEXUS installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXUS-Setup
+          path: dist/NEXUS-Setup-*.exe
+          retention-days: 90
+          if-no-files-found: error
+
       - name: Publish GitHub Release on version tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: NEXUS-win-x64.zip
+          files: |
+            NEXUS-win-x64.zip
+            dist/NEXUS-Setup-*.exe
           generate_release_notes: true

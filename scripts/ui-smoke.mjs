@@ -1,0 +1,286 @@
+// NEXUS UI smoke test. Drives the published app through the WebView2 DevTools protocol.
+// It runs with a temporary data folder (NEXUS_DATA_DIR), so real user data is never touched.
+// Usage: bun scripts/ui-smoke.mjs [path-to-NEXUS.exe]
+import { Database } from 'bun:sqlite';
+import { mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+const exe = resolve(process.argv[2] || 'publish/NEXUS/NEXUS.exe');
+if (!existsSync(exe)) { console.error(`NEXUS.exe not found at ${exe}. Publish first.`); process.exit(2); }
+if (process.platform !== 'win32') { console.error('This smoke test runs on Windows only.'); process.exit(2); }
+
+const port = 9300 + Math.floor(Math.random() * 300);
+const dataDir = mkdtempSync(join(tmpdir(), 'nexus-ui-smoke-'));
+const checks = [];
+const errors = [];
+let app = null;
+let ws = null;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const check = (name, ok, detail = '') => {
+  checks.push({ name, ok: Boolean(ok), detail: String(detail).slice(0, 220) });
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  — ${detail}` : ''}`);
+};
+
+let msgId = 1;
+const pending = new Map();
+function connect(url) {
+  return new Promise((res, rej) => {
+    const sock = new WebSocket(url);
+    sock.onopen = () => res(sock);
+    sock.onerror = (e) => rej(new Error('CDP WebSocket error'));
+    sock.onmessage = (ev) => {
+      let m;
+      try { m = JSON.parse(ev.data); } catch { return; }
+      if (m.id && pending.has(m.id)) {
+        const { resolve, reject } = pending.get(m.id);
+        pending.delete(m.id);
+        if (m.error) reject(new Error(m.error.message)); else resolve(m.result);
+      } else if (m.method === 'Runtime.exceptionThrown') {
+        const d = m.params?.exceptionDetails;
+        errors.push(d?.exception?.description || d?.text || 'JS exception');
+      } else if (m.method === 'Runtime.consoleAPICalled' && m.params?.type === 'error') {
+        errors.push((m.params.args || []).map((a) => a.value ?? a.description ?? '').join(' '));
+      }
+    };
+  });
+}
+function send(method, params = {}) {
+  return new Promise((resolve, reject) => {
+    const id = msgId++;
+    pending.set(id, { resolve, reject });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+}
+async function evaluate(expression) {
+  const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) throw new Error(`eval failed: ${r.exceptionDetails.text} :: ${expression.slice(0, 120)}`);
+  return r.result?.value;
+}
+async function waitFor(expr, timeoutMs = 6000, stepMs = 120) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try { if (await evaluate(expr)) return true; } catch { }
+    await sleep(stepMs);
+  }
+  return false;
+}
+const click = (sel) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false; el.click(); return true; })()`);
+const nav = async (route) => {
+  await click(`.nav-item[data-nav="${route}"]`);
+  await sleep(650);
+};
+
+async function main() {
+  app = Bun.spawn([exe], {
+    env: {
+      ...process.env,
+      NEXUS_DATA_DIR: dataDir,
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`
+    },
+    stdout: 'ignore', stderr: 'ignore'
+  });
+
+  // Wait for WebView2 debugging endpoint and app page.
+  let targetUrl = null;
+  for (let i = 0; i < 160 && !targetUrl; i++) {
+    try {
+      const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+      const page = list.find((t) => t.type === 'page' && /index\.html|nexus\.local/.test(t.url || ''));
+      if (page?.webSocketDebuggerUrl) targetUrl = page.webSocketDebuggerUrl;
+    } catch { }
+    if (!targetUrl) await sleep(150);
+  }
+  if (!targetUrl) throw new Error('WebView2 debugging endpoint did not appear. Is the WebView2 runtime installed?');
+
+  ws = await connect(targetUrl);
+  await send('Runtime.enable');
+  await waitFor(`document.readyState === 'complete' && !!document.getElementById('view-root')`, 8000);
+  await sleep(700);
+
+  // 1. First-run tour is shown automatically and can be completed.
+  const tourShown = await waitFor(`!!document.getElementById('tour-layer')`, 5000);
+  check('First-run tour appears automatically', tourShown);
+  let steps = 0;
+  while ((await evaluate(`!!document.getElementById('tour-next')`)) && steps < 15) {
+    await click('#tour-next');
+    steps++;
+    await sleep(160);
+  }
+  await sleep(500);
+  check('Tour walks through all steps and closes', steps >= 5 && !(await evaluate(`!!document.getElementById('tour-layer')`)), `${steps} steps`);
+
+  // 2. Tour completion is saved.
+  await sleep(500);
+  try {
+    const db = new Database(join(dataDir, 'nexus.db'), { readonly: true });
+    const row = db.query(`SELECT value FROM settings WHERE key = 'app_settings_v1'`).get();
+    db.close();
+    const saved = row ? JSON.parse(row.value) : {};
+    check('Tour completion is saved in settings', saved.tourCompleted === true);
+  } catch (err) {
+    check('Tour completion is saved in settings', false, err.message);
+  }
+
+  // 3. Light theme quick toggle.
+  await click('#topbar-theme-btn');
+  await sleep(500);
+  const lightOn = await evaluate(`document.documentElement.dataset.themeLight === '1'`);
+  await click('#topbar-theme-btn');
+  await sleep(500);
+  const lightOff = await evaluate(`document.documentElement.dataset.themeLight === '0'`);
+  check('Light theme toggles on and back off', lightOn && lightOff, `on=${lightOn} off=${lightOff}`);
+
+  // 4. Customization: per-effect animation controls + wallpaper gallery.
+  await nav('customization');
+  await sleep(400);
+  const animCount = await evaluate(`document.querySelectorAll('[data-anim]').length`);
+  check('Per-animation effect controls exist', animCount === 5, `${animCount} controls`);
+  await evaluate(`(() => { const cb = document.querySelector('[data-anim="animPulse"]'); if (cb) cb.click(); })()`);
+  await sleep(350);
+  const pulseOff = await evaluate(`document.body.classList.contains('fx-no-pulse')`);
+  await evaluate(`(() => { const cb = document.querySelector('[data-anim="animPulse"]'); if (cb) cb.click(); })()`);
+  await sleep(350);
+  const pulseOn = await evaluate(`!document.body.classList.contains('fx-no-pulse')`);
+  check('Animation effect switch works and persists live', pulseOff && pulseOn);
+  await waitFor(`document.querySelectorAll('#cust-wallpapers .wallpaper-card').length >= 6`, 4000);
+  const wallCount = await evaluate(`document.querySelectorAll('#cust-wallpapers .wallpaper-card').length`);
+  check('Wallpaper gallery lists bundled wallpapers', wallCount >= 6, `${wallCount} wallpapers`);
+  await click('#cust-wallpapers .wallpaper-card');
+  await sleep(700);
+  const bgApplied = await evaluate(`document.body.classList.contains('has-bg-image') && (document.getElementById('ambient-bg')?.style.backgroundImage || '').includes('nexus-media.local/bg')`);
+  check('Clicking a gallery wallpaper applies as background', bgApplied);
+  const wallPreview = await evaluate(`(() => { const img = document.querySelector('#cust-wallpapers .wallpaper-card img'); return img ? img.complete && img.naturalWidth > 0 : false; })()`);
+  check('Wallpaper previews load', wallPreview);
+
+  // 5. Seed temp DB with tracked matches (never the real DB).
+  const db = new Database(join(dataDir, 'nexus.db'));
+  db.exec('PRAGMA busy_timeout = 4000;');
+  const now = Date.now();
+  const games = [
+    ['valorant', 'Ascent', 'Jett', 18, 12, 4, 2100, null, 1, 1900],
+    ['valorant', 'Bind', 'Raze', 22, 10, 6, 2600, null, 1, 2100],
+    ['valorant', 'Haven', 'Jett', 14, 14, 3, 1500, null, 0, 1800],
+    ['cs2', 'Mirage', '', 20, 11, 5, 1700, null, 1, 2400],
+    ['cs2', 'Inferno', '', 16, 15, 4, 1400, null, 0, 2300],
+    ['fortnite', '', '', 5, 0, 0, 1300, 8, null, 1500]
+  ];
+  const ins = db.prepare(`INSERT OR REPLACE INTO tracked_matches
+    (id, game, external_id, mode, map, agent, kills, deaths, assists, damage, placement, score, win, duration_seconds, started_at_utc, ended_at_utc, source, label, notes, corrected, created_at_utc)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'auto', ?, '', 0, ?)`);
+  games.forEach((g, i) => {
+    const started = new Date(now - (i + 1) * 3600 * 1000).toISOString();
+    ins.run(`smoke-${i}`, g[0], `ext-${i}`, 'Competitive', g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8], g[9], g[10], started, started, `${g[1] || g[0]} game ${i + 1}`, new Date(now).toISOString());
+  });
+  db.close();
+
+  // 6. Tracker stats table + sorting.
+  await nav('tracker');
+  await click('[data-pane="stats"]');
+  await sleep(800);
+  const statRows = await evaluate(`document.querySelectorAll('#tracker-stats-table tbody tr[data-match-row]').length`);
+  check('Tracker stats table renders seeded matches', statRows >= 6, `${statRows} rows`);
+  if (statRows > 0) {
+    await click('#tracker-stats-table th[data-sort="k"]');
+    await sleep(250);
+    const asc = await evaluate(`[...document.querySelectorAll('#tracker-stats-table tbody tr[data-match-row]')].map(r => Number(r.children[4].dataset.sortValue)).filter(Number.isFinite)`);
+    await click('#tracker-stats-table th[data-sort="k"]');
+    await sleep(250);
+    const desc = await evaluate(`[...document.querySelectorAll('#tracker-stats-table tbody tr[data-match-row]')].map(r => Number(r.children[4].dataset.sortValue)).filter(Number.isFinite)`);
+    const ascOk = asc.every((v, i) => i === 0 || asc[i - 1] <= v);
+    const descOk = desc.every((v, i) => i === 0 || desc[i - 1] >= v);
+    check('Tracker table sorts ascending and descending', ascOk && descOk, `asc=${asc.join(',')} desc=${desc.join(',')}`);
+  } else {
+    check('Tracker table sorts ascending and descending', false, 'no rows');
+  }
+
+  // 7. Compare + comparison share image modal.
+  await nav('compare');
+  await waitFor(`!!document.querySelector('#cmp-results .cmp-summary')`, 5000);
+  const compareReady = await evaluate(`!!document.querySelector('#cmp-share-btn')`);
+  check('Compare results load with Share Image button', compareReady);
+  await click('#cmp-share-btn');
+  await sleep(900);
+  const shareModal = await evaluate(`(() => {
+    const title = document.querySelector('#modal-container .modal-title')?.textContent || '';
+    const canvas = document.getElementById('share-preview');
+    return { title, w: canvas?.width || 0, htmlBtn: !!document.getElementById('share-html'), copy: !!document.getElementById('share-copy'), save: !!document.getElementById('share-save') };
+  })()`);
+  check('Comparison share modal renders a PNG preview', shareModal.title.includes('Share Comparison Image') && shareModal.w > 600, JSON.stringify(shareModal));
+  check('Sharing has only Save PNG and Copy PNG (no HTML)', shareModal.copy && shareModal.save && !shareModal.htmlBtn);
+  await click('#share-close');
+  await sleep(300);
+
+  // 8. Tournaments page has no share button anymore.
+  await nav('tournaments');
+  const tournShare = await evaluate(`!!document.getElementById('t-share-btn') || document.body.innerHTML.includes('Share Result')`);
+  check('Tournament sharing is removed', !tournShare);
+
+  // 9. Sessions page loads.
+  await nav('sessions');
+  const sessionsText = await evaluate(`document.getElementById('view-root')?.innerText?.trim()?.length || 0`);
+  check('Sessions view renders', sessionsText > 20, `${sessionsText} chars`);
+
+  // 10. NEXUS memory shown in topbar and System Monitor.
+  await nav('monitor');
+  await sleep(1200);
+  const mem = await evaluate(`({ top: document.getElementById('tb-nexus')?.textContent || '', total: document.getElementById('mon-nexus-total')?.textContent || '', app: document.getElementById('mon-nexus-app')?.textContent || '', wv: document.getElementById('mon-nexus-wv')?.textContent || '', wvCount: document.getElementById('mon-nexus-wv-count')?.textContent || '' })`);
+  const memOk = /MB|KB|GB/.test(mem.total) && mem.top !== '—' && mem.top !== '' && /process/.test(mem.wvCount);
+  check('NEXUS own RAM (app + WebView2) is displayed', memOk, JSON.stringify(mem));
+
+  // 11. Matches empty state is useful.
+  await nav('matches');
+  const matchState = await evaluate(`({ title: document.querySelector('.empty-title')?.textContent || '', hasImport: !!document.getElementById('m-empty-import'), table: !!document.getElementById('matches-table') })`);
+  check('Matches view shows a useful empty state (or table)', matchState.hasImport || matchState.table, JSON.stringify(matchState));
+
+  // 12. Settings: tour redo, shortcuts, update check.
+  await nav('settings');
+  await waitFor(`!!document.getElementById('btn-tour')`, 3000);
+  await click('#btn-tour');
+  await sleep(400);
+  const redoOpen = await evaluate(`!!document.getElementById('tour-layer')`);
+  await click('#tour-skip');
+  await sleep(300);
+  check('Tour can be restarted from Settings and closed', redoOpen && !(await evaluate(`!!document.getElementById('tour-layer')`)));
+
+  await click('#btn-check-updates');
+  const updateDone = await waitFor(`(document.getElementById('set-update-result')?.innerText || '').trim().length > 0`, 9000, 250);
+  await sleep(300);
+  const updateText = await evaluate(`document.getElementById('set-update-result')?.innerText || ''`);
+  check('Update check returns a result from GitHub', updateDone && !/Failed|Could not/i.test(updateText), updateText.slice(0, 120));
+
+  // 13. Shortcuts modal lists the new shortcut.
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '?' }))`);
+  await sleep(300);
+  const shortcuts = await evaluate(`document.querySelector('#modal-container')?.innerText || ''`);
+  await evaluate(`document.getElementById('modal-close-x')?.click()`);
+  check('Shortcuts modal lists Ctrl+K and L (light theme)', shortcuts.includes('Ctrl + K') && shortcuts.includes('Toggle light / dark theme'));
+
+  // 14. Command palette opens and searches actions.
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))`);
+  await sleep(350);
+  const palette = await evaluate(`document.querySelector('#modal-container')?.innerText || ''`);
+  await evaluate(`document.getElementById('modal-close-x')?.click()`);
+  check('Command palette opens with search actions', palette.includes('Command Palette') && palette.includes('Take the Tour'));
+
+  // 15. No uncaught JS errors.
+  check('No JavaScript exceptions during the run', errors.length === 0, errors.slice(0, 3).join(' | '));
+}
+
+let exitCode = 1;
+try {
+  await main();
+  const failed = checks.filter((c) => !c.ok);
+  exitCode = failed.length === 0 && errors.length === 0 ? 0 : 1;
+  console.log(`\n${checks.length - failed.length}/${checks.length} checks passed${errors.length ? `, ${errors.length} JS errors` : ''}.`);
+} catch (err) {
+  console.error('SMOKE TEST ERROR:', err?.stack || err);
+  exitCode = 1;
+} finally {
+  try { ws?.close(); } catch { }
+  try { app?.kill(); } catch { }
+  await sleep(900);
+  try { rmSync(dataDir, { recursive: true, force: true }); } catch { }
+  process.exit(exitCode);
+}
