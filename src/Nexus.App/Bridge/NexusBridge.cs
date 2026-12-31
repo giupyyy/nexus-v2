@@ -117,6 +117,11 @@ public sealed class NexusBridge : IDisposable
                 var syncResult = await _tracking.SyncHistoryAsync(GetString(p, "game")).ConfigureAwait(false);
                 return JsonSerializer.Serialize(new { type = "response", id = reqId, ok = true, result = syncResult }, JsonOpts);
             }
+            if (method == "update:check")
+            {
+                var updateResult = await UpdateService.CheckAsync().ConfigureAwait(false);
+                return JsonSerializer.Serialize(new { type = "response", id = reqId, ok = true, result = updateResult }, JsonOpts);
+            }
 
             object? result = method switch
             {
@@ -205,7 +210,9 @@ public sealed class NexusBridge : IDisposable
                 // Settings & Native Pickers
                 "settings:get" => GetSettingsBundle(),
                 "settings:save" => SaveSettings(p),
+                "settings:completeTour" => CompleteTour(),
                 "settings:backupDb" => BackupDatabase(),
+                "wallpapers:list" => ListWallpapers(),
 
                 // Data safety: backups, import/export, undo, repair, crash log
                 "data:diagnostics" => GetDataDiagnostics(),
@@ -595,8 +602,56 @@ public sealed class NexusBridge : IDisposable
         dataDirectory = _db.DataDirectory,
         databasePath = _db.DatabasePath,
         demosFolderExists = Directory.Exists(_settings.Current.ReplaySourceFolder),
-        clipsEnabled = ClipsEnabled()
+        clipsEnabled = ClipsEnabled(),
+        appVersion = UpdateService.CurrentVersion,
+        releasesUrl = UpdateService.ReleasesPage
     };
+
+    private object CompleteTour()
+    {
+        var current = _settings.Current;
+        var json = JsonSerializer.Serialize(current, JsonOpts);
+        var copy = JsonSerializer.Deserialize<AppSettings>(json, JsonOpts) ?? new AppSettings();
+        copy.TourCompleted = true;
+        var saved = _settings.Save(copy);
+        return new { ok = true, settings = saved };
+    }
+
+    private object ListWallpapers()
+    {
+        var dir = Path.Combine(AppContext.BaseDirectory, "wwwroot", "assets", "wallpapers");
+        if (!Directory.Exists(dir))
+        {
+            var devDir = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "assets", "wallpapers");
+            if (Directory.Exists(devDir)) dir = devDir;
+        }
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["aurora"] = "Aurora",
+            ["ember"] = "Ember",
+            ["ocean"] = "Deep Ocean",
+            ["violet"] = "Nightfall",
+            ["mint"] = "Mint Core",
+            ["dusk"] = "Dusk"
+        };
+        var list = new List<object>();
+        if (Directory.Exists(dir))
+        {
+            foreach (var file in Directory.GetFiles(dir, "*.svg").OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+            {
+                var id = Path.GetFileName(file);
+                var key = Path.GetFileNameWithoutExtension(file);
+                list.Add(new
+                {
+                    id = key,
+                    name = names.TryGetValue(key, out var n) ? n : key,
+                    path = file,
+                    previewUrl = $"https://nexus-media.local/wallpaper?id={Uri.EscapeDataString(id)}"
+                });
+            }
+        }
+        return new { wallpapers = list };
+    }
 
     private object GetDashboard()
     {
@@ -953,6 +1008,7 @@ public sealed class NexusBridge : IDisposable
     {
         if (p == null) throw new ArgumentException("Missing settings.");
         var updated = p.Deserialize<AppSettings>(JsonOpts) ?? throw new ArgumentException("Invalid settings payload.");
+        if (p["tourCompleted"] == null) updated.TourCompleted = _settings.Current.TourCompleted;
         var saved = _settings.Save(updated);
         _watcher.Reconfigure();
         StartupService.Apply(saved.StartWithWindows, saved.StartHidden);

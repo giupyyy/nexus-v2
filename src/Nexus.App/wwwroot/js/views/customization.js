@@ -184,6 +184,13 @@ export async function renderCustomization(root, ctx) {
           </div>
           <label class="switch"><input type="checkbox" id="cust-animations" ${c.animations ? 'checked' : ''} /><span class="switch-track"></span></label>
         </div>
+        <div class="anim-options ${c.animations ? '' : 'anim-options-off'}">
+          <label class="anim-opt"><input type="checkbox" data-anim="animTransitions" ${c.animTransitions ? 'checked' : ''} /><span>View &amp; panel transitions</span></label>
+          <label class="anim-opt"><input type="checkbox" data-anim="animHover" ${c.animHover ? 'checked' : ''} /><span>Hover motion</span></label>
+          <label class="anim-opt"><input type="checkbox" data-anim="animPulse" ${c.animPulse ? 'checked' : ''} /><span>Live pulse indicators</span></label>
+          <label class="anim-opt"><input type="checkbox" data-anim="animBackground" ${c.animBackground ? 'checked' : ''} /><span>Ambient background motion</span></label>
+          <label class="anim-opt"><input type="checkbox" data-anim="pauseWhenUnfocused" ${c.pauseWhenUnfocused ? 'checked' : ''} /><span>Pause animations when NEXUS is not focused</span></label>
+        </div>
       </section>
 
       <section class="card stack-12">
@@ -229,6 +236,10 @@ export async function renderCustomization(root, ctx) {
             <button class="btn btn-sm" id="cust-pick-image" type="button">${icon('upload', 14)}<span>${c.backgroundImagePath ? 'Change Image' : 'Choose Image'}</span></button>
             ${c.backgroundImagePath ? `<button class="btn btn-sm btn-danger" id="cust-clear-image" type="button">${icon('trash', 14)}<span>Remove</span></button>` : ''}
           </div>
+        </div>
+        <div>
+          <div class="field-label" style="margin-bottom:6px">Wallpaper Gallery</div>
+          <div class="wallpaper-grid" id="cust-wallpapers"><div class="field-hint">Loading wallpapers…</div></div>
         </div>
         ${c.backgroundImagePath
           ? `<div class="mono" style="font-size:11.5px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.backgroundImagePath)}</div>`
@@ -374,6 +385,34 @@ export async function renderCustomization(root, ctx) {
       </section>
     </div>`;
 
+  const paintWallpapers = async () => {
+    const holder = root.querySelector('#cust-wallpapers');
+    if (!holder) return;
+    try {
+      const res = await invoke('wallpapers:list');
+      const list = res?.wallpapers || [];
+      const currentPath = root.querySelector('#cust-wallpapers') ? current().backgroundImagePath : '';
+      if (list.length === 0) { holder.innerHTML = '<div class="field-hint">No bundled wallpapers found.</div>'; return; }
+      holder.innerHTML = list.map((w) => `
+        <button class="wallpaper-card ${currentPath && currentPath === w.path ? 'active' : ''}" type="button" data-wallpaper="${esc(w.path)}" title="${esc(w.name)}">
+          <img src="${esc(w.previewUrl)}" alt="" loading="lazy" />
+          <span>${esc(w.name)}</span>
+        </button>`).join('');
+      holder.querySelectorAll('[data-wallpaper]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          commit((d) => {
+            d.backgroundImagePath = btn.dataset.wallpaper;
+            d.backgroundImageUrl = 'https://nexus-media.local/bg';
+            d.backgroundDim = Math.max(25, d.backgroundDim);
+          });
+          toast('Wallpaper applied.', 'ok');
+        });
+      });
+    } catch {
+      holder.innerHTML = '';
+    }
+  };
+
   const render = () => {
     const c = current();
     root.innerHTML = `
@@ -406,6 +445,7 @@ export async function renderCustomization(root, ctx) {
     root.querySelectorAll('[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => { activeTab = btn.dataset.tab; render(); });
     });
+    paintWallpapers();
 
     // --- Appearance events ---
     root.querySelectorAll('[data-preset]').forEach((btn) => {
@@ -537,6 +577,14 @@ export async function renderCustomization(root, ctx) {
     });
     root.querySelector('#cust-animations')?.addEventListener('change', (e) => {
       commit((d) => { d.animations = e.target.checked; });
+    });
+    root.querySelectorAll('[data-anim]').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        commit((d) => { d[cb.dataset.anim] = cb.checked; });
+        if (cb.dataset.anim === 'pauseWhenUnfocused') {
+          document.body.classList.toggle('fx-unfocused', Boolean(cb.checked && !document.hasFocus()));
+        }
+      });
     });
     root.querySelector('#cust-adaptive')?.addEventListener('change', (e) => {
       commit((d) => { d.adaptiveBackground = e.target.checked; });

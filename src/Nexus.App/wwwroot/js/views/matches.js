@@ -1,7 +1,7 @@
 import { invoke } from '../bridge.js';
 import { icon } from '../icons.js';
 import { drawBarChart, drawLineChart } from '../charts.js';
-import { esc, fmtDuration, fmtDateTime, emptyState, openModal, toast } from '../ui.js';
+import { esc, fmtDuration, fmtDateTime, emptyState, openModal, toast, makeTableSortable } from '../ui.js';
 import { accentColor, accent2Color } from '../customization.js';
 
 export async function renderMatches(root, ctx, options = {}) {
@@ -136,39 +136,39 @@ export async function renderMatches(root, ctx, options = {}) {
                     : ''
                 })
               : `<div class="table-wrap">
-                  <table class="data-table">
+                  <table class="data-table" id="matches-table">
                     <thead>
                       <tr>
-                        <th>Game</th>
-                        <th>Session / Tourney</th>
-                        <th>Recorded</th>
-                        <th>Place</th>
-                        <th>Elims</th>
-                        <th>Dmg</th>
-                        <th>Dur</th>
-                        <th>Pts</th>
-                        <th>Clips</th>
+                        <th data-sort="game" data-sort-type="text">Game</th>
+                        <th data-sort="session" data-sort-type="text">Session / Tourney</th>
+                        <th data-sort="recorded" data-sort-type="text">Recorded</th>
+                        <th data-sort="place" data-sort-type="num">Place</th>
+                        <th data-sort="elims" data-sort-type="num">Elims</th>
+                        <th data-sort="dmg" data-sort-type="num">Dmg</th>
+                        <th data-sort="dur" data-sort-type="num">Dur</th>
+                        <th data-sort="pts" data-sort-type="num">Pts</th>
+                        <th data-sort="clips" data-sort-type="num">Clips</th>
                         <th></th>
                       </tr>
                     </thead>
                     <tbody>
                       ${filtered.map((m) => `
                         <tr>
-                          <td>
+                          <td data-sort-value="${esc(m.label)}">
                             <div style="font-weight:700">${esc(m.label)}</div>
                             <div style="font-size:11px;color:var(--text-muted)">${esc(m.dropSpot || m.mode || '—')}</div>
                           </td>
-                          <td>
+                          <td data-sort-value="${esc(m.sessionName || '')}">
                             <div>${esc(m.sessionName || '—')}</div>
                             ${m.tournamentName ? `<div style="font-size:11px;color:var(--accent-cyan)">${esc(m.tournamentName)}</div>` : ''}
                           </td>
-                          <td style="font-size:11.5px;color:var(--text-secondary)">${fmtDateTime(m.recordedAtUtc)}</td>
-                          <td class="mono">${m.placement ? `<span class="${m.placement === 1 ? 'badge badge-volt' : ''}">#${m.placement}</span>` : `<span class="badge badge-warn">Edit</span>`}</td>
-                          <td class="mono">${m.eliminations ?? '—'}</td>
-                          <td class="mono">${m.damageDealt ?? '—'}</td>
-                          <td class="mono" style="color:var(--text-secondary)">${fmtDuration(m.durationSeconds)}</td>
-                          <td class="mono" style="color:var(--accent-volt);font-weight:700">${m.tournamentId ? m.computedPoints : '—'}</td>
-                          <td class="mono" style="color:var(--text-secondary)">${m.clipCount || '—'}</td>
+                          <td style="font-size:11.5px;color:var(--text-secondary)" data-sort-value="${esc(m.recordedAtUtc || '')}">${fmtDateTime(m.recordedAtUtc)}</td>
+                          <td class="mono" data-sort-value="${m.placement ?? ''}">${m.placement ? `<span class="${m.placement === 1 ? 'badge badge-volt' : ''}">#${m.placement}</span>` : `<span class="badge badge-warn">Edit</span>`}</td>
+                          <td class="mono" data-sort-value="${m.eliminations ?? ''}">${m.eliminations ?? '—'}</td>
+                          <td class="mono" data-sort-value="${m.damageDealt ?? ''}">${m.damageDealt ?? '—'}</td>
+                          <td class="mono" style="color:var(--text-secondary)" data-sort-value="${m.durationSeconds ?? ''}">${fmtDuration(m.durationSeconds)}</td>
+                          <td class="mono" style="color:var(--accent-volt);font-weight:700" data-sort-value="${m.tournamentId ? m.computedPoints : ''}">${m.tournamentId ? m.computedPoints : '—'}</td>
+                          <td class="mono" style="color:var(--text-secondary)" data-sort-value="${m.clipCount || ''}">${m.clipCount || '—'}</td>
                           <td style="text-align:right;white-space:nowrap">
                             <button class="icon-btn m-edit" data-id="${esc(m.id)}" title="Edit stats">${icon('edit', 14)}</button>
                             <button class="icon-btn m-reveal" data-path="${esc(m.archivedFilePath)}" title="Copy archived copy path">${icon('copy', 14)}</button>
@@ -216,6 +216,7 @@ export async function renderMatches(root, ctx, options = {}) {
     root.querySelectorAll('.tab-btn').forEach((btn) => {
       btn.addEventListener('click', () => { activeTab = btn.dataset.tab; render(); });
     });
+    makeTableSortable(root.querySelector('#matches-table'));
     if (searchWasFocused) {
       const el = root.querySelector('#m-search');
       if (el) {

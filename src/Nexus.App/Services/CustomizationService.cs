@@ -12,7 +12,7 @@ public sealed class CustomizationService
     private static readonly Regex HexColor = new("^#[0-9a-fA-F]{6}$", RegexOptions.Compiled);
     private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"
+        ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".svg"
     };
     private static readonly HashSet<string> Presets = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -144,6 +144,11 @@ public sealed class CustomizationService
         result.CornerRadius = Math.Clamp(input.CornerRadius, 0, 22);
         result.Transparency = Math.Clamp(input.Transparency, 0, 35);
         result.Animations = input.Animations;
+        result.AnimTransitions = input.AnimTransitions;
+        result.AnimHover = input.AnimHover;
+        result.AnimPulse = input.AnimPulse;
+        result.AnimBackground = input.AnimBackground;
+        result.PauseWhenUnfocused = input.PauseWhenUnfocused;
         result.BackgroundBlur = Math.Clamp(input.BackgroundBlur, 0, 24);
         result.AdaptiveBackground = input.AdaptiveBackground;
 

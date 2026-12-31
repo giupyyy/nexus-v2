@@ -237,6 +237,11 @@ export function sanitizeCustomization(input = {}) {
     cornerRadius: clamp(input.cornerRadius, 0, 22, 11),
     transparency: clamp(input.transparency, 0, 35, 0),
     animations: input.animations !== false,
+    animTransitions: input.animTransitions !== false,
+    animHover: input.animHover !== false,
+    animPulse: input.animPulse !== false,
+    animBackground: input.animBackground !== false,
+    pauseWhenUnfocused: input.pauseWhenUnfocused !== false,
     backgroundImagePath: bgPath,
     backgroundImageUrl: bgUrl,
     backgroundDim: hasImage ? Math.max(25, dim) : dim,
@@ -471,12 +476,17 @@ export function applyCustomization(raw) {
   root.style.setProperty('--density-pad', `${densityPad}px`);
   root.style.setProperty('--density-gap', `${densityGap}px`);
   root.style.setProperty('--nav-pad', `${navPad}px`);
-  root.style.setProperty('--anim', c.animations ? '0.14s' : '0.001s');
+  root.style.setProperty('--anim', c.animations && c.animTransitions ? '0.14s' : '0.001s');
   root.style.setProperty('--sidebar-w', c.sidebarCollapsed ? '68px' : '232px');
 
   root.dataset.themeLight = lightTheme ? '1' : '0';
   root.dataset.pattern = c.backgroundPattern;
   body.classList.toggle('no-anim', !c.animations);
+  body.classList.toggle('fx-no-transitions', !c.animTransitions || !c.animations);
+  body.classList.toggle('fx-no-hover', !c.animHover || !c.animations);
+  body.classList.toggle('fx-no-pulse', !c.animPulse || !c.animations);
+  body.classList.toggle('fx-no-bg', !c.animBackground || !c.animations);
+  body.classList.toggle('fx-unfocused', Boolean(c.pauseWhenUnfocused && typeof document.hasFocus === 'function' && !document.hasFocus()));
   body.classList.toggle('sidebar-collapsed', c.sidebarCollapsed);
   body.classList.toggle('has-bg-image', hasImage);
   body.classList.toggle('adaptive-bg', adaptiveOn);

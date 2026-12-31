@@ -233,14 +233,22 @@ export function buildSessionShareModel(profile, session, matches, tracked) {
   };
 }
 
-export function buildTournamentShareModel(profile, tournamentRow) {
+// ---------- Comparison share model (whole-session, match and period comparisons) ----------
+export function buildComparisonShareModel(profile, result) {
   const p = profile || {};
+  const games = (result?.games || []).map((g) => ({
+    game: gameLabel(g.game),
+    a: g.a || {},
+    b: g.b || {}
+  }));
   return {
-    kind: 'tournament',
+    kind: 'comparison',
     title: (p.displayName || '').trim() || 'NEXUS Player',
     avatar: p.avatarDataUrl || '',
-    tournament: tournamentRow,
-    statsNote: 'Points are calculated by NEXUS from your tournament scoring rules and the placement and elimination values entered by hand.',
+    labelA: result?.labelA || 'Side A',
+    labelB: result?.labelB || 'Side B',
+    games,
+    statsNote: 'Stats come from matches saved by NEXUS Auto Tracking. Missing values show N/A.',
     generatedAt: new Date()
   };
 }
@@ -256,7 +264,127 @@ function fmtNum(v, digits = 1) {
   return Number(v).toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: 0 });
 }
 
+async function renderComparisonCanvas(model, options = {}) {
+  const opts = { player: true, avatar: true, branding: true, ...options };
+  const accent = safeAccent();
+  const accent2 = safeAccent2();
+  let avatarImg = null;
+  if (opts.avatar && model.avatar) { try { avatarImg = await loadImage(model.avatar); } catch { avatarImg = null; } }
+  const rowsDef = [
+    ['Matches', (s) => String(s.matches ?? 0), null],
+    ['Win rate', (s) => s.winRate === null || s.winRate === undefined ? 'N/A' : `${Number(s.winRate).toFixed(1)}%`, 'winRate'],
+    ['K/D', (s) => s.kd === null || s.kd === undefined ? 'N/A' : Number(s.kd).toFixed(2), 'kd'],
+    ['Kills / match', (s) => s.kills === null || s.kills === undefined ? 'N/A' : Number(s.kills).toFixed(1), 'kills'],
+    ['Deaths / match', (s) => s.deaths === null || s.deaths === undefined ? 'N/A' : Number(s.deaths).toFixed(1), 'deaths'],
+    ['Damage / match', (s) => s.damage === null || s.damage === undefined ? 'N/A' : Math.round(Number(s.damage)).toLocaleString('en-US'), 'damage'],
+    ['Avg placement', (s) => s.placement === null || s.placement === undefined ? 'N/A' : `#${Number(s.placement).toFixed(1)}`, 'placement']
+  ];
+  const games = model.games || [];
+  const W = 1200, PADX = 64, ROW_H = 34, GAME_HEAD = 60, GAME_FOOT = 18, FOOTER_H = 76;
+  const TOP_H = 250;
+  const height = Math.max(620, TOP_H + Math.max(1, games.length) * (GAME_HEAD + rowsDef.length * ROW_H + GAME_FOOT + 18) + FOOTER_H);
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  const innerW = W - PADX * 2;
+
+  const bg = ctx.createLinearGradient(0, 0, W, height);
+  bg.addColorStop(0, '#0B0F16'); bg.addColorStop(1, '#07090D');
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, height);
+  const glowA = ctx.createRadialGradient(W * 0.88, 0, 10, W * 0.88, 0, 560);
+  glowA.addColorStop(0, rgba(accent, 0.22)); glowA.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = glowA; ctx.fillRect(0, 0, W, height);
+  const glowB = ctx.createRadialGradient(W * 0.06, height, 10, W * 0.06, height, 560);
+  glowB.addColorStop(0, rgba(accent2, 0.16)); glowB.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = glowB; ctx.fillRect(0, 0, W, height);
+
+  let y = 54;
+  ctx.textAlign = 'left';
+  ctx.font = `700 22px ${DISPLAY_FONT}`; ctx.fillStyle = '#F6F8FB'; ctx.fillText('NEXUS', PADX, y + 10);
+  if (opts.branding) {
+    ctx.textAlign = 'right'; ctx.font = `600 12px ${SANS_FONT}`; ctx.fillStyle = accent;
+    ctx.fillText('COMPARISON', W - PADX, y + 6); ctx.textAlign = 'left';
+  }
+  y += 40;
+  if (opts.player) {
+    let x = PADX;
+    if (avatarImg) {
+      ctx.save(); ctx.beginPath(); ctx.arc(x + 22, y + 18, 22, 0, Math.PI * 2); ctx.closePath(); ctx.clip();
+      ctx.drawImage(avatarImg, x, y - 4, 44, 44); ctx.restore();
+      ctx.strokeStyle = accent; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x + 22, y + 18, 22, 0, Math.PI * 2); ctx.stroke();
+      x += 58;
+    }
+    ctx.font = `600 19px ${SANS_FONT}`; ctx.fillStyle = '#E7EEF6'; ctx.fillText(model.title || 'NEXUS Player', x, y + 25);
+    y += 56;
+  } else { y += 10; }
+
+  ctx.font = `700 42px ${DISPLAY_FONT}`; ctx.fillStyle = '#F6F8FB';
+  ctx.fillText('A', PADX, y + 38);
+  const aW = ctx.measureText('A').width;
+  ctx.font = `600 24px ${SANS_FONT}`; ctx.fillStyle = '#94A3B8';
+  ctx.fillText('vs', PADX + aW + 16, y + 36);
+  const vsW = ctx.measureText('vs').width;
+  ctx.font = `700 42px ${DISPLAY_FONT}`; ctx.fillStyle = accent2;
+  ctx.fillText('B', PADX + aW + vsW + 32, y + 38);
+  y += 52;
+  ctx.font = `600 15px ${SANS_FONT}`;
+  ctx.fillStyle = accent; ctx.fillText(`A · ${model.labelA || 'A'}`, PADX, y + 14);
+  ctx.fillStyle = accent2; ctx.textAlign = 'right'; ctx.fillText(`B · ${model.labelB || 'B'}`, W - PADX, y + 14); ctx.textAlign = 'left';
+  y += 32;
+
+  if (games.length === 0) {
+    ctx.font = `17px ${SANS_FONT}`; ctx.fillStyle = '#94A3B8';
+    ctx.fillText('No tracked matches in these selections.', PADX, y + 26);
+    y += 52;
+  }
+
+  for (const g of games) {
+    const blockH = GAME_HEAD + rowsDef.length * ROW_H + GAME_FOOT;
+    roundRect(ctx, PADX, y, innerW, blockH, 18);
+    ctx.fillStyle = 'rgba(255,255,255,0.04)'; ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.font = `700 21px ${DISPLAY_FONT}`; ctx.fillStyle = '#F6F8FB';
+    ctx.fillText(g.game, PADX + 24, y + 38);
+    const colA = W / 2 - 175, colB = W / 2 + 175;
+    let ry = y + GAME_HEAD + 14;
+    for (const [label, fmt, field] of rowsDef) {
+      const aTxt = fmt(g.a), bTxt = fmt(g.b);
+      let winA = false, winB = false;
+      if (field && aTxt !== 'N/A' && bTxt !== 'N/A') {
+        const an = Number(g.a[field]), bn = Number(g.b[field]);
+        if (Number.isFinite(an) && Number.isFinite(bn) && an !== bn) {
+          const lowerBetter = field === 'deaths' || field === 'placement';
+          winA = lowerBetter ? an < bn : an > bn;
+          winB = !winA;
+        }
+      }
+      ctx.font = `600 15.5px ${SANS_FONT}`; ctx.fillStyle = 'rgba(182,194,210,0.75)'; ctx.textAlign = 'center';
+      ctx.fillText(label, W / 2, ry + 4);
+      ctx.font = `700 18px ${DISPLAY_FONT}`;
+      ctx.textAlign = 'right'; ctx.fillStyle = aTxt === 'N/A' ? 'rgba(148,163,184,0.55)' : (winA ? accent : '#F1F5F9');
+      ctx.fillText(aTxt, colA, ry + 4);
+      ctx.textAlign = 'left'; ctx.fillStyle = bTxt === 'N/A' ? 'rgba(148,163,184,0.55)' : (winB ? accent2 : '#F1F5F9');
+      ctx.fillText(bTxt, colB, ry + 4);
+      ctx.textAlign = 'left';
+      ry += ROW_H;
+    }
+    y += blockH + 18;
+  }
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(PADX, y + 8); ctx.lineTo(W - PADX, y + 8); ctx.stroke();
+  ctx.font = `14px ${SANS_FONT}`; ctx.fillStyle = 'rgba(160,175,195,0.7)';
+  ctx.fillText(model.statsNote || '', PADX, y + 36);
+  if (opts.branding) {
+    ctx.textAlign = 'right'; ctx.font = `600 15px ${SANS_FONT}`; ctx.fillStyle = rgba(accent, 0.9);
+    ctx.fillText(`Made with NEXUS  ·  ${fmtDate(model.generatedAt || new Date())}`, W - PADX, y + 36);
+    ctx.textAlign = 'left';
+  }
+  return canvas;
+}
+
 export async function renderShareCanvas(model, options = {}) {
+  if (model && model.kind === 'comparison') return renderComparisonCanvas(model, options);
   const opts = { player: true, avatar: true, games: true, branding: true, ...options };
   const accent = safeAccent();
   const accent2 = safeAccent2();
@@ -539,96 +667,6 @@ export async function renderShareCanvas(model, options = {}) {
   return canvas;
 }
 
-// ---------- Standalone HTML writer ----------
-export function buildShareHtml(model, options = {}) {
-  const opts = { player: true, avatar: true, games: true, branding: true, ...options };
-  const accent = safeAccent();
-  const accent2 = safeAccent2();
-  const isSession = model.kind === 'session';
-  const s = model.session || {};
-  const t = model.tournament || {};
-  const heading = isSession ? (s.name || 'Session') : (t.name || 'Tournament');
-  const meta = isSession
-    ? [s.mode, s.dateLabel, s.gameNames].filter(Boolean).join(' · ')
-    : [t.format, t.region, t.eventDate, t.status ? String(t.status).toUpperCase() : ''].filter(Boolean).join(' · ');
-  const tiles = isSession
-    ? [
-        ['Games', String(s.games ?? 0)], ['Record', s.decided > 0 ? `${s.wins}W – ${s.losses}L` : 'N/A'],
-        ['K/D', s.kd === null ? 'N/A' : Number(s.kd).toFixed(2)], ['Avg Kills', fmtNum(s.kills, 1)],
-        ['Avg Deaths', fmtNum(s.deaths, 1)], ['Avg Damage', fmtNum(s.damage, 0)],
-        ['Win Rate', s.winRate === null ? 'N/A' : `${Math.round(s.winRate)}%`],
-        ['Avg Placement', s.placement === null ? 'N/A' : `#${Number(s.placement).toFixed(1)}`]
-      ]
-    : [
-        ['Points', Number(t.points || 0).toLocaleString('en-US')], ['Games', String(t.games || 0)],
-        ['Eliminations', String(t.elims || 0)], ['Wins', String(t.wins || 0)],
-        ['Avg Placement', t.avgPlacement === null || t.avgPlacement === undefined ? 'N/A' : `#${Number(t.avgPlacement).toFixed(1)}`]
-      ];
-  const rows = isSession ? (s.rows || []) : (t.topGames || []).map((g) => ({
-    title: g.label, game: 'Fortnite', meta: '',
-    result: g.placement !== null ? `#${g.placement}` : 'N/A',
-    line: g.eliminations !== null ? `${g.eliminations} elims` : 'elims N/A',
-    points: g.points
-  }));
-  const avatarHtml = opts.avatar && model.avatar && /^data:image\/(png|jpeg|jpg|webp);base64,/i.test(model.avatar)
-    ? `<img class="avatar" src="${esc(model.avatar)}" alt="" />`
-    : `<div class="avatar avatar-fallback">${esc(initials(model.title))}</div>`;
-
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>${esc(heading)} · NEXUS</title>
-<style>
-  :root { --accent: ${accent}; --accent2: ${accent2}; }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; }
-  body { min-height: 100vh; display: grid; place-items: center; padding: 32px 16px; background: #07090D; color: #F1F5F9; font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; line-height: 1.5; }
-  .card { width: 100%; max-width: 860px; padding: 44px; border-radius: 28px; border: 1px solid rgba(255,255,255,0.10); background: radial-gradient(620px 300px at 88% -8%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%), radial-gradient(520px 280px at 4% 108%, color-mix(in srgb, var(--accent2) 16%, transparent), transparent 70%), #0B0E14; box-shadow: 0 30px 80px rgba(0,0,0,0.55); }
-  .brand { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 18px; margin-bottom: 28px; border-bottom: 1px solid rgba(255,255,255,0.08); font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; }
-  .brand strong { font-family: "Segoe UI Variable Display", "Bahnschrift", "Segoe UI", sans-serif; font-size: 20px; letter-spacing: 0.12em; color: #F6F8FB; }
-  .brand span { color: var(--accent); font-weight: 600; }
-  .player { display: flex; align-items: center; gap: 18px; margin-bottom: 16px; }
-  .avatar { width: 68px; height: 68px; border-radius: 50%; object-fit: cover; border: 3px solid var(--accent); flex-shrink: 0; background: #151B24; }
-  .avatar-fallback { display: grid; place-items: center; font-family: "Segoe UI Variable Display", "Bahnschrift", "Segoe UI", sans-serif; font-size: 24px; font-weight: 800; color: #F4F7FA; background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 35%, #111), color-mix(in srgb, var(--accent2) 30%, #111)); }
-  .player-name { font-weight: 600; font-size: 19px; color: #E7EEF6; }
-  h1 { margin: 0; font-family: "Segoe UI Variable Display", "Bahnschrift", "Segoe UI", sans-serif; font-size: clamp(28px, 5vw, 42px); line-height: 1.1; letter-spacing: -0.01em; color: #F6F8FB; }
-  .meta { margin-top: 8px; color: var(--accent); font-weight: 600; font-size: 16px; }
-  h2 { margin: 30px 0 12px; font-size: 11.5px; letter-spacing: 0.12em; text-transform: uppercase; color: rgba(200,212,228,0.65); font-weight: 700; }
-  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 24px; }
-  .tile { padding: 16px 18px; border-radius: 16px; border: 1px solid rgba(255,255,255,0.08); background: rgba(255,255,255,0.045); }
-  .tile-label { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: rgba(200,212,228,0.65); font-weight: 600; }
-  .tile-value { margin-top: 6px; font-family: "Segoe UI Variable Display", "Bahnschrift", "Segoe UI", sans-serif; font-size: 28px; font-weight: 700; color: var(--accent); }
-  .tile:nth-child(2n) .tile-value { color: var(--accent2); }
-  .rows { display: flex; flex-direction: column; gap: 10px; }
-  .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 18px; border-radius: 14px; border: 1px solid rgba(255,255,255,0.08); background: rgba(255,255,255,0.045); }
-  .row-title { font-weight: 700; font-size: 16px; color: #F1F5F9; }
-  .row-meta { margin-top: 2px; font-size: 12.5px; color: rgba(200,212,228,0.7); }
-  .row-side { text-align: right; font-size: 13px; color: rgba(200,212,228,0.8); white-space: nowrap; }
-  .row-side strong { display: block; font-family: "Segoe UI Variable Display", "Bahnschrift", "Segoe UI", sans-serif; font-size: 20px; color: var(--accent); }
-  footer { margin-top: 30px; padding-top: 16px; border-top: 1px solid rgba(255,255,255,0.08); display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; font-size: 12px; color: rgba(180,194,212,0.72); }
-  footer strong { color: var(--accent); font-family: "Segoe UI Variable Display", "Bahnschrift", "Segoe UI", sans-serif; letter-spacing: 0.04em; }
-</style>
-</head>
-<body>
-  <main class="card">
-    <div class="brand"><strong>NEXUS</strong>${opts.branding ? `<span>${isSession ? 'Session result' : 'Tournament result'}</span>` : ''}</div>
-    ${opts.player ? `<div class="player">${avatarHtml}<div class="player-name">${esc(model.title)}</div></div>` : ''}
-    <h1>${esc(heading)}</h1>
-    <div class="meta">${esc(meta)}</div>
-    <div class="tiles">${tiles.map(([label, value]) => `<div class="tile"><div class="tile-label">${esc(label)}</div><div class="tile-value">${esc(value)}</div></div>`).join('')}</div>
-    ${opts.games && rows.length ? `<h2>${isSession ? 'Matches' : 'Top games'}</h2><div class="rows">${rows.map((r) => `<div class="row"><div><div class="row-title">${esc([r.game, r.title].filter(Boolean).join(' · '))}</div><div class="row-meta">${esc([r.meta, r.line].filter(Boolean).join(' · '))}</div></div><div class="row-side"><strong>${esc(r.points !== undefined ? `${r.points} pts` : r.result)}</strong></div></div>`).join('')}</div>` : ''}
-    <footer>
-      <span>${esc(model.statsNote || '')}</span>
-      ${opts.branding ? `<strong>NEXUS · ${esc(fmtDate(model.generatedAt || new Date()))}</strong>` : ''}
-    </footer>
-  </main>
-</body>
-</html>
-`;
-}
-
 // ---------- Shared share modal ----------
 function openCardModal({ model, title, kindsMeta, optionsList, defaultName }) {
   const defaults = (Array.isArray(optionsList) && optionsList.find((x) => x && typeof x === 'object' && !Array.isArray(x))) || {};
@@ -649,13 +687,12 @@ function openCardModal({ model, title, kindsMeta, optionsList, defaultName }) {
             <div class="eyebrow" style="margin-bottom:8px">Include</div>
             <div class="share-checks" id="share-opts"></div>
           </div>
-          <div class="field-hint">PNG images are 1200 px wide. The HTML file works on its own — put it online or send it as one file.</div>
+          <div class="field-hint">PNG images are 1200 px wide. Save the file or copy it and paste it anywhere.</div>
         </div>
       </div>
     `,
     footerHtml: `
       <button class="btn btn-ghost" id="share-close" type="button">Close</button>
-      <button class="btn" id="share-html" type="button">${icon('download', 14)}<span>Save HTML</span></button>
       <button class="btn" id="share-copy" type="button">${icon('copy', 14)}<span>Copy PNG</span></button>
       <button class="btn btn-primary" id="share-save" type="button">${icon('download', 14)}<span>Save PNG</span></button>
     `,
@@ -703,13 +740,6 @@ function openCardModal({ model, title, kindsMeta, optionsList, defaultName }) {
           else toast(res?.message || 'Could not copy the image.', 'error');
         } catch (err) { toast(err.message, 'error'); }
       });
-      el.querySelector('#share-html').addEventListener('click', async () => {
-        try {
-          const html = buildShareHtml(model, opts);
-          const res = await invoke('dialog:saveHtml', { html, defaultName: defaultName().replace(/\.png$/i, '.html') });
-          if (res?.ok) toast(`HTML page saved to ${res.path}`, 'ok');
-        } catch (err) { toast(err.message, 'error'); }
-      });
     }
   });
 }
@@ -726,20 +756,15 @@ export function openSessionShareModal({ profile, session, matches, tracked }) {
   });
 }
 
-export function openTournamentShareModal({ profile, matches, tournaments, tournamentId = null }) {
-  const rows = computeTournamentRows(tournaments, matches);
-  if (rows.length === 0) {
-    toast('Link matches with stats to a tournament first.', 'warn');
-    return;
-  }
-  const row = rows.find((r) => r.id === tournamentId) || rows[0];
-  const model = buildTournamentShareModel(profile, row);
-  const slug = String(row.name || 'tournament').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'tournament';
+export function openComparisonShareModal({ profile, result }) {
+  const model = buildComparisonShareModel(profile, result);
+  const slug = `${model.labelA || 'a'}-vs-${model.labelB || 'b'}`
+    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'comparison';
   openCardModal({
     model,
-    title: 'Share Tournament Image',
-    kindsMeta: { options: [['player', 'Player name'], ['avatar', 'Avatar picture'], ['games', 'Top games'], ['branding', 'NEXUS branding']] },
-    optionsList: [null, null, { player: true, avatar: true, games: true, branding: true }],
-    defaultName: () => `NEXUS-tournament-${slug}.png`
+    title: 'Share Comparison Image',
+    kindsMeta: { options: [['player', 'Player name'], ['avatar', 'Avatar picture'], ['branding', 'NEXUS branding']] },
+    optionsList: [null, null, { player: true, avatar: true, branding: true }],
+    defaultName: () => `NEXUS-comparison-${slug}.png`
   });
 }

@@ -2,6 +2,7 @@ import { invoke } from '../bridge.js';
 import { icon } from '../icons.js';
 import { esc, emptyState, toast, openModal, fmtDateTime } from '../ui.js';
 import { drawLineChart } from '../charts.js';
+import { openComparisonShareModal } from '../share.js';
 
 const GAME_META = {
   fortnite: { name: 'Fortnite', short: 'FN', icon: 'target' },
@@ -9,7 +10,8 @@ const GAME_META = {
   cs2: { name: 'Counter-Strike 2', short: 'CS2', icon: 'zap' },
   lol: { name: 'League of Legends', short: 'LOL', icon: 'star' },
   dota2: { name: 'Dota 2', short: 'DOTA', icon: 'shield' },
-  pubg: { name: 'PUBG: Battlegrounds', short: 'PUBG', icon: 'trendUp' }
+  pubg: { name: 'PUBG: Battlegrounds', short: 'PUBG', icon: 'trendUp' },
+  rocketleague: { name: 'Rocket League', short: 'RL', icon: 'star' }
 };
 
 const METRICS = [
@@ -494,6 +496,9 @@ export async function renderCompare(root, ctx) {
             <span class="cmp-side-label a"><i class="dot a"></i><strong>A</strong> ${esc(result.labelA || 'A')}${result.aAvailable ? '' : ' (not available)'}</span>
             <span class="cmp-side-label b"><i class="dot b"></i><strong>B</strong> ${esc(result.labelB || 'B')}${result.bAvailable ? '' : ' (not available)'}</span>
           </div>
+          <div class="row-wrap" style="margin-top:12px">
+            <button class="btn btn-sm" id="cmp-share-btn" type="button">${icon('share', 14)}<span>Share Image</span></button>
+          </div>
         </div>
         <div class="cmp-score">
           <div class="cmp-score-item a" title="Metrics where side A is better"><strong>${aLead}</strong><span>A better</span></div>
@@ -510,6 +515,13 @@ export async function renderCompare(root, ctx) {
     if (!holder) return;
     holder.innerHTML = resultsHtml();
     holder.querySelector('#cmp-empty-tracker')?.addEventListener('click', () => ctx.navigate('tracker'));
+    holder.querySelector('#cmp-share-btn')?.addEventListener('click', async () => {
+      if (!result) return;
+      try {
+        const profile = await invoke('profile:get').catch(() => null);
+        openComparisonShareModal({ profile, result });
+      } catch (err) { toast(err.message, 'error'); }
+    });
     holder.querySelectorAll('[data-trend-metric]').forEach((btn) => {
       btn.addEventListener('click', () => {
         trendMetric = btn.dataset.trendMetric;

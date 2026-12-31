@@ -1,6 +1,6 @@
 import { invoke, on } from '../bridge.js';
 import { icon } from '../icons.js';
-import { esc, toast, openModal, fmtDateTime, fmtRelative, fmtDuration } from '../ui.js';
+import { esc, toast, openModal, fmtDateTime, fmtRelative, fmtDuration, makeTableSortable } from '../ui.js';
 import { drawLineChart } from '../charts.js';
 
 const GAME_ORDER = ['fortnite', 'valorant', 'cs2', 'lol', 'dota2', 'pubg', 'rocketleague'];
@@ -214,16 +214,16 @@ export async function renderTracker(root, ctx) {
       const kd = matchKd(m);
       return `
         <tr data-match-row="${esc(m.id)}">
-          <td class="mono tr-date">${esc(fmtDateTime(m.startedAtUtc))}</td>
-          <td><span class="tracker-game-tag">${esc(META[m.game]?.short || m.game)}</span></td>
-          <td class="tr-detail">${esc(detailText(m))}${m.corrected ? ' <span class="badge">CORRECTED</span>' : ''}${m.source === 'auto' ? ' <span class="badge badge-ok">AUTO</span>' : ''}</td>
-          <td class="${resultClass(m)}">${esc(resultLabel(m))}</td>
-          <td class="mono num">${esc(nOrNa(m.kills))}</td>
-          <td class="mono num">${esc(nOrNa(m.deaths))}</td>
-          <td class="mono num">${esc(nOrNa(m.assists))}</td>
-          <td class="mono num">${esc(kd === null ? 'N/A' : kd)}</td>
-          <td class="mono num">${esc(nOrNa(m.damage))}</td>
-          <td class="mono num">${m.durationSeconds ? esc(fmtDuration(m.durationSeconds)) : 'N/A'}</td>
+          <td class="mono tr-date" data-sort-value="${esc(m.startedAtUtc || '')}">${esc(fmtDateTime(m.startedAtUtc))}</td>
+          <td data-sort-value="${esc(gameName(m.game))}"><span class="tracker-game-tag">${esc(META[m.game]?.short || m.game)}</span></td>
+          <td class="tr-detail" data-sort-value="${esc(detailText(m))}">${esc(detailText(m))}${m.corrected ? ' <span class="badge">CORRECTED</span>' : ''}${m.source === 'auto' ? ' <span class="badge badge-ok">AUTO</span>' : ''}</td>
+          <td class="${resultClass(m)}" data-sort-value="${esc(resultLabel(m))}">${esc(resultLabel(m))}</td>
+          <td class="mono num" data-sort-value="${m.kills ?? ''}">${esc(nOrNa(m.kills))}</td>
+          <td class="mono num" data-sort-value="${m.deaths ?? ''}">${esc(nOrNa(m.deaths))}</td>
+          <td class="mono num" data-sort-value="${m.assists ?? ''}">${esc(nOrNa(m.assists))}</td>
+          <td class="mono num" data-sort-value="${kd === null ? '' : kd}">${esc(kd === null ? 'N/A' : kd)}</td>
+          <td class="mono num" data-sort-value="${m.damage ?? ''}">${esc(nOrNa(m.damage))}</td>
+          <td class="mono num" data-sort-value="${m.durationSeconds ?? ''}">${m.durationSeconds ? esc(fmtDuration(m.durationSeconds)) : 'N/A'}</td>
           <td class="tr-actions">
             <button class="icon-btn" type="button" data-edit-match="${esc(m.id)}" title="Correct stats">${icon('edit', 14)}</button>
             <button class="icon-btn" type="button" data-delete-match="${esc(m.id)}" title="Delete match">${icon('trash', 14)}</button>
@@ -255,12 +255,12 @@ export async function renderTracker(root, ctx) {
           </div>` : ''}
         ${pendingHtml()}
         <div class="tracker-table-wrap">
-          <table class="tracker-table">
+          <table class="tracker-table" id="tracker-stats-table">
             <thead>
               <tr>
-                <th>Date</th><th>Game</th><th>Details</th><th>Result</th>
-                <th class="num">K</th><th class="num">D</th><th class="num">A</th><th class="num">K/D</th>
-                <th class="num">Damage</th><th class="num">Duration</th><th></th>
+                <th data-sort="date" data-sort-type="text">Date</th><th data-sort="game" data-sort-type="text">Game</th><th data-sort="details" data-sort-type="text">Details</th><th data-sort="result" data-sort-type="text">Result</th>
+                <th class="num" data-sort="k" data-sort-type="num">K</th><th class="num" data-sort="d" data-sort-type="num">D</th><th class="num" data-sort="a" data-sort-type="num">A</th><th class="num" data-sort="kd" data-sort-type="num">K/D</th>
+                <th class="num" data-sort="damage" data-sort-type="num">Damage</th><th class="num" data-sort="duration" data-sort-type="num">Duration</th><th></th>
               </tr>
             </thead>
             <tbody>${rows || '<tr><td colspan="11" class="tr-empty">No matches for this filter.</td></tr>'}</tbody>
@@ -423,6 +423,7 @@ export async function renderTracker(root, ctx) {
     const holder = root.querySelector('#tracker-pane-stats');
     if (!holder) return;
     holder.innerHTML = statsHtml();
+    makeTableSortable(holder.querySelector('#tracker-stats-table'));
     bindStats();
   };
 

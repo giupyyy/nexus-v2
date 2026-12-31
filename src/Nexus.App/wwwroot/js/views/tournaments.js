@@ -1,7 +1,6 @@
 import { invoke } from '../bridge.js';
 import { icon } from '../icons.js';
 import { esc, emptyState, openModal, toast } from '../ui.js';
-import { openTournamentShareModal } from '../share.js';
 
 const PRESETS = {
   'Solo Cash Cup': {
@@ -95,7 +94,6 @@ export async function renderTournaments(root, ctx, options = {}) {
                     <div class="card-sub">${esc(selected.format)} · ${esc(selected.region)} · ${esc(selected.eventDate)} · Max ${selected.scoring.maxGames} games</div>
                   </div>
                   <div class="row-wrap">
-                    <button class="btn btn-sm" id="t-share-btn" type="button" ${matches.length === 0 ? 'disabled title="Link matches with stats to share this result"' : ''}>${icon('share', 14)}<span>Share Result</span></button>
                     <button class="btn btn-sm" id="t-edit-btn" type="button">${icon('edit', 14)}<span>Edit Scoring</span></button>
                     <button class="btn btn-sm btn-danger" id="t-del-btn" type="button" title="Delete tournament">${icon('trash', 14)}</button>
                   </div>
@@ -172,15 +170,6 @@ export async function renderTournaments(root, ctx, options = {}) {
   root.querySelector('#t-new-btn')?.addEventListener('click', () => openEditor(null));
   root.querySelector('#t-empty-new')?.addEventListener('click', () => openEditor(null));
   root.querySelector('#t-edit-btn')?.addEventListener('click', () => openEditor(selected));
-  root.querySelector('#t-share-btn')?.addEventListener('click', async () => {
-    if (!selected) return;
-    try {
-      const [profile, allMatches] = await Promise.all([invoke('profile:get'), invoke('matches:list')]);
-      openTournamentShareModal({ profile, matches: allMatches, tournaments, tournamentId: selected.id });
-    } catch (err) {
-      toast(err.message, 'error');
-    }
-  });
   root.querySelector('#t-go-matches')?.addEventListener('click', () => ctx.navigate('matches', { tournamentId: selectedId }));
 
   root.querySelectorAll('.t-pick').forEach((btn) => {

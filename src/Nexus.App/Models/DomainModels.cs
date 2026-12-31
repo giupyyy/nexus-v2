@@ -18,6 +18,8 @@ public sealed class AppSettings
     public bool NotifyOnMatchSaved { get; set; } = true;
     public bool ConfirmStopSession { get; set; } = true;
     public string DefaultGameMode { get; set; } = "Ranked Solo";
+    // True after the first-run tour has been completed or dismissed once.
+    public bool TourCompleted { get; set; }
 }
 
 public sealed class ProfileInfo
@@ -53,6 +55,12 @@ public sealed class CustomizationSettings
     public int CornerRadius { get; set; } = 11;
     public int Transparency { get; set; } = 0; // 0..35 percent card translucency
     public bool Animations { get; set; } = true;
+    // Per-effect animation toggles. All default on; master Animations still disables everything.
+    public bool AnimTransitions { get; set; } = true;
+    public bool AnimHover { get; set; } = true;
+    public bool AnimPulse { get; set; } = true;
+    public bool AnimBackground { get; set; } = true;
+    public bool PauseWhenUnfocused { get; set; } = true;
     public string BackgroundImagePath { get; set; } = string.Empty;
     public int BackgroundDim { get; set; } = 55; // 0..90 percent
     public int BackgroundBlur { get; set; } = 0; // 0..24 px
@@ -276,6 +284,12 @@ public sealed class SystemSnapshot
     public long UptimeSeconds { get; set; }
     public List<DiskDriveSnapshot> Drives { get; set; } = new();
     public SystemHardwareInfo Hardware { get; set; } = new();
+    // NEXUS's own memory use (main process + its WebView2 child processes).
+    public long NexusWorkingSetBytes { get; set; }
+    public long NexusPrivateBytes { get; set; }
+    public long NexusWebViewBytes { get; set; }
+    public int NexusWebViewProcessCount { get; set; }
+    public long NexusTotalBytes { get; set; }
 }
 
 public sealed class CandidateReplayFile

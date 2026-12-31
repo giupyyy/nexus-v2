@@ -236,6 +236,28 @@ export async function renderSettings(root, ctx) {
               </div>
             </section>
 
+            <!-- Tour, shortcuts and updates -->
+            <section class="card stack-12">
+              <div class="card-header" style="margin-bottom:4px">
+                <div>
+                  <div class="card-title">${icon('sparkles', 15)}<span>Tour, Shortcuts &amp; Updates</span></div>
+                  <div class="card-sub">Redo the tour any time, view shortcuts or check GitHub for a newer NEXUS version.</div>
+                </div>
+              </div>
+              <div class="row-wrap">
+                <button class="btn btn-sm btn-primary" id="btn-tour" type="button">${icon('play', 14)}<span>Take the Tour</span></button>
+                <button class="btn btn-sm" id="btn-shortcuts" type="button">${icon('keyboard', 14)}<span>Keyboard Shortcuts</span></button>
+              </div>
+              <div class="inline-list-row">
+                <div>
+                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.2.0')}</div>
+                  <div style="font-size:11.5px;color:var(--text-muted)">Update check reads the public GitHub releases page only.</div>
+                </div>
+                <button class="btn btn-sm" id="btn-check-updates" type="button">${icon('refresh', 14)}<span>Check for Updates</span></button>
+              </div>
+              <div id="set-update-result" style="font-size:12px;color:var(--text-secondary)"></div>
+            </section>
+
             <!-- Data & Backups -->
             <section class="card stack-12">
               <div class="card-header" style="margin-bottom:4px">
@@ -356,6 +378,27 @@ export async function renderSettings(root, ctx) {
     });
     root.querySelector('#btn-data-repair').addEventListener('click', () => ctx.navigate('data'));
     root.querySelector('#btn-customize').addEventListener('click', () => ctx.navigate('customization'));
+    root.querySelector('#btn-tour').addEventListener('click', () => ctx.startTour());
+    root.querySelector('#btn-shortcuts').addEventListener('click', () => ctx.openShortcuts());
+    root.querySelector('#btn-check-updates').addEventListener('click', async () => {
+      const resultEl = root.querySelector('#set-update-result');
+      const btn = root.querySelector('#btn-check-updates');
+      btn.disabled = true;
+      resultEl.innerHTML = '<span style="color:var(--text-muted)">Checking GitHub releases…</span>';
+      try {
+        const r = await invoke('update:check');
+        if (!r?.ok) {
+          resultEl.innerHTML = `<span style="color:var(--warn)">${esc(r?.message || 'Update check failed.')}</span>`;
+        } else if (r.hasUpdate) {
+          resultEl.innerHTML = `<div class="notice-bar" style="margin:0">${icon('download', 15)}<span><strong>Version ${esc(r.latestVersion)} is available.</strong> You have v${esc(r.currentVersion)}. <a href="${esc(r.releaseUrl || cfg.releasesUrl)}" target="_blank" rel="noopener noreferrer">Open the release page</a></span></div>`;
+        } else {
+          resultEl.innerHTML = `<span style="color:var(--ok)">${icon('check', 14)} ${esc(r.message || 'You are up to date.')}</span>`;
+        }
+      } catch (err) {
+        resultEl.innerHTML = `<span style="color:var(--warn)">${esc(err.message || 'Update check failed.')}</span>`;
+      }
+      btn.disabled = false;
+    });
 
     root.querySelector('#save-settings').addEventListener('click', async () => {
       try {

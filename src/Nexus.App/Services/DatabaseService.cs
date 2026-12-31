@@ -17,9 +17,12 @@ public sealed class DatabaseService
 
     public string DataDirectory { get; }
     public string DatabasePath => _dbPath;
-    public static string DefaultDataDirectory => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "NEXUS");
+    // NEXUS_DATA_DIR lets UI smoke tests run against a temporary data folder without touching real user data.
+    public static string DefaultDataDirectory => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("NEXUS_DATA_DIR"))
+        ? Environment.GetEnvironmentVariable("NEXUS_DATA_DIR")!
+        : Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "NEXUS");
 
     public DatabaseService(string? dataDirectory = null)
     {

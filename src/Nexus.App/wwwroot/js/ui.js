@@ -131,6 +131,53 @@ export function closeModal() {
   container.innerHTML = '';
 }
 
+// Adds click-to-sort on table headers that have a data-sort attribute.
+// Use data-sort-type="num" for numeric columns (missing values stay last) and
+// data-sort-value on a cell when its visible text is not sortable (dates, formatted numbers).
+export function makeTableSortable(table) {
+  if (!table || table.dataset.sortReady === '1') return;
+  table.dataset.sortReady = '1';
+  const ths = [...table.querySelectorAll('thead th')];
+  const toNum = (v) => {
+    if (v === null || v === undefined || v === '' || v === '—' || v === 'N/A') return null;
+    const n = Number(String(v).replace(/[%,#\s]/g, ''));
+    return Number.isFinite(n) ? n : null;
+  };
+  const cellVal = (tr, idx) => {
+    const td = tr.children[idx];
+    if (!td) return '';
+    return td.dataset.sortValue !== undefined ? td.dataset.sortValue : td.textContent.trim();
+  };
+  let sortIdx = -1;
+  let dir = 1;
+  ths.forEach((th, idx) => {
+    if (!th.dataset.sort) return;
+    th.classList.add('sortable');
+    th.title = 'Click to sort';
+    th.addEventListener('click', () => {
+      if (sortIdx === idx) dir = -dir; else { sortIdx = idx; dir = 1; }
+      ths.forEach((x) => x.classList.remove('sort-asc', 'sort-desc'));
+      th.classList.add(dir === 1 ? 'sort-asc' : 'sort-desc');
+      const tbody = table.querySelector('tbody');
+      if (!tbody) return;
+      const rows = [...tbody.querySelectorAll('tr')].filter((r) => r.children.length > 1);
+      const numeric = th.dataset.sortType === 'num';
+      rows.sort((a, b) => {
+        const va = cellVal(a, idx), vb = cellVal(b, idx);
+        if (numeric) {
+          const na = toNum(va), nb = toNum(vb);
+          if (na === null && nb === null) return 0;
+          if (na === null) return 1;
+          if (nb === null) return -1;
+          return (na - nb) * dir;
+        }
+        return String(va).localeCompare(String(vb), undefined, { numeric: true, sensitivity: 'base' }) * dir;
+      });
+      rows.forEach((r) => tbody.appendChild(r));
+    });
+  });
+}
+
 export function emptyState({ iconName, title, desc, actionHtml = '' }) {
   return `
     <div class="empty-state">

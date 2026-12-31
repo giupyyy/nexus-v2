@@ -82,6 +82,36 @@ export async function renderMonitor(root, ctx) {
         </div>
       </section>
 
+      <!-- NEXUS's own memory -->
+      <section class="card">
+        <div class="card-header">
+          <div class="card-title">${icon('cpu', 15)}<span>NEXUS Memory</span></div>
+          <span class="badge badge-cyan" id="mon-nexus-total">—</span>
+        </div>
+        <div class="form-grid-4">
+          <div>
+            <div style="font-size:10.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.06em">NEXUS App Process</div>
+            <div class="mono" style="font-weight:600;margin-top:2px" id="mon-nexus-app">—</div>
+            <div style="font-size:11px;color:var(--text-muted)" id="mon-nexus-private">—</div>
+          </div>
+          <div>
+            <div style="font-size:10.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.06em">WebView2 UI Processes</div>
+            <div class="mono" style="font-weight:600;margin-top:2px" id="mon-nexus-wv">—</div>
+            <div style="font-size:11px;color:var(--text-muted)" id="mon-nexus-wv-count">—</div>
+          </div>
+          <div>
+            <div style="font-size:10.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.06em">NEXUS Total</div>
+            <div class="mono" style="font-weight:600;margin-top:2px;color:var(--accent)" id="mon-nexus-line">—</div>
+            <div style="font-size:11px;color:var(--text-muted)">App + WebView2 working set</div>
+          </div>
+          <div>
+            <div style="font-size:10.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.06em">When in the Tray</div>
+            <div style="font-weight:600;margin-top:2px">0 WebView2 processes</div>
+            <div style="font-size:11px;color:var(--text-muted)">The window and WebView2 close when hidden in the tray.</div>
+          </div>
+        </div>
+      </section>
+
       <!-- Storage Drives -->
       <section class="card">
         <div class="card-header">
@@ -106,6 +136,13 @@ export async function renderMonitor(root, ctx) {
     root.querySelector('#mon-os').textContent = hw.osVersion || 'Windows';
     root.querySelector('#mon-uptime').textContent = fmtDuration(latest.uptimeSeconds);
     root.querySelector('#mon-host').textContent = hw.machineName || '';
+    const nxTotal = Number(latest.nexusTotalBytes || 0);
+    root.querySelector('#mon-nexus-total').textContent = nxTotal > 0 ? fmtBytes(nxTotal) : '—';
+    root.querySelector('#mon-nexus-app').textContent = fmtBytes(latest.nexusWorkingSetBytes || 0);
+    root.querySelector('#mon-nexus-private').textContent = `Private ${fmtBytes(latest.nexusPrivateBytes || 0)}`;
+    root.querySelector('#mon-nexus-wv').textContent = fmtBytes(latest.nexusWebViewBytes || 0);
+    root.querySelector('#mon-nexus-wv-count').textContent = `${latest.nexusWebViewProcessCount || 0} process${latest.nexusWebViewProcessCount === 1 ? '' : 'es'}`;
+    root.querySelector('#mon-nexus-line').textContent = nxTotal > 0 ? fmtBytes(nxTotal) : '—';
 
     root.querySelector('#mon-cpu-pct').textContent = `CPU ${latest.cpuPercent !== null && latest.cpuPercent !== undefined ? `${latest.cpuPercent.toFixed(1)}%` : 'N/A'}`;
     root.querySelector('#mon-gpu-pct').textContent = `GPU ${latest.gpuPercent !== null && latest.gpuPercent !== undefined ? `${latest.gpuPercent.toFixed(1)}%` : 'N/A'}`;

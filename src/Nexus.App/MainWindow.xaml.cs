@@ -348,6 +348,29 @@ public partial class MainWindow : Window
         {
             var uri = new Uri(e.Request.Uri);
 
+            if (string.Equals(uri.AbsolutePath, "/wallpaper", StringComparison.OrdinalIgnoreCase))
+            {
+                // Serves bundled gallery wallpaper previews from wwwroot/assets/wallpapers.
+                var wid = ExtractQueryParam(uri.Query, "id") ?? string.Empty;
+                if (!System.Text.RegularExpressions.Regex.IsMatch(wid, "^[a-z0-9-]+\\.svg$"))
+                {
+                    e.Response = WebView.CoreWebView2.Environment.CreateWebResourceResponse(null, 404, "Not Found", "");
+                    return;
+                }
+                var wpDir = Path.Combine(AppContext.BaseDirectory, "wwwroot", "assets", "wallpapers");
+                var wpPath = Path.Combine(wpDir, wid);
+                if (!File.Exists(wpPath))
+                {
+                    e.Response = WebView.CoreWebView2.Environment.CreateWebResourceResponse(null, 404, "Not Found", "");
+                    return;
+                }
+                var wpStream = new FileStream(wpPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                e.Response = WebView.CoreWebView2.Environment.CreateWebResourceResponse(
+                    wpStream, 200, "OK",
+                    "Content-Type: image/svg+xml\r\nCache-Control: max-age=3600\r\nAccess-Control-Allow-Origin: *");
+                return;
+            }
+
             if (string.Equals(uri.AbsolutePath, "/bg", StringComparison.OrdinalIgnoreCase))
             {
                 var imagePath = _customization.GetBackgroundImagePath();
@@ -452,6 +475,7 @@ public partial class MainWindow : Window
         ".webp" => "image/webp",
         ".bmp" => "image/bmp",
         ".gif" => "image/gif",
+        ".svg" => "image/svg+xml",
         _ => "application/octet-stream"
     };
 

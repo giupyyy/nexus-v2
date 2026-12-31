@@ -1,7 +1,8 @@
 import { invoke, on } from './bridge.js';
 import { icon } from './icons.js';
 import { esc, toast, openModal, closeModal, fmtElapsed } from './ui.js';
-import { applyCustomization, sanitizeCustomization, DEFAULT_CUSTOMIZATION } from './customization.js';
+import { applyCustomization, sanitizeCustomization, DEFAULT_CUSTOMIZATION, PRESETS } from './customization.js';
+import { startTour, isTourOpen } from './tour.js';
 import { renderDashboard } from './views/dashboard.js';
 import { renderTracker } from './views/tracker.js';
 import { renderSessions } from './views/sessions.js';
@@ -45,6 +46,7 @@ export const appState = {
 };
 
 let saveTimer = null;
+let saveSeq = 0;
 
 export function isNavVisible(id) {
   if (id === 'settings' || id === 'info' || id === 'data') return true;
@@ -68,6 +70,7 @@ async function emitCustomizationStatus(text, state = 'ok') {
 export async function saveCustomization(next, options = {}) {
   appState.customization = sanitizeCustomization(next);
   applyCustomization(appState.customization);
+  document.body.classList.toggle('fx-unfocused', Boolean(appState.customization.pauseWhenUnfocused !== false && !document.hasFocus()));
   buildSidebar();
   if (appState.route === 'dashboard' && !options.skipDashboardRefresh) {
     navigate('dashboard');
@@ -75,16 +78,21 @@ export async function saveCustomization(next, options = {}) {
   if (typeof options.onApplied === 'function') options.onApplied(appState.customization);
 
   clearTimeout(saveTimer);
+  const seq = ++saveSeq;
   await emitCustomizationStatus('Saving…', 'saving');
   saveTimer = setTimeout(async () => {
     try {
-      const saved = await invoke('customization:save', appState.customization);
+      const payload = appState.customization;
+      const saved = await invoke('customization:save', payload);
+      // Ignore an older save response when a newer change was made while it was in flight.
+      if (seq !== saveSeq) return;
       appState.customization = sanitizeCustomization(saved);
       applyCustomization(appState.customization);
       buildSidebar();
       await emitCustomizationStatus('Saved automatically', 'ok');
       if (typeof options.onSaved === 'function') options.onSaved(appState.customization);
     } catch (err) {
+      if (seq !== saveSeq) return;
       await emitCustomizationStatus(`Save failed: ${err.message}`, 'error');
     }
   }, 350);
@@ -124,7 +132,10 @@ export function navigate(route, options = {}) {
       await refreshShellStatus();
       if (onSaved) onSaved();
     }),
-    openClipPlayerModal
+    openClipPlayerModal,
+    startTour: () => startTourWithDone({ force: false }),
+    openShortcuts: openShortcutsModal,
+    toggleLightTheme
   };
 
   const rendererMap = {
@@ -188,6 +199,13 @@ export function buildSidebar() {
 
   document.getElementById('cmd-trigger-label').innerHTML = `${icon('search', 13)}<span>Quick jump…</span>`;
   document.getElementById('cmd-palette-trigger').onclick = openCommandPalette;
+  const themeBtn = document.getElementById('topbar-theme-btn');
+  if (themeBtn) {
+    const light = document.documentElement.dataset.themeLight === '1';
+    themeBtn.title = light ? 'Switch to dark theme (L)' : 'Switch to light theme (L)';
+    themeBtn.setAttribute('aria-label', themeBtn.title);
+    themeBtn.onclick = toggleLightTheme;
+  }
 
   document.querySelectorAll('#topbar-telemetry [data-nav]').forEach((el) => {
     el.onclick = () => navigate(el.dataset.nav);
@@ -266,8 +284,54 @@ function updateTelemetryChrome(snap) {
   if (!snap) return;
   const cpuEl = document.getElementById('tb-cpu');
   const ramEl = document.getElementById('tb-ram');
+  const nexusEl = document.getElementById('tb-nexus');
   if (cpuEl) cpuEl.textContent = snap.cpuPercent !== null && snap.cpuPercent !== undefined ? `${Math.round(snap.cpuPercent)}%` : 'N/A';
   if (ramEl) ramEl.textContent = `${Math.round(snap.ramPercent)}%`;
+  if (nexusEl) {
+    const bytes = Number(snap.nexusTotalBytes || 0);
+    nexusEl.textContent = bytes > 0 ? `${Math.round(bytes / 1048576)} MB` : 'N/A';
+  }
+}
+
+function markTourDone() {
+  invoke('settings:completeTour').then((res) => {
+    if (res?.settings) appState.settings = res.settings;
+  }).catch(() => { });
+}
+
+function startTourWithDone({ force = false } = {}) {
+  // Close any open modal so the tour is visible.
+  closeModal();
+  startTour({ force, onDone: markTourDone });
+}
+
+function toggleLightTheme() {
+  const c = appState.customization;
+  const isLight = document.documentElement.dataset.themeLight === '1';
+  let next;
+  if (isLight) {
+    const darkKeys = ['obsidian', 'arctic', 'crimson', 'violet', 'emerald', 'amber'];
+    let last = 'obsidian';
+    try { last = localStorage.getItem('nexus.lastDarkPreset') || 'obsidian'; } catch { }
+    if (!darkKeys.includes(last) || !PRESETS[last]) last = 'obsidian';
+    const p = PRESETS[last];
+    next = {
+      ...c, preset: last, accentColor: p.accent, accent2Color: p.accent2 || c.accent2Color,
+      backgroundColor: p.background, cardColor: p.card, cornerRadius: p.radius, density: p.density,
+      transparency: p.transparency, backgroundPattern: p.pattern || 'aurora', fontPairing: p.font || 'modern', glow: Boolean(p.glow)
+    };
+  } else {
+    const darkKeys = ['obsidian', 'arctic', 'crimson', 'violet', 'emerald', 'amber'];
+    try { localStorage.setItem('nexus.lastDarkPreset', darkKeys.includes(c.preset) ? c.preset : 'obsidian'); } catch { }
+    const p = PRESETS.daylight;
+    next = {
+      ...c, preset: 'daylight', accentColor: p.accent, accent2Color: p.accent2, backgroundColor: p.background,
+      cardColor: p.card, cornerRadius: p.radius, density: p.density, transparency: p.transparency,
+      backgroundPattern: p.pattern || 'none', fontPairing: p.font || 'modern', glow: false, adaptiveBackground: false
+    };
+  }
+  saveCustomization(next);
+  toast(isLight ? 'Dark theme on.' : 'Light theme on.', 'ok');
 }
 
 export async function openStartSessionModal(onStarted) {
@@ -394,6 +458,7 @@ function openShortcutsModal() {
     ['Ctrl + K', 'Open the command palette'],
     ['Alt + 1…9', 'Jump to a sidebar view'],
     ['N', 'Start or stop a session'],
+    ['L', 'Toggle light / dark theme'],
     ['/', 'Focus the search box on Matches or Clips'],
     ['?', 'Show this shortcut list'],
     ['Esc', 'Close a modal or the palette']
@@ -437,6 +502,8 @@ function openCommandPalette() {
       run: () => appState.activeSession ? stopActiveSessionWithFeedback() : openStartSessionModal()
     },
     { label: 'Customize Appearance', hint: 'Personalize', icon: 'palette', run: () => navigate('customization') },
+    { label: 'Toggle Light / Dark Theme', hint: 'Appearance', icon: 'palette', run: toggleLightTheme },
+    { label: 'Take the Tour', hint: 'Help', icon: 'sparkles', run: () => startTourWithDone({ force: false }) },
     { label: 'Keyboard Shortcuts', hint: 'Help', icon: 'keyboard', run: openShortcutsModal },
     ...(appState.clipsEnabled ? [{
       label: 'Rescan Clips', hint: 'Clips', icon: 'refresh',
@@ -633,22 +700,36 @@ function initWindowChrome() {
 }
 
 async function init() {
+  let initialSettings = null;
   try {
-    const [history, cust, profile] = await Promise.all([
+    const [history, cust, profile, bundle] = await Promise.all([
       invoke('system:history'),
       invoke('customization:get'),
-      invoke('profile:get')
+      invoke('profile:get'),
+      invoke('settings:get').catch(() => null)
     ]);
     appState.sysHistory = Array.isArray(history) ? history : [];
     appState.latestSys = appState.sysHistory[appState.sysHistory.length - 1] || null;
     appState.customization = sanitizeCustomization(cust);
     appState.profile = profile;
+    initialSettings = bundle?.settings || null;
+    appState.settings = initialSettings;
   } catch { }
 
   applyCustomization(appState.customization);
   buildSidebar();
   initWindowChrome();
   updateTelemetryChrome(appState.latestSys);
+
+  // Pause animations while the window is not focused.
+  const syncFocusAnimations = () => {
+    const pause = appState.customization.pauseWhenUnfocused !== false;
+    document.body.classList.toggle('fx-unfocused', Boolean(pause && !document.hasFocus()));
+  };
+  window.addEventListener('blur', syncFocusAnimations);
+  window.addEventListener('focus', syncFocusAnimations);
+  document.addEventListener('visibilitychange', syncFocusAnimations);
+  syncFocusAnimations();
 
   window.addEventListener('keydown', (e) => {
     const typing = isTypingTarget(e.target);
@@ -665,9 +746,14 @@ async function init() {
     const modalOpen = !document.getElementById('modal-backdrop')?.classList.contains('hidden');
     if (modalOpen) return;
 
+    if (isTourOpen()) return;
+
     if (e.key === '?') {
       e.preventDefault();
       openShortcutsModal();
+    } else if (e.key.toLowerCase() === 'l') {
+      e.preventDefault();
+      toggleLightTheme();
     } else if (e.key.toLowerCase() === 'n') {
       e.preventDefault();
       if (appState.activeSession) stopActiveSessionWithFeedback();
@@ -719,6 +805,13 @@ async function init() {
 
   await refreshShellStatus();
   navigate('dashboard');
+
+  // First-run tour: forced once until it is finished. Redo it any time from Settings.
+  if (initialSettings && initialSettings.tourCompleted === false) {
+    setTimeout(() => {
+      if (!isTourOpen()) startTourWithDone({ force: true });
+    }, 650);
+  }
 }
 
 init();
