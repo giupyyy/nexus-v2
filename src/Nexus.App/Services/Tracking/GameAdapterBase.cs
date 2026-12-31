@@ -22,6 +22,10 @@ public abstract class GameAdapterBase : IDisposable
     public virtual bool IsListening => false;
     public virtual string? Detail => null;
     public virtual string? LastError => null;
+    /// <summary>True when the game's API exposes a match-history endpoint NEXUS may read.</summary>
+    public virtual bool SupportsHistorySync => false;
+    public virtual Task<HistorySyncResult> SyncHistoryAsync() =>
+        Task.FromResult(new HistorySyncResult { Ok = false, Message = "This game source has no history API." });
     public virtual void Dispose() { }
 }
 

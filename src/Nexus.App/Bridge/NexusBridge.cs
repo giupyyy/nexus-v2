@@ -112,6 +112,11 @@ public sealed class NexusBridge : IDisposable
                 var testResult = await HandleTrackingTestAsync(p).ConfigureAwait(false);
                 return JsonSerializer.Serialize(new { type = "response", id = reqId, ok = true, result = testResult }, JsonOpts);
             }
+            if (method == "tracking:syncHistory")
+            {
+                var syncResult = await _tracking.SyncHistoryAsync(GetString(p, "game")).ConfigureAwait(false);
+                return JsonSerializer.Serialize(new { type = "response", id = reqId, ok = true, result = syncResult }, JsonOpts);
+            }
 
             object? result = method switch
             {
@@ -255,12 +260,10 @@ public sealed class NexusBridge : IDisposable
 
         string? cfgFile = null;
         bool cfgExists = false;
-        if (game == GameCatalog.Cs2 || game == GameCatalog.Dota2)
+        if (game == GameCatalog.Cs2 || game == GameCatalog.Dota2 || game == GameCatalog.RocketLeague)
         {
             var raw = ParseConfigObject(rec) is { } obj && obj["configPath"] is JsonNode node ? node.GetValue<string>() : string.Empty;
-            cfgFile = game == GameCatalog.Cs2
-                ? (string.IsNullOrWhiteSpace(raw) ? GameConfigService.DetectCs2CfgFile() : GameConfigService.ResolveCs2CfgFile(raw))
-                : (string.IsNullOrWhiteSpace(raw) ? GameConfigService.DetectDota2CfgFile() : GameConfigService.ResolveDota2CfgFile(raw));
+            cfgFile = ResolveTrackingCfgFile(game, raw, detectWhenEmpty: true);
             cfgExists = !string.IsNullOrWhiteSpace(cfgFile) && File.Exists(cfgFile);
         }
 
@@ -347,6 +350,15 @@ public sealed class NexusBridge : IDisposable
                 cfg = outCfg;
                 break;
             }
+            case GameCatalog.RocketLeague:
+            {
+                var typed = Deserialize<RocketLeagueTrackingConfig>(cfg);
+                typed.PlayerName = (GetStrFrom(cfg, "playerName") ?? typed.PlayerName).Trim();
+                var rlRaw = (GetStrFrom(cfg, "configPath") ?? typed.ConfigPath ?? string.Empty).Trim();
+                typed.ConfigPath = string.IsNullOrWhiteSpace(rlRaw) ? string.Empty : GameConfigService.ResolveRlIniFile(rlRaw);
+                cfg = JsonSerializer.SerializeToNode(typed, JsonOpts)!.AsObject();
+                break;
+            }
             case GameCatalog.Lol:
             {
                 var typed = Deserialize<LolTrackingConfig>(cfg);
@@ -422,18 +434,24 @@ public sealed class NexusBridge : IDisposable
             SecretProtected = rec.SecretProtected
         };
 
-        // For CS2 / Dota 2, make sure the test sees the resolved config path and a token.
-        if (game == GameCatalog.Cs2 || game == GameCatalog.Dota2)
+        // For CS2 / Dota 2 / Rocket League, make sure the test sees the resolved config path (and a token for GSI games).
+        if (game == GameCatalog.Cs2 || game == GameCatalog.Dota2 || game == GameCatalog.RocketLeague)
         {
             var raw = GetStrFrom(cfg, "configPath") ?? string.Empty;
-            var token = GetStrFrom(cfg, "authToken") ?? string.Empty;
-            if (string.IsNullOrWhiteSpace(token)) token = rec.SecretProtected.Length > 0 ? SecretProtector.Unprotect(rec.SecretProtected) : string.Empty;
-            if (string.IsNullOrWhiteSpace(token)) token = Guid.NewGuid().ToString("N");
-            var resolved = string.IsNullOrWhiteSpace(raw)
-                ? (game == GameCatalog.Cs2 ? GameConfigService.DetectCs2CfgFile() ?? string.Empty : GameConfigService.DetectDota2CfgFile() ?? string.Empty)
-                : (game == GameCatalog.Cs2 ? GameConfigService.ResolveCs2CfgFile(raw) : GameConfigService.ResolveDota2CfgFile(raw));
-            cfg["configPath"] = resolved;
-            cfg["authToken"] = token;
+            if (game == GameCatalog.RocketLeague)
+            {
+                cfg["configPath"] = ResolveTrackingCfgFile(game, raw, detectWhenEmpty: true);
+            }
+            else
+            {
+                var token = GetStrFrom(cfg, "authToken") ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(token)) token = rec.SecretProtected.Length > 0 ? SecretProtector.Unprotect(rec.SecretProtected) : string.Empty;
+                if (string.IsNullOrWhiteSpace(token)) token = Guid.NewGuid().ToString("N");
+                cfg["configPath"] = ResolveTrackingCfgFile(game, raw, detectWhenEmpty: true);
+                cfg["authToken"] = token;
+            }
+            if (game != GameCatalog.RocketLeague && cfg["authToken"] == null)
+                cfg["authToken"] = Guid.NewGuid().ToString("N");
             temp.ConfigJson = cfg.ToJsonString();
         }
 
@@ -444,44 +462,58 @@ public sealed class NexusBridge : IDisposable
     {
         var game = GetString(p, "game");
         var action = GetString(p, "action").ToLowerInvariant();
-        if (game != GameCatalog.Cs2 && game != GameCatalog.Dota2) throw new InvalidOperationException("This game does not use a config file.");
+        if (game != GameCatalog.Cs2 && game != GameCatalog.Dota2 && game != GameCatalog.RocketLeague)
+            throw new InvalidOperationException("This game does not use a config file.");
 
         var rec = _tracking.Configs.GetRecord(game);
         var cfg = ParseConfigObject(rec) ?? new JsonObject();
         var raw = (GetStrFrom(cfg, "configPath") ?? string.Empty).Trim();
-        if (!string.IsNullOrWhiteSpace(GetStringOrNull(p, "folder")) && action == "detect")
-        {
-            raw = GetStringOrNull(p, "folder")!;
-        }
-
-        string Resolve(string input, bool detect) => game == GameCatalog.Cs2
-            ? (detect ? GameConfigService.DetectCs2CfgFile() ?? string.Empty : GameConfigService.ResolveCs2CfgFile(input))
-            : (detect ? GameConfigService.DetectDota2CfgFile() ?? string.Empty : GameConfigService.ResolveDota2CfgFile(input));
 
         switch (action)
         {
             case "detect":
             {
-                var detected = Resolve(string.Empty, detect: true);
-                return new { path = detected, exists = !string.IsNullOrWhiteSpace(detected) && File.Exists(detected), folder = SafeDir(detected) };
+                var detected = ResolveTrackingCfgFile(game, string.Empty, detectWhenEmpty: true);
+                var folder = game == GameCatalog.RocketLeague ? GameConfigService.RlFolderFromIni(detected) : SafeDir(detected);
+                return new { path = detected, exists = !string.IsNullOrWhiteSpace(detected) && File.Exists(detected), folder };
             }
             case "write":
             {
                 if (string.IsNullOrWhiteSpace(raw)) throw new InvalidOperationException("Choose the game folder first, then save the setup.");
-                var cfgFile = Resolve(raw, detect: false);
-                var token = GetStrFrom(cfg, "authToken") ?? string.Empty;
-                if (string.IsNullOrWhiteSpace(token)) throw new InvalidOperationException("Save the setup first (a local token is generated automatically).");
-                var content = game == GameCatalog.Cs2
-                    ? GameConfigService.Cs2CfgContent(token, GameCatalog.Cs2GsiPort)
-                    : GameConfigService.Dota2CfgContent(token, GameCatalog.Dota2GsiPort);
-                GameConfigService.WriteCfgFile(cfgFile, content);
+                var cfgFile = ResolveTrackingCfgFile(game, raw, detectWhenEmpty: false);
+                if (game == GameCatalog.RocketLeague)
+                {
+                    // Merge into an existing ini so other user settings stay intact.
+                    var existing = File.Exists(cfgFile) ? File.ReadAllText(cfgFile) : string.Empty;
+                    GameConfigService.WriteCfgFile(cfgFile, GameConfigService.MergeRlIni(existing));
+                }
+                else
+                {
+                    var token = GetStrFrom(cfg, "authToken") ?? string.Empty;
+                    if (string.IsNullOrWhiteSpace(token)) throw new InvalidOperationException("Save the setup first (a local token is generated automatically).");
+                    var content = game == GameCatalog.Cs2
+                        ? GameConfigService.Cs2CfgContent(token, GameCatalog.Cs2GsiPort)
+                        : GameConfigService.Dota2CfgContent(token, GameCatalog.Dota2GsiPort);
+                    GameConfigService.WriteCfgFile(cfgFile, content);
+                }
                 _tracking.OnConfigSaved(game);
                 return new { path = cfgFile, exists = true, written = true };
             }
             case "remove":
             {
+                if (game == GameCatalog.RocketLeague)
+                {
+                    // Never delete the game's ini blindly: turn the NEXUS Stats API settings off instead.
+                    if (string.IsNullOrWhiteSpace(raw)) return new { path = string.Empty, exists = false, removed = false };
+                    var iniFile = ResolveTrackingCfgFile(game, raw, detectWhenEmpty: false);
+                    if (!File.Exists(iniFile)) return new { path = iniFile, exists = false, removed = false };
+                    var existing = File.ReadAllText(iniFile);
+                    GameConfigService.WriteCfgFile(iniFile, GameConfigService.MergeRlIni(existing, enabled: false));
+                    _tracking.OnConfigSaved(game);
+                    return new { path = iniFile, exists = true, removed = true };
+                }
                 if (string.IsNullOrWhiteSpace(raw)) return new { path = string.Empty, exists = false, removed = false };
-                var cfgFile = Resolve(raw, detect: false);
+                var cfgFile = ResolveTrackingCfgFile(game, raw, detectWhenEmpty: false);
                 var removed = GameConfigService.RemoveCfgFile(cfgFile);
                 _tracking.OnConfigSaved(game);
                 return new { path = cfgFile, exists = File.Exists(cfgFile), removed };
@@ -489,6 +521,28 @@ public sealed class NexusBridge : IDisposable
             default:
                 throw new InvalidOperationException($"Unknown config action: {action}");
         }
+    }
+
+    private static string ResolveTrackingCfgFile(string game, string raw, bool detectWhenEmpty)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            if (!detectWhenEmpty) return string.Empty;
+            return game switch
+            {
+                GameCatalog.Cs2 => GameConfigService.DetectCs2CfgFile() ?? string.Empty,
+                GameCatalog.Dota2 => GameConfigService.DetectDota2CfgFile() ?? string.Empty,
+                GameCatalog.RocketLeague => GameConfigService.DetectRlIniFile() ?? string.Empty,
+                _ => string.Empty
+            };
+        }
+        return game switch
+        {
+            GameCatalog.Cs2 => GameConfigService.ResolveCs2CfgFile(raw),
+            GameCatalog.Dota2 => GameConfigService.ResolveDota2CfgFile(raw),
+            GameCatalog.RocketLeague => GameConfigService.ResolveRlIniFile(raw),
+            _ => string.Empty
+        };
     }
 
     private static string SafeDir(string path)

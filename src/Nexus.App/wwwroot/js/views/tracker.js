@@ -3,15 +3,23 @@ import { icon } from '../icons.js';
 import { esc, toast, openModal, fmtDateTime, fmtRelative, fmtDuration } from '../ui.js';
 import { drawLineChart } from '../charts.js';
 
-const GAME_ORDER = ['fortnite', 'valorant', 'cs2', 'lol', 'dota2', 'pubg'];
+const GAME_ORDER = ['fortnite', 'valorant', 'cs2', 'lol', 'dota2', 'pubg', 'rocketleague'];
 const META = {
   fortnite: { name: 'Fortnite', short: 'FN', icon: 'target' },
   valorant: { name: 'Valorant', short: 'VAL', icon: 'flame' },
   cs2: { name: 'Counter-Strike 2', short: 'CS2', icon: 'zap' },
   lol: { name: 'League of Legends', short: 'LOL', icon: 'star' },
   dota2: { name: 'Dota 2', short: 'DOTA', icon: 'shield' },
-  pubg: { name: 'PUBG: Battlegrounds', short: 'PUBG', icon: 'trendUp' }
+  pubg: { name: 'PUBG: Battlegrounds', short: 'PUBG', icon: 'trendUp' },
+  rocketleague: { name: 'Rocket League', short: 'RL', icon: 'trendUp' }
 };
+
+// Games that are not added because no safe automatic source exists.
+const UNSUPPORTED = [
+  { name: 'Apex Legends', reason: 'No official match-history API and no local game data interface. Community APIs need a private key and special Discord whitelisting, so they are not safe or stable enough for automatic tracking.' },
+  { name: 'Overwatch 2', reason: 'Blizzard publishes no Overwatch 2 match-history API (its Community APIs cover StarCraft II, Diablo III and Overwatch League only). There is no local game data interface for live match data.' },
+  { name: 'Marvel Rivals', reason: 'No official public match-history API. Third-party sites use unofficial endpoints with their own keys, and live data needs the separate Overwolf overlay app. Not safe or automatic.' }
+];
 
 const KEY_PAGES = {
   valorant: { url: 'https://docs.henrikdev.xyz/authentication', label: 'Open HenrikDev API docs (get a key)' },
@@ -56,6 +64,7 @@ export async function renderTracker(root, ctx) {
   let activeTab = 'all';
   let disposed = false;
   let renderTimer = null;
+  let activePane = 'status';
 
   const loadAll = async () => {
     const [ov, st] = await Promise.all([invoke('tracking:overview'), invoke('tracking:stats', {})]);
@@ -69,10 +78,9 @@ export async function renderTracker(root, ctx) {
     return bundle.byGame?.[tab] || null;
   };
 
-  const liveHtml = () => {
+  const heroHtml = () => {
     const active = overview?.activeGame;
     const ready = (overview?.games || []).filter((g) => g.enabled && g.configured).length;
-    const games = (overview?.games || []).slice().sort((a, b) => GAME_ORDER.indexOf(a.game) - GAME_ORDER.indexOf(b.game));
     const pending = overview?.pendingCount || 0;
 
     const heroBadge = active
@@ -91,6 +99,32 @@ export async function renderTracker(root, ctx) {
       ? `Session: ${esc(overview.activeSessionName || '—')} · started ${esc(fmtDateTime(overview.activeSinceUtc))}`
       : 'Sessions start and end by themselves. No manual steps, no screenshots.';
 
+    return `
+      <section class="card tracker-hero">
+        <div class="row-between" style="flex-wrap:wrap;gap:14px">
+          <div class="stack-8">
+            <div class="row-wrap" style="gap:8px">
+              ${heroBadge}
+              ${pending > 0 ? `<span class="badge badge-warn">${pending} match${pending === 1 ? '' : 'es'} waiting for API</span>` : ''}
+              ${overview?.closeToTray ? '<span class="badge">TRAY: ON</span>' : ''}
+              ${overview?.startWithWindows ? '<span class="badge">STARTS WITH WINDOWS</span>' : ''}
+            </div>
+            <div class="tracker-hero-title">${heroTitle}</div>
+            <div class="tracker-hero-sub">${active ? heroSub : esc(heroSub)}</div>
+          </div>
+          <div class="tracker-hero-right">
+            <div class="tracker-session-chip">
+              <div class="tracker-chip-label">${icon('shield', 12)}<span>Automatic</span></div>
+              <div class="tracker-chip-text">No game memory, no screen capture, no input automation.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    `;
+  };
+
+  const liveHtml = () => {
+    const games = (overview?.games || []).slice().sort((a, b) => GAME_ORDER.indexOf(a.game) - GAME_ORDER.indexOf(b.game));
     const cards = games.map((g) => {
       const meta = META[g.game] || { short: g.game.toUpperCase(), icon: 'target' };
       return `
@@ -113,9 +147,10 @@ export async function renderTracker(root, ctx) {
             ${g.recording ? '<span class="badge badge-volt">LIVE</span>' : ''}
           </div>
           <div class="tracker-detail" title="${esc(g.detail || '')}">${esc(g.detail || 'No details yet.')}</div>
-          <div class="row-between" style="margin-top:auto;gap:8px">
+          <div class="row-between" style="margin-top:auto;gap:8px;flex-wrap:wrap">
             <span class="tracker-last">${g.lastMatchAtUtc ? `Last match ${esc(fmtRelative(g.lastMatchAtUtc))}` : 'No match saved yet'}</span>
-            <div class="row" style="gap:6px">
+            <div class="row-wrap" style="gap:6px">
+              ${g.supportsHistorySync && g.configured ? `<button class="btn btn-sm" type="button" data-sync="${esc(g.game)}" title="Import recent matches from the API">${icon('refresh', 13)}<span>Sync history</span></button>` : ''}
               <button class="btn btn-sm" type="button" data-test="${esc(g.game)}" ${g.enabled ? '' : 'disabled'}>${icon('zap', 13)}<span>Test</span></button>
               <button class="btn btn-sm btn-primary" type="button" data-setup="${esc(g.game)}">${icon('settings', 13)}<span>${g.configured ? 'Setup' : 'Set up'}</span></button>
             </div>
@@ -124,31 +159,7 @@ export async function renderTracker(root, ctx) {
       `;
     }).join('');
 
-    return `
-      <div class="stack-16">
-        <section class="card tracker-hero">
-          <div class="row-between" style="flex-wrap:wrap;gap:14px">
-            <div class="stack-8">
-              <div class="row-wrap" style="gap:8px">
-                ${heroBadge}
-                ${pending > 0 ? `<span class="badge badge-warn">${pending} match${pending === 1 ? '' : 'es'} waiting for API</span>` : ''}
-                ${overview?.closeToTray ? '<span class="badge">TRAY: ON</span>' : ''}
-                ${overview?.startWithWindows ? '<span class="badge">STARTS WITH WINDOWS</span>' : ''}
-              </div>
-              <div class="tracker-hero-title">${heroTitle}</div>
-              <div class="tracker-hero-sub">${active ? heroSub : esc(heroSub)}</div>
-            </div>
-            <div class="tracker-hero-right">
-              <div class="tracker-session-chip">
-                <div class="tracker-chip-label">${icon('shield', 12)}<span>Automatic</span></div>
-                <div class="tracker-chip-text">No game memory, no screen capture, no input automation.</div>
-              </div>
-            </div>
-          </div>
-        </section>
-        <section class="tracker-grid">${cards}</section>
-      </div>
-    `;
+    return `<section class="tracker-grid">${cards}</section>`;
   };
 
   const kpi = (label, value, foot = '') => `
@@ -266,8 +277,91 @@ export async function renderTracker(root, ctx) {
     return `<div class="notice-bar">${icon('refresh', 16)}<span>${pending.length} delayed match${pending.length === 1 ? '' : 'es'} waiting for the API (${esc(games)}). NEXUS retries automatically — no duplicate entries.</span></div>`;
   };
 
-  const bindLive = () => {
-    root.querySelectorAll('[data-enable]').forEach((el) => {
+  const statusHtml = () => {
+    const games = (overview?.games || []).slice().sort((a, b) => GAME_ORDER.indexOf(a.game) - GAME_ORDER.indexOf(b.game));
+    const pending = bundle?.pending || [];
+
+    const rows = games.map((g) => {
+      const meta = META[g.game] || { short: g.game.toUpperCase(), icon: 'target' };
+      return `
+        <tr data-status-row="${esc(g.game)}">
+          <td>
+            <div class="row" style="gap:8px;min-width:0">
+              <span class="tracker-glyph" style="width:28px;height:28px;flex-basis:28px">${icon(meta.icon, 15)}</span>
+              <div style="min-width:0">
+                <div class="tracker-game-name">${esc(g.name)}</div>
+                <div class="tracker-game-src">${esc(g.source)}</div>
+                <div class="row-wrap" style="gap:4px;margin-top:4px">
+                  <span class="badge ${g.enabled ? 'badge-ok' : ''}">${g.enabled ? 'ENABLED' : 'OFF'}</span>
+                  ${g.configured ? '' : '<span class="badge badge-warn">NEEDS SETUP</span>'}
+                </div>
+              </div>
+            </div>
+          </td>
+          <td>
+            <span class="badge ${badgeClass(g.state)}">${esc(g.statusText)}</span>
+            ${g.recording ? ' <span class="badge badge-volt">LIVE</span>' : ''}
+          </td>
+          <td class="tracker-status-detail">
+            <div>${esc(g.detail || 'No details yet.')}</div>
+            ${g.lastError ? `<div class="tracker-status-error">${esc(g.lastError)}</div>` : ''}
+          </td>
+          <td class="mono tr-date">${g.lastMatchAtUtc ? esc(fmtDateTime(g.lastMatchAtUtc)) : '—'}</td>
+          <td class="tr-actions">
+            ${g.supportsHistorySync && g.configured ? `<button class="btn btn-sm" type="button" data-sync="${esc(g.game)}" title="Import recent matches from the API">${icon('refresh', 13)}<span>Sync</span></button> ` : ''}
+            <button class="icon-btn" type="button" data-test="${esc(g.game)}" ${g.enabled ? '' : 'disabled'} title="Test connection">${icon('zap', 14)}</button>
+            <button class="icon-btn" type="button" data-setup="${esc(g.game)}" title="Setup">${icon('settings', 14)}</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    const historyGames = games.filter((g) => g.supportsHistorySync);
+    const syncButtons = historyGames.map((g) => `<button class="btn btn-sm" type="button" data-sync="${esc(g.game)}" ${g.configured ? '' : 'disabled'} title="${g.configured ? 'Import recent matches from the API' : 'Finish setup first'}">${icon('refresh', 13)}<span>Sync ${esc(g.name)} history</span></button>`).join('');
+    const pendingRows = pending.length === 0
+      ? ''
+      : `<div class="tracker-table-wrap"><table class="tracker-table"><thead><tr><th>Game</th><th>Match</th><th>Reason</th><th class="num">Tries</th><th>Next try</th></tr></thead><tbody>${pending.map((p) => `<tr><td>${esc(gameName(p.game))}</td><td class="mono">${esc(p.externalId)}</td><td>${esc(p.reason || 'Waiting')}</td><td class="mono num">${p.attempts}</td><td class="mono tr-date">${esc(fmtDateTime(p.nextTryUtc))}</td></tr>`).join('')}</tbody></table></div>`;
+
+    const unsupported = UNSUPPORTED.map((u) => `<div class="tracker-unsupported-row"><div class="tracker-unsupported-name">${esc(u.name)}</div><div class="tracker-unsupported-reason">${esc(u.reason)}</div></div>`).join('');
+
+    return `
+      <div class="stack-16">
+        ${heroHtml()}
+        <section class="card stack-12">
+          <div class="card-header" style="margin-bottom:2px">
+            <div class="card-title">${icon('shield', 15)}<span>Tracker status</span></div>
+            <span class="card-sub">Every game source, what it is doing now, and what it needs.</span>
+          </div>
+          <div class="tracker-table-wrap">
+            <table class="tracker-table tracker-status-table">
+              <thead><tr><th>Game &amp; source</th><th>Status</th><th>Details</th><th>Last match</th><th></th></tr></thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>
+          <div class="notice-bar">${icon('info', 16)}<span>Automatic tracking runs in the background, also while NEXUS is in the tray. ${overview?.watching ? 'Watcher is active.' : 'Watcher is starting.'} No game memory, no screen capture, no input automation.</span></div>
+        </section>
+        <section class="card stack-12">
+          <div class="card-header" style="margin-bottom:2px">
+            <div class="card-title">${icon('refresh', 15)}<span>History sync &amp; delayed matches</span></div>
+            <span class="card-sub">${pending.length} delayed match${pending.length === 1 ? '' : 'es'}</span>
+          </div>
+          <div class="row-wrap" style="gap:8px">${syncButtons || '<span class="card-sub">No API-backed games available.</span>'}</div>
+          <div class="tracker-field-hint">History sync imports only what an API allows: the newest 10 matches for Valorant (HenrikDev API) and the newest 10 matches of the current season for PUBG (official API). Fortnite replays arrive from your local replays folder. CS2, Dota 2, League of Legends and Rocket League have no history endpoint — matches are recorded automatically while you play.</div>
+          ${pendingRows}
+        </section>
+        <section class="card stack-12">
+          <div class="card-header" style="margin-bottom:2px">
+            <div class="card-title">${icon('info', 15)}<span>Games without safe automatic tracking</span></div>
+            <span class="card-sub">Added only when a safe automatic source exists. No fake support.</span>
+          </div>
+          <div class="stack-8">${unsupported}</div>
+        </section>
+      </div>
+    `;
+  };
+
+  const bindLive = (scope = root) => {
+    scope.querySelectorAll('[data-enable]').forEach((el) => {
       el.addEventListener('change', async () => {
         const game = el.dataset.enable;
         try {
@@ -279,10 +373,10 @@ export async function renderTracker(root, ctx) {
         }
       });
     });
-    root.querySelectorAll('[data-setup]').forEach((el) => {
+    scope.querySelectorAll('[data-setup]').forEach((el) => {
       el.addEventListener('click', () => openWizard(el.dataset.setup));
     });
-    root.querySelectorAll('[data-test]').forEach((el) => {
+    scope.querySelectorAll('[data-test]').forEach((el) => {
       el.addEventListener('click', async () => {
         const game = el.dataset.test;
         el.disabled = true;
@@ -295,21 +389,51 @@ export async function renderTracker(root, ctx) {
         el.disabled = false;
       });
     });
+    scope.querySelectorAll('[data-sync]').forEach((el) => {
+      el.addEventListener('click', async () => {
+        const game = el.dataset.sync;
+        el.disabled = true;
+        try {
+          const res = await invoke('tracking:syncHistory', { game });
+          toast(res.message || (res.ok ? 'History synced.' : 'History sync failed.'), res.ok ? 'ok' : 'error');
+          await refreshAll();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+        el.disabled = false;
+      });
+    });
+  };
+
+  const paintStatus = () => {
+    const holder = root.querySelector('#tracker-pane-status');
+    if (!holder) return;
+    holder.innerHTML = statusHtml();
+    bindLive(holder);
   };
 
   const paintLive = () => {
-    const holder = root.querySelector('#tracker-live');
+    const holder = root.querySelector('#tracker-pane-games');
     if (!holder) return;
     holder.innerHTML = liveHtml();
-    bindLive();
+    bindLive(holder);
   };
 
   const paintStats = () => {
-    const holder = root.querySelector('#tracker-stats');
+    const holder = root.querySelector('#tracker-pane-stats');
     if (!holder) return;
     holder.innerHTML = statsHtml();
     bindStats();
-    drawTrend();
+  };
+
+  const applyPane = () => {
+    const panes = { status: '#tracker-pane-status', games: '#tracker-pane-games', stats: '#tracker-pane-stats' };
+    for (const [key, sel] of Object.entries(panes)) {
+      const el = root.querySelector(sel);
+      if (el) el.classList.toggle('hidden', key !== activePane);
+    }
+    root.querySelectorAll('[data-pane]').forEach((b) => b.classList.toggle('active', b.dataset.pane === activePane));
+    if (activePane === 'stats') drawTrend();
   };
 
   const drawTrend = () => {
@@ -349,8 +473,10 @@ export async function renderTracker(root, ctx) {
     try {
       await loadAll();
       if (disposed) return;
+      paintStatus();
       paintLive();
       paintStats();
+      applyPane();
     } catch (err) {
       toast(err.message, 'error');
     }
@@ -412,6 +538,12 @@ export async function renderTracker(root, ctx) {
         'Enter your exact in-game player name and choose your platform (shard).',
         'Press Test connection to confirm the name is found.',
         'Enable tracking and save. While PUBG runs, NEXUS checks the official API and records each finished match once.'
+      ],
+      rocketleague: [
+        'No API key is needed. Enter your exact in-game Rocket League name so NEXUS can find your row in the stats.',
+        'NEXUS writes the official Stats API settings (PacketSendRate=5, Port=49123) into TAStatsAPI.ini in the game folder. Close Rocket League first; NEXUS asks before writing.',
+        'Start Rocket League. While it runs, NEXUS connects to the local Stats API on 127.0.0.1:49123.',
+        'When a match ends, goals, assists, saves, shots, score and win/loss are saved automatically. Deaths and damage do not exist in the Stats API (N/A).'
       ]
     }[game] || [];
 
@@ -457,21 +589,28 @@ export async function renderTracker(root, ctx) {
           <div class="tracker-field-hint">Free key from developer.pubg.com (10 requests per minute; match details are not rate limited). Stored encrypted with Windows DPAPI.</div>
         </div>
       `;
-    } else if (game === 'cs2' || game === 'dota2') {
-      const folderLabel = game === 'cs2' ? 'Counter-Strike Global Offensive folder' : 'dota 2 beta folder';
+    } else if (game === 'cs2' || game === 'dota2' || game === 'rocketleague') {
+      const folderLabel = game === 'cs2' ? 'Counter-Strike Global Offensive folder' : game === 'dota2' ? 'dota 2 beta folder' : 'Rocket League folder (contains TAGame)';
       fieldsHtml = `
+        ${game === 'rocketleague' ? `
+        <div class="field">
+          <label class="field-label" for="wz-name">In-game player name</label>
+          <input class="input" id="wz-name" value="${esc(cfg.playerName || '')}" placeholder="Exact name shown in Rocket League" spellcheck="false" />
+          <div class="tracker-field-hint">Used to find your row in the match stats. Case does not matter.</div>
+        </div>` : ''}
         <div class="field">
           <label class="field-label" for="wz-folder">${esc(folderLabel)}</label>
           <div class="row" style="gap:8px">
-            <input class="input mono" id="wz-folder" value="${esc(cfg.configPath || '')}" placeholder="Paste the game folder or use Auto-detect" spellcheck="false" />
+            <input class="input mono" id="wz-folder" value="${esc(cfg.configPath || '')}" placeholder="Paste the game folder or use Set up automatically" spellcheck="false" />
             <button class="btn btn-sm" type="button" id="wz-detect">${icon('search', 13)}<span>Auto-detect</span></button>
             <button class="btn btn-sm" type="button" id="wz-browse">${icon('folder', 13)}<span>Browse</span></button>
           </div>
           <div class="tracker-field-hint">Config file target: <span class="mono" id="wz-cfgpath">${esc(view.configFilePath || 'not set')}</span> <span id="wz-cfgexists" class="badge ${view.configFileExists ? 'badge-ok' : 'badge-warn'}">${view.configFileExists ? 'INSTALLED' : 'NOT WRITTEN'}</span></div>
         </div>
         <div class="tracker-cfg-actions" id="wz-cfg-actions">
+          <button class="btn btn-sm btn-primary" type="button" id="wz-autosetup">${icon('zap', 13)}<span>Set up automatically</span></button>
           <button class="btn btn-sm" type="button" id="wz-write">${icon('download', 13)}<span>Write config file…</span></button>
-          <button class="btn btn-sm btn-ghost" type="button" id="wz-remove">${icon('trash', 13)}<span>Remove config file</span></button>
+          <button class="btn btn-sm btn-ghost" type="button" id="wz-remove">${icon('trash', 13)}<span>${game === 'rocketleague' ? 'Disable Stats API' : 'Remove config file'}</span></button>
         </div>
         <div class="tracker-confirm hidden" id="wz-confirm">
           <div class="tracker-confirm-text" id="wz-confirm-text"></div>
@@ -480,7 +619,7 @@ export async function renderTracker(root, ctx) {
             <button class="btn btn-sm btn-primary" type="button" id="wz-confirm-yes">Confirm</button>
           </div>
         </div>
-        <div class="notice-bar">${icon('info', 16)}<span>NEXUS never writes into game folders without your confirmation. The config only tells the game to send data to NEXUS on this PC (127.0.0.1).</span></div>
+        <div class="notice-bar">${icon('info', 16)}<span>NEXUS never writes into game folders without your confirmation. ${game === 'rocketleague' ? 'The config enables the official local Stats API on 127.0.0.1:49123. Close Rocket League before writing the file.' : 'The config only tells the game to send data to NEXUS on this PC (127.0.0.1).'}</span></div>
       `;
     } else {
       fieldsHtml = `<div class="notice-bar">${icon('info', 16)}<span>The League of Legends API needs no key and no files. Nothing else to configure.</span></div>`;
@@ -537,13 +676,17 @@ export async function renderTracker(root, ctx) {
             c.shard = q('#wz-shard')?.value || 'steam';
           } else if (game === 'cs2' || game === 'dota2') {
             c.configPath = q('#wz-folder')?.value.trim() || '';
+          } else if (game === 'rocketleague') {
+            c.playerName = q('#wz-name')?.value.trim() || '';
+            c.configPath = q('#wz-folder')?.value.trim() || '';
           }
           return c;
         };
         const secretVal = () => q('#wz-secret')?.value.trim() || '';
 
-        const save = async () => {
-          const payload = { game, enabled: q('#wz-enabled')?.checked ?? false, config: collectConfig() };
+        const save = async (forceEnable = false) => {
+          const enabled = forceEnable ? true : (q('#wz-enabled')?.checked ?? false);
+          const payload = { game, enabled, config: collectConfig() };
           if (secretVal()) payload.secret = secretVal();
           return invoke('tracking:saveConfig', payload);
         };
@@ -582,8 +725,8 @@ export async function renderTracker(root, ctx) {
           }
         });
 
-        // CS2 / Dota 2 folder helpers
-        if (game === 'cs2' || game === 'dota2') {
+        // CS2 / Dota 2 / Rocket League folder helpers (one-click setup + manual options)
+        if (game === 'cs2' || game === 'dota2' || game === 'rocketleague') {
           const confirmBox = q('#wz-confirm');
           let pendingAction = null;
 
@@ -594,7 +737,7 @@ export async function renderTracker(root, ctx) {
                 q('#wz-folder').value = res.folder;
                 toast(res.exists ? `Found game folder. Config file already installed.` : `Found game folder: ${res.folder}`, 'ok');
               } else {
-                toast('Steam library not found. Press Browse and pick the game folder.', 'error');
+                toast('Game folder not found automatically. Press Browse and pick the game folder.', 'error');
               }
             } catch (err) {
               toast(err.message, 'error');
@@ -602,7 +745,12 @@ export async function renderTracker(root, ctx) {
           });
 
           q('#wz-browse')?.addEventListener('click', async () => {
-            const folder = await invoke('dialog:pickFolder', { title: game === 'cs2' ? 'Select the Counter-Strike Global Offensive folder' : 'Select the dota 2 beta folder' });
+            const pickTitle = game === 'cs2'
+              ? 'Select the Counter-Strike Global Offensive folder'
+              : game === 'dota2'
+                ? 'Select the dota 2 beta folder'
+                : 'Select the Rocket League folder (the one that contains TAGame)';
+            const folder = await invoke('dialog:pickFolder', { title: pickTitle });
             if (folder) q('#wz-folder').value = folder;
           });
 
@@ -625,15 +773,58 @@ export async function renderTracker(root, ctx) {
             }
           });
 
-          q('#wz-write')?.addEventListener('click', async () => {
+          q('#wz-autosetup')?.addEventListener('click', async () => {
             try {
-              if (!collectConfig().configPath) { toast('Choose the game folder first.', 'error'); return; }
-              const saved = await save();
+              if (game === 'rocketleague' && !(q('#wz-name')?.value.trim())) {
+                toast('Enter your in-game Rocket League name first.', 'error');
+                return;
+              }
+              const found = await invoke('tracking:cfg', { game, action: 'detect' });
+              if (!found.folder) {
+                toast('Game folder not found automatically. Paste the folder path or press Browse, then write the config file.', 'error');
+                return;
+              }
+              q('#wz-folder').value = found.folder;
+              const saved = await save(true);
+              q('#wz-enabled').checked = true;
               updateCfgInfo(saved);
               const path = saved.configFilePath;
               if (!path) { toast('Could not resolve the config file path.', 'error'); return; }
               askConfirm(
-                `NEXUS will write this file into your game folder:<div class="mono tracker-confirm-path">${esc(path)}</div><div class="tracker-field-hint">The game reads it at launch. You can remove it at any time with "Remove config file".</div>`,
+                `NEXUS found ${esc(meta.name)} at<div class="mono tracker-confirm-path">${esc(found.folder)}</div><div class="tracker-field-hint">This writes the config file, turns on automatic tracking and listens locally (127.0.0.1). ${game === 'rocketleague' ? 'Close Rocket League before writing the file.' : 'Restart the game if it is open.'}</div>`,
+                'Write config & enable',
+                async () => {
+                  const res = await invoke('tracking:cfg', { game, action: 'write' });
+                  if (res.written) {
+                    q('#wz-cfgpath').textContent = res.path;
+                    const badge = q('#wz-cfgexists');
+                    badge.textContent = 'INSTALLED';
+                    badge.className = 'badge badge-ok';
+                    try { setResult(await invoke('tracking:test', { game })); } catch (_) { /* test is informational */ }
+                    toast(`Setup complete. Start ${meta.name} (or restart it) and play a match.`, 'ok');
+                    await ctx.refreshShellStatus();
+                    await refreshAll();
+                  }
+                }
+              );
+            } catch (err) {
+              toast(err.message, 'error');
+            }
+          });
+
+          q('#wz-write')?.addEventListener('click', async () => {
+            try {
+              if (!collectConfig().configPath) { toast('Choose the game folder first.', 'error'); return; }
+              if (game === 'rocketleague' && !collectConfig().playerName) { toast('Enter your in-game Rocket League name first.', 'error'); return; }
+              const saved = await save();
+              updateCfgInfo(saved);
+              const path = saved.configFilePath;
+              if (!path) { toast('Could not resolve the config file path.', 'error'); return; }
+              const confirmText = game === 'rocketleague'
+                ? `NEXUS will enable the official Stats API in:<div class="mono tracker-confirm-path">${esc(path)}</div><div class="tracker-field-hint">Other settings in the file stay intact. Close Rocket League before writing. You can turn it off later with "Disable Stats API".</div>`
+                : `NEXUS will write this file into your game folder:<div class="mono tracker-confirm-path">${esc(path)}</div><div class="tracker-field-hint">The game reads it at launch. You can remove it at any time with "Remove config file".</div>`;
+              askConfirm(
+                confirmText,
                 'Write config file',
                 async () => {
                   const res = await invoke('tracking:cfg', { game, action: 'write' });
@@ -642,7 +833,9 @@ export async function renderTracker(root, ctx) {
                     const badge = q('#wz-cfgexists');
                     badge.textContent = 'INSTALLED';
                     badge.className = 'badge badge-ok';
-                    toast('Config file written. Start the game to begin tracking.', 'ok');
+                    toast(game === 'rocketleague'
+                      ? 'Config file written. Restart Rocket League if it was open, then play a match.'
+                      : 'Config file written. Start the game to begin tracking.', 'ok');
                   }
                 }
               );
@@ -657,12 +850,19 @@ export async function renderTracker(root, ctx) {
               const saved = await save();
               updateCfgInfo(saved);
               const path = saved.configFilePath;
+              const confirmText = game === 'rocketleague'
+                ? `Turn off the NEXUS Stats API settings in:<div class="mono tracker-confirm-path">${esc(path || '')}</div><div class="tracker-field-hint">NEXUS sets PacketSendRate=0 and keeps the rest of the file.</div>`
+                : `Remove the NEXUS config file from the game folder?<div class="mono tracker-confirm-path">${esc(path || '')}</div>`;
               askConfirm(
-                `Remove the NEXUS config file from the game folder?<div class="mono tracker-confirm-path">${esc(path || '')}</div>`,
-                'Remove file',
+                confirmText,
+                game === 'rocketleague' ? 'Disable' : 'Remove file',
                 async () => {
                   const res = await invoke('tracking:cfg', { game, action: 'remove' });
-                  toast(res.removed ? 'Config file removed.' : 'Config file was not found.', res.removed ? 'ok' : 'info');
+                  if (game === 'rocketleague') {
+                    toast(res.removed ? 'Stats API disabled in the config file.' : 'Config file was not found.', res.removed ? 'ok' : 'info');
+                  } else {
+                    toast(res.removed ? 'Config file removed.' : 'Config file was not found.', res.removed ? 'ok' : 'info');
+                  }
                   updateCfgInfo(await invoke('tracking:getConfig', { game }));
                 }
               );
@@ -773,19 +973,32 @@ export async function renderTracker(root, ctx) {
 
   root.innerHTML = `
     <div class="stack-16 tracker-page">
-      <div id="tracker-live">${icon('refresh', 16)} Loading tracking status…</div>
-      <div id="tracker-stats"></div>
+      <div class="tracker-pane-tabs" role="tablist">
+        <button class="tracker-tab active" type="button" data-pane="status">${icon('shield', 13)}<span>Status</span></button>
+        <button class="tracker-tab" type="button" data-pane="games">${icon('settings', 13)}<span>Games &amp; setup</span></button>
+        <button class="tracker-tab" type="button" data-pane="stats">${icon('matches', 13)}<span>History &amp; stats</span></button>
+      </div>
+      <div id="tracker-pane-status">${icon('refresh', 16)} Loading tracking status…</div>
+      <div id="tracker-pane-games" class="tracker-pane hidden"></div>
+      <div id="tracker-pane-stats" class="tracker-pane hidden"></div>
     </div>
   `;
+  root.querySelectorAll('[data-pane]').forEach((b) => b.addEventListener('click', () => {
+    activePane = b.dataset.pane;
+    applyPane();
+  }));
 
   await loadAll();
   if (disposed) return;
+  paintStatus();
   paintLive();
   paintStats();
+  applyPane();
 
   const offStatus = on('tracking:status', (ov) => {
     if (disposed) return;
     overview = ov;
+    paintStatus();
     paintLive();
   });
   const offMatch = on('tracking:match', () => scheduleRefresh());

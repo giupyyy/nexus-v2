@@ -56,6 +56,7 @@ public sealed class AutoTrackingService : IDisposable
         _adapters[GameCatalog.Lol] = new LolAdapter();
         _adapters[GameCatalog.Dota2] = new Dota2Adapter();
         _adapters[GameCatalog.Pubg] = new PubgAdapter();
+        _adapters[GameCatalog.RocketLeague] = new RocketLeagueAdapter();
 
         foreach (var kv in _adapters) kv.Value.Attach(runtime);
     }
@@ -122,6 +123,10 @@ public sealed class AutoTrackingService : IDisposable
                                  !string.IsNullOrWhiteSpace(GetStr(cfg, "authToken")) &&
                                  GameConfigService.CfgFileExists(GameConfigService.ResolveDota2CfgFile(GetStr(cfg, "configPath"))),
             GameCatalog.Pubg => hasSecret && !string.IsNullOrWhiteSpace(GetStr(cfg, "playerName")),
+            GameCatalog.RocketLeague => !string.IsNullOrWhiteSpace(GetStr(cfg, "playerName")) &&
+                                        GameConfigService.RlIniConfigured(string.IsNullOrWhiteSpace(GetStr(cfg, "configPath"))
+                                            ? GameConfigService.DetectRlIniFile() ?? string.Empty
+                                            : GameConfigService.ResolveRlIniFile(GetStr(cfg, "configPath"))),
             _ => false
         };
     }
@@ -286,7 +291,8 @@ public sealed class AutoTrackingService : IDisposable
                 Running = isActive,
                 Recording = isActive && recording,
                 LastError = adapter.LastError,
-                LastMatchAtUtc = _store.GetLastMatchAtUtc(def.Id)
+                LastMatchAtUtc = _store.GetLastMatchAtUtc(def.Id),
+                SupportsHistorySync = adapter.SupportsHistorySync
             };
 
             if (!rec.Enabled)
@@ -356,6 +362,25 @@ public sealed class AutoTrackingService : IDisposable
         catch (Exception ex)
         {
             return new TestResult { Ok = false, Message = $"Test failed: {ex.Message}" };
+        }
+    }
+
+    /// <summary>Manual history sync for games whose API exposes match history (Valorant, PUBG).</summary>
+    public async Task<HistorySyncResult> SyncHistoryAsync(string game)
+    {
+        var adapter = GetAdapter(game);
+        if (adapter == null) return new HistorySyncResult { Ok = false, Message = "Unknown game." };
+        if (!adapter.SupportsHistorySync)
+            return new HistorySyncResult { Ok = false, Message = "This game source has no history API." };
+        try
+        {
+            var result = await adapter.SyncHistoryAsync().ConfigureAwait(false);
+            RefreshOverview();
+            return result;
+        }
+        catch (Exception ex)
+        {
+            return new HistorySyncResult { Ok = false, Message = $"History sync failed: {ex.Message}" };
         }
     }
 

@@ -36,6 +36,13 @@ public sealed class Dota2TrackingConfig
     public string AuthToken { get; set; } = string.Empty;
 }
 
+public sealed class RocketLeagueTrackingConfig
+{
+    public string ConfigPath { get; set; } = string.Empty;
+    // Exact in-game player name used to find your row in the Stats API player list.
+    public string PlayerName { get; set; } = string.Empty;
+}
+
 public sealed class PubgTrackingConfig
 {
     public string PlayerName { get; set; } = string.Empty;
@@ -110,6 +117,7 @@ public sealed class TrackingGameStatus
     public string? Detail { get; set; }
     public string? LastError { get; set; }
     public string? LastMatchAtUtc { get; set; }
+    public bool SupportsHistorySync { get; set; }
 }
 
 public sealed class TrackingOverview
@@ -132,6 +140,13 @@ public sealed class TestResult
     public bool Ok { get; set; }
     public string Message { get; set; } = string.Empty;
     public string? Detail { get; set; }
+}
+
+public sealed class HistorySyncResult
+{
+    public bool Ok { get; set; }
+    public string Message { get; set; } = string.Empty;
+    public int Imported { get; set; }
 }
 
 public sealed class TrackingGameConfigView

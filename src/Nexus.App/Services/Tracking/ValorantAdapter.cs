@@ -25,6 +25,7 @@ public sealed class ValorantAdapter : GameAdapterBase
 
     public override string? Detail => _detail;
     public override string? LastError => _lastError;
+    public override bool SupportsHistorySync => true;
 
     protected override void Initialize()
     {
@@ -76,7 +77,7 @@ public sealed class ValorantAdapter : GameAdapterBase
             bool duePending = pending.Any(Due);
             if (!_running && !postWindow && !duePending) return;
 
-            await SyncAsync(rec, cfg, key, pending).ConfigureAwait(false);
+            await SyncAsync(rec, cfg, key, pending, includeHistory: false).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -89,7 +90,42 @@ public sealed class ValorantAdapter : GameAdapterBase
         }
     }
 
-    private async Task SyncAsync(TrackingConfigRecord rec, ValorantTrackingConfig cfg, string key, List<PendingTrackedMatch> pending)
+    /// <summary>Manual history sync: imports the newest matches from the API, including matches before setup.</summary>
+    public override async Task<HistorySyncResult> SyncHistoryAsync()
+    {
+        var rec = Runtime.Configs.GetRecord(GameId);
+        var cfg = Runtime.Configs.GetTyped<ValorantTrackingConfig>(GameId);
+        var key = SecretProtector.Unprotect(rec.SecretProtected);
+        if (string.IsNullOrWhiteSpace(cfg.RiotName) || string.IsNullOrWhiteSpace(cfg.RiotTag) || string.IsNullOrWhiteSpace(key))
+            return new HistorySyncResult { Ok = false, Message = "Finish the Valorant setup first (Riot ID + HenrikDev API key)." };
+        if (Interlocked.Exchange(ref _busy, 1) == 1)
+            return new HistorySyncResult { Ok = false, Message = "A sync is already running. Try again in a moment." };
+        try
+        {
+            var pending = Runtime.Store.GetPending(GameId);
+            var saved = await SyncAsync(rec, cfg, key, pending, includeHistory: true).ConfigureAwait(false);
+            if (saved == null)
+                return new HistorySyncResult { Ok = false, Message = _lastError ?? "History sync failed." };
+            return new HistorySyncResult
+            {
+                Ok = true,
+                Imported = saved.Value,
+                Message = saved.Value > 0
+                    ? $"History synced: {saved.Value} new match{(saved.Value == 1 ? string.Empty : "es")} imported."
+                    : "History synced. No new matches to import."
+            };
+        }
+        catch (Exception ex)
+        {
+            return new HistorySyncResult { Ok = false, Message = $"History sync failed: {ex.Message}" };
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _busy, 0);
+        }
+    }
+
+    private async Task<int?> SyncAsync(TrackingConfigRecord rec, ValorantTrackingConfig cfg, string key, List<PendingTrackedMatch> pending, bool includeHistory)
     {
         // Resolve PUUID once (used to find the player in every match).
         if (string.IsNullOrWhiteSpace(cfg.Puuid))
@@ -100,7 +136,7 @@ public sealed class ValorantAdapter : GameAdapterBase
                 _lastError = acc.Error;
                 Runtime.ReportActivity(GameId, _running && false, $"API error: {acc.Error}");
                 _detail = $"API error: {acc.Error}";
-                return;
+                return null;
             }
             var info = ValorantParser.ParseAccount(acc.Body);
             if (info == null || string.IsNullOrWhiteSpace(info.Puuid))
@@ -108,7 +144,7 @@ public sealed class ValorantAdapter : GameAdapterBase
                 _lastError = "Riot ID not found in the API response.";
                 _detail = _lastError;
                 Runtime.ReportActivity(GameId, false, _detail);
-                return;
+                return null;
             }
             cfg.Puuid = info.Puuid;
             rec.ConfigJson = JsonSerializer.Serialize(cfg, GameConfigService.JsonOpts);
@@ -123,7 +159,7 @@ public sealed class ValorantAdapter : GameAdapterBase
             _lastError = resp.Error;
             _detail = $"API error: {resp.Error}";
             Runtime.ReportActivity(GameId, false, _detail);
-            return;
+            return null;
         }
 
         DateTime baseline = DateTime.MinValue;
@@ -152,9 +188,9 @@ public sealed class ValorantAdapter : GameAdapterBase
 
                     var startedRaw = ValorantParser.GetStartedAt(raw);
                     DateTime? started = DateTime.TryParse(startedRaw, null, System.Globalization.DateTimeStyles.RoundtripKind, out var st) ? st.ToUniversalTime() : null;
-                    if (baseline != DateTime.MinValue && started.HasValue && started.Value < baseline.AddHours(-3))
+                    if (!includeHistory && baseline != DateTime.MinValue && started.HasValue && started.Value < baseline.AddHours(-3))
                     {
-                        // History from before setup: not imported.
+                        // Automatic sync: history from before setup is not imported. Manual history sync imports it.
                         Runtime.Store.DeletePending(GameId, matchId);
                         continue;
                     }
@@ -185,7 +221,7 @@ public sealed class ValorantAdapter : GameAdapterBase
             _lastError = $"Invalid API response: {ex.Message}";
             _detail = _lastError;
             Runtime.ReportActivity(GameId, false, _detail);
-            return;
+            return null;
         }
 
         // Pending matches that are no longer in the newest list cannot be resolved by this sync.
@@ -195,6 +231,7 @@ public sealed class ValorantAdapter : GameAdapterBase
         _lastError = null;
         _detail = $"Last API check {DateTime.Now:HH:mm}" + (saved > 0 ? $" · {saved} new match saved" : string.Empty);
         Runtime.ReportActivity(GameId, false, _detail);
+        return saved;
     }
 
     private void SchedulePending(string matchId, PendingTrackedMatch? existing, string reason)

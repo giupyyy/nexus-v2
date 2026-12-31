@@ -21,9 +21,11 @@ public static class GameCatalog
     public const string Lol = "lol";
     public const string Dota2 = "dota2";
     public const string Pubg = "pubg";
+    public const string RocketLeague = "rocketleague";
 
     public const int Cs2GsiPort = 36541;
     public const int Dota2GsiPort = 36542;
+    public const int RlStatsPort = 49123;
 
     public static readonly GameDefinition[] All =
     {
@@ -44,7 +46,10 @@ public static class GameCatalog
             "Official Game State Integration (local)", false, string.Empty, string.Empty),
         new(Pubg, "PUBG: Battlegrounds", "PUBG",
             new[] { "TslGame", "TslGame_BE" },
-            "Official PUBG API", true, "https://developer.pubg.com", "Open PUBG developer portal")
+            "Official PUBG API", true, "https://developer.pubg.com", "Open PUBG developer portal"),
+        new(RocketLeague, "Rocket League", "RL",
+            new[] { "RocketLeague" },
+            "Official Rocket League Stats API (local)", false, string.Empty, string.Empty)
     };
 
     public static GameDefinition? Get(string id) =>

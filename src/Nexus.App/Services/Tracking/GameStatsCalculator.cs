@@ -18,6 +18,7 @@ public static class GameStatsCalculator
         GameCatalog.Lol => new(true, false, false, true),
         GameCatalog.Dota2 => new(true, true, false, true),
         GameCatalog.Pubg => new(false, true, true, true),
+        GameCatalog.RocketLeague => new(false, false, false, true),
         _ => new(false, false, false, false)
     };
 

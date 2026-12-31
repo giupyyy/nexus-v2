@@ -118,6 +118,26 @@
   background: rgba(251, 191, 36, 0.07); display: flex; flex-direction: column; gap: 10px;
 }
 .tracker-confirm.hidden { display: none; }
+
+/* Status tabs and status page */
+.tracker-pane-tabs {
+  display: inline-flex; gap: 4px; padding: 4px; border-radius: 10px;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.08));
+  background: var(--bg-surface-2, rgba(255, 255, 255, 0.03)); align-self: flex-start;
+}
+.tracker-pane-tabs .tracker-tab { border-color: transparent; background: transparent; }
+.tracker-pane-tabs .tracker-tab:hover { border-color: transparent; background: rgba(255, 255, 255, 0.05); }
+.tracker-page .tracker-pane.hidden { display: none; }
+.tracker-status-table td { vertical-align: top; padding-top: 12px; padding-bottom: 12px; }
+.tracker-status-detail { white-space: normal; min-width: 220px; max-width: 430px; color: var(--text-secondary); line-height: 1.5; }
+.tracker-status-error { color: var(--danger, #F87171); margin-top: 4px; font-size: 11.5px; }
+.tracker-unsupported-row {
+  display: flex; flex-direction: column; gap: 3px; padding: 10px 12px;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.08)); border-radius: 10px;
+  background: var(--bg-surface-2, rgba(255, 255, 255, 0.03));
+}
+.tracker-unsupported-name { font-size: 12.5px; font-weight: 650; }
+.tracker-unsupported-reason { font-size: 11.5px; color: var(--text-secondary); line-height: 1.5; }
 .tracker-confirm-text { font-size: 12.5px; color: var(--text-secondary); line-height: 1.5; }
 .tracker-confirm-path { margin-top: 6px; font-size: 11.5px; color: var(--text-primary); word-break: break-all; }
 

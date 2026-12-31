@@ -1,0 +1,260 @@
+using System.Text;
+using System.Text.Json;
+using Nexus.App.Models;
+using Nexus.App.Services;
+using Nexus.App.Services.Tracking;
+using Nexus.App.Services.Tracking.Parsers;
+using Xunit;
+
+namespace Nexus.App.Tests;
+
+public class TrackingTests
+{
+    // ---------- Rocket League official Stats API parser ----------
+
+    private static string Envelope(string ev, string dataJson) =>
+        "{\"Event\":\"" + ev + "\",\"Data\":" + JsonSerializer.Serialize(dataJson) + "}";
+
+    [Fact]
+    public void RlStats_Framer_Splits_Concatenated_And_Fragmented_Objects()
+    {
+        var obj1 = Envelope("MatchCreated", "{\"MatchGuid\":\"GUID1\"}");
+        var obj2 = Envelope("MatchEnded", "{\"MatchGuid\":\"GUID1\",\"WinnerTeamNum\":1}");
+        var stream = obj1 + obj2;
+
+        var buffer = new StringBuilder();
+        // Feed one character at a time to simulate TCP fragmentation.
+        var got = new List<string>();
+        foreach (var ch in stream)
+        {
+            buffer.Append(ch);
+            foreach (var raw in RlStatsParser.DrainObjects(buffer)) got.Add(raw);
+        }
+        Assert.Equal(2, got.Count);
+        Assert.Equal(obj1, got[0]);
+        Assert.Equal(obj2, got[1]);
+        Assert.Equal(0, buffer.Length);
+
+        // Sticky packets: two objects in one read.
+        buffer.Append(obj1).Append(obj2);
+        Assert.Equal(2, RlStatsParser.DrainObjects(buffer).Count);
+    }
+
+    [Fact]
+    public void RlStats_Framer_Handles_Braces_And_Escapes_Inside_Strings()
+    {
+        var obj = Envelope("UpdateState", "{\"MatchGuid\":\"A{B}\",\"Note\":\"quote \\\" } still string\"}");
+        var buffer = new StringBuilder(obj + "{\"Event\":\"MatchEnded\"");
+        var drained = RlStatsParser.DrainObjects(buffer);
+        Assert.Single(drained);
+        var ev = RlStatsParser.ParseEvent(drained[0]);
+        Assert.NotNull(ev);
+        Assert.Equal("UpdateState", ev!.EventName);
+        Assert.Equal("A{B}", ev.Data.GetProperty("MatchGuid").GetString());
+        // Incomplete second object stays in the buffer.
+        Assert.Equal("{\"Event\":\"MatchEnded\"", buffer.ToString());
+    }
+
+    [Fact]
+    public void RlStats_ParseEvent_Accepts_Data_As_String_Or_Object()
+    {
+        var asString = RlStatsParser.ParseEvent(Envelope("MatchEnded", "{\"MatchGuid\":\"G1\",\"WinnerTeamNum\":0}"));
+        Assert.NotNull(asString);
+        Assert.Equal(0, asString!.Data.GetProperty("WinnerTeamNum").GetInt32());
+
+        var rawObj = "{\"Event\":\"MatchEnded\",\"Data\":{\"MatchGuid\":\"G2\",\"WinnerTeamNum\":1}}";
+        var asObject = RlStatsParser.ParseEvent(rawObj);
+        Assert.NotNull(asObject);
+        Assert.Equal("G2", asObject!.Data.GetProperty("MatchGuid").GetString());
+        Assert.Equal(1, asObject.Data.GetProperty("WinnerTeamNum").GetInt32());
+
+        Assert.Null(RlStatsParser.ParseEvent("not json"));
+        Assert.Null(RlStatsParser.ParseEvent("{\"Data\":{\"x\":1}}"));
+    }
+
+    [Fact]
+    public void RlStats_Playlist_And_Arena_Names()
+    {
+        Assert.Equal("Ranked Doubles 2v2", RlStatsParser.PlaylistName(11));
+        Assert.Equal("Ranked Standard 3v3", RlStatsParser.PlaylistName(12));
+        Assert.Equal("Rumble", RlStatsParser.PlaylistName(13));
+        Assert.Equal("Playlist 99", RlStatsParser.PlaylistName(99));
+        Assert.Equal(string.Empty, RlStatsParser.PlaylistName(0));
+
+        Assert.Equal("Stadium", RlStatsParser.ArenaName("Stadium_P"));
+        Assert.Equal("Park Night", RlStatsParser.ArenaName("Park_Night_P"));
+        Assert.Equal("Utopia Stadium", RlStatsParser.ArenaName("UtopiaStadium_P"));
+        Assert.Equal("Neo Tokyo", RlStatsParser.ArenaName("NeoTokyo_P"));
+        Assert.Equal(string.Empty, RlStatsParser.ArenaName(""));
+    }
+
+    // ---------- Rocket League ini helpers ----------
+
+    [Fact]
+    public void RlIni_Merge_Creates_Section_With_Port_And_SendRate()
+    {
+        var content = GameConfigService.MergeRlIni(string.Empty);
+        Assert.Contains("[TAGame.MatchStatsExporter_TA]", content);
+        Assert.Contains("Port=49123", content);
+        Assert.Contains("PacketSendRate=5", content);
+        Assert.True(RlIniConfiguredFromText(content));
+
+        var disabled = GameConfigService.MergeRlIni(content, enabled: false);
+        Assert.Contains("PacketSendRate=0", disabled);
+        Assert.False(RlIniConfiguredFromText(disabled));
+    }
+
+    private static bool RlIniConfiguredFromText(string content)
+    {
+        var file = Path.Combine(Path.GetTempPath(), "nexus-test-" + Guid.NewGuid().ToString("N") + ".ini");
+        try
+        {
+            File.WriteAllText(file, content);
+            return GameConfigService.RlIniConfigured(file);
+        }
+        finally
+        {
+            try { File.Delete(file); } catch { }
+        }
+    }
+
+    [Fact]
+    public void RlIni_Merge_Keeps_Other_Sections_And_Updates_Existing_Keys()
+    {
+        var existing = "[OtherSection]\r\nFoo=Bar\r\n\r\n[TAGame.MatchStatsExporter_TA]\r\nPacketSendRate=60\r\nPort=50000\r\nCustom=1\r\n\r\n[Third]\r\nX=Y\r\n";
+        var merged = GameConfigService.MergeRlIni(existing);
+        Assert.Contains("Foo=Bar", merged);
+        Assert.Contains("[OtherSection]", merged);
+        Assert.Contains("Custom=1", merged);
+        Assert.Contains("[Third]", merged);
+        Assert.Contains("X=Y", merged);
+        Assert.Contains("PacketSendRate=5", merged);
+        Assert.Contains("Port=49123", merged);
+        Assert.Contains("WebPort=49124", merged);
+        Assert.DoesNotContain("Port=50000", merged);
+        Assert.DoesNotContain("PacketSendRate=60", merged);
+        // Keys stay inside our section (before [Third]).
+        var idxThird = merged.IndexOf("[Third]", StringComparison.Ordinal);
+        var idxPort = merged.IndexOf("Port=49123", StringComparison.Ordinal);
+        Assert.True(idxPort < idxThird);
+    }
+
+    [Fact]
+    public void RlIni_Resolve_Finds_Config_File_From_Root_Or_Config_Folder()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "nexus-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var cfgDir = Path.Combine(root, "TAGame", "Config");
+            Directory.CreateDirectory(cfgDir);
+            var expected = Path.Combine(cfgDir, "TAStatsAPI.ini");
+
+            Assert.Equal(expected, GameConfigService.ResolveRlIniFile(root));
+            Assert.Equal(expected, GameConfigService.ResolveRlIniFile(cfgDir));
+            Assert.Equal(expected, GameConfigService.ResolveRlIniFile(expected));
+
+            // An existing DefaultStatsAPI.ini is reused instead of creating a second file.
+            var def = Path.Combine(cfgDir, "DefaultStatsAPI.ini");
+            File.WriteAllText(def, "[TAGame.MatchStatsExporter_TA]\nPort=49123\nPacketSendRate=5\n");
+            Assert.Equal(def, GameConfigService.ResolveRlIniFile(root));
+            Assert.True(GameConfigService.RlIniConfigured(def));
+
+            // Reading the real file: port must be ours and rate must be > 0.
+            File.WriteAllText(def, "[TAGame.MatchStatsExporter_TA]\nPort=49123\nPacketSendRate=0\n");
+            Assert.False(GameConfigService.RlIniConfigured(def));
+            File.WriteAllText(def, "[Other]\nPort=49123\nPacketSendRate=5\n");
+            Assert.False(GameConfigService.RlIniConfigured(def));
+            Assert.False(GameConfigService.RlIniConfigured(Path.Combine(cfgDir, "missing.ini")));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    // ---------- History sync surface ----------
+
+    [Fact]
+    public void Only_Api_Backed_Games_Advertise_History_Sync()
+    {
+        using var host = new TestHost();
+        var overview = host.Tracking.CurrentOverview;
+        var byGame = overview.Games.ToDictionary(g => g.Game);
+        Assert.True(byGame[GameCatalog.Valorant].SupportsHistorySync);
+        Assert.True(byGame[GameCatalog.Pubg].SupportsHistorySync);
+        Assert.False(byGame[GameCatalog.Fortnite].SupportsHistorySync);
+        Assert.False(byGame[GameCatalog.Cs2].SupportsHistorySync);
+        Assert.False(byGame[GameCatalog.Lol].SupportsHistorySync);
+        Assert.False(byGame[GameCatalog.Dota2].SupportsHistorySync);
+        Assert.False(byGame[GameCatalog.RocketLeague].SupportsHistorySync);
+    }
+
+    [Fact]
+    public async Task History_Sync_For_Unsupported_Game_Returns_Clear_Error()
+    {
+        using var host = new TestHost();
+        var result = await host.Tracking.SyncHistoryAsync(GameCatalog.RocketLeague);
+        Assert.False(result.Ok);
+        Assert.Contains("no history API", result.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task History_Sync_Without_Setup_Asks_For_Setup()
+    {
+        using var host = new TestHost();
+        var valorant = await host.Tracking.SyncHistoryAsync(GameCatalog.Valorant);
+        Assert.False(valorant.Ok);
+        Assert.Contains("setup", valorant.Message, StringComparison.OrdinalIgnoreCase);
+        var pubg = await host.Tracking.SyncHistoryAsync(GameCatalog.Pubg);
+        Assert.False(pubg.Ok);
+        Assert.Contains("setup", pubg.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void RocketLeague_Capabilities_And_Describe()
+    {
+        var caps = GameStatsCalculator.CapabilitiesFor(GameCatalog.RocketLeague);
+        Assert.False(caps.ProvidesDeaths);
+        Assert.False(caps.ProvidesDamage);
+        Assert.False(caps.ProvidesPlacement);
+        Assert.True(caps.ProvidesWin);
+
+        var summary = GameStatsCalculator.Compute(GameCatalog.RocketLeague, new[]
+        {
+            new TrackedMatch { Game = GameCatalog.RocketLeague, ExternalId = "rl-1", Kills = 2, Assists = 1, Win = true, Map = "Stadium", Mode = "Ranked Doubles 2v2", StartedAtUtc = "2026-12-01T10:00:00.0000000Z" },
+            new TrackedMatch { Game = GameCatalog.RocketLeague, ExternalId = "rl-2", Kills = 0, Assists = 2, Win = false, Map = "Stadium", Mode = "Ranked Doubles 2v2", StartedAtUtc = "2026-12-01T10:10:00.0000000Z" }
+        });
+        Assert.Equal(2, summary.Matches);
+        Assert.Equal(1, summary.Wins);
+        Assert.Equal(1, summary.Losses);
+        Assert.Equal(50.0, summary.WinRate);
+        Assert.Equal(1.0, summary.AvgKills);
+        Assert.Null(summary.Kd); // no deaths in Rocket League
+        Assert.Null(summary.AvgDeaths);
+        Assert.Equal("Rocket League · Stadium (Win / 2 K / 1 A)", summary.BestMatchLabel);
+    }
+
+    private sealed class TestHost : IDisposable
+    {
+        private readonly string _dir;
+        public AutoTrackingService Tracking { get; }
+
+        public TestHost()
+        {
+            _dir = Path.Combine(Path.GetTempPath(), "nexus-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(_dir);
+            var db = new DatabaseService(_dir);
+            var settings = new SettingsService(db);
+            var tournaments = new TournamentService(db);
+            var watcher = new ReplayWatcherService(db, settings, tournaments);
+            Tracking = new AutoTrackingService(db, settings, watcher);
+            Tracking.Start();
+        }
+
+        public void Dispose()
+        {
+            try { Tracking.Dispose(); } catch { }
+            try { Directory.Delete(_dir, true); } catch { }
+        }
+    }
+}

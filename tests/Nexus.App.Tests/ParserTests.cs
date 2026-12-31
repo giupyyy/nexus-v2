@@ -263,7 +263,7 @@ public class ParserTests
     public void GameCatalog_HasOneEntryPerGame_InBuildOrder()
     {
         var ids = GameCatalog.All.Select(g => g.Id).ToArray();
-        Assert.Equal(new[] { "fortnite", "valorant", "cs2", "lol", "dota2", "pubg" }, ids);
-        Assert.Equal(6, GameCatalog.All.Select(g => g.ProcessNames.Length > 0).Count(x => x));
+        Assert.Equal(new[] { "fortnite", "valorant", "cs2", "lol", "dota2", "pubg", "rocketleague" }, ids);
+        Assert.Equal(7, GameCatalog.All.Select(g => g.ProcessNames.Length > 0).Count(x => x));
     }
 }

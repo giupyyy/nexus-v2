@@ -28,6 +28,7 @@ public sealed class PubgAdapter : GameAdapterBase
 
     public override string? Detail => _detail;
     public override string? LastError => _lastError;
+    public override bool SupportsHistorySync => true;
 
     protected override void Initialize()
     {
@@ -78,7 +79,7 @@ public sealed class PubgAdapter : GameAdapterBase
             bool duePending = pending.Any(Due);
             if (!_running && !postWindow && !duePending) return;
 
-            await SyncAsync(rec, cfg, key, pending).ConfigureAwait(false);
+            await SyncAsync(rec, cfg, key, pending, includeHistory: false).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -92,7 +93,42 @@ public sealed class PubgAdapter : GameAdapterBase
         }
     }
 
-    private async Task SyncAsync(TrackingConfigRecord rec, PubgTrackingConfig cfg, string key, List<PendingTrackedMatch> pending)
+    /// <summary>Manual history sync: imports the newest season matches from the official API, including matches before setup.</summary>
+    public override async Task<HistorySyncResult> SyncHistoryAsync()
+    {
+        var rec = Runtime.Configs.GetRecord(GameId);
+        var cfg = Runtime.Configs.GetTyped<PubgTrackingConfig>(GameId);
+        var key = SecretProtector.Unprotect(rec.SecretProtected);
+        if (string.IsNullOrWhiteSpace(cfg.PlayerName) || string.IsNullOrWhiteSpace(key))
+            return new HistorySyncResult { Ok = false, Message = "Finish the PUBG setup first (player name + API key)." };
+        if (Interlocked.Exchange(ref _busy, 1) == 1)
+            return new HistorySyncResult { Ok = false, Message = "A sync is already running. Try again in a moment." };
+        try
+        {
+            var pending = Runtime.Store.GetPending(GameId);
+            var saved = await SyncAsync(rec, cfg, key, pending, includeHistory: true).ConfigureAwait(false);
+            if (saved == null)
+                return new HistorySyncResult { Ok = false, Message = _lastError ?? "History sync failed." };
+            return new HistorySyncResult
+            {
+                Ok = true,
+                Imported = saved.Value,
+                Message = saved.Value > 0
+                    ? $"History synced: {saved.Value} new match{(saved.Value == 1 ? string.Empty : "es")} imported."
+                    : "History synced. No new matches to import."
+            };
+        }
+        catch (Exception ex)
+        {
+            return new HistorySyncResult { Ok = false, Message = $"History sync failed: {ex.Message}" };
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _busy, 0);
+        }
+    }
+
+    private async Task<int?> SyncAsync(TrackingConfigRecord rec, PubgTrackingConfig cfg, string key, List<PendingTrackedMatch> pending, bool includeHistory)
     {
         var shard = string.IsNullOrWhiteSpace(cfg.Shard) ? "steam" : cfg.Shard.ToLowerInvariant();
         if (shard is not ("steam" or "kakao" or "psn" or "xbox")) shard = "steam";
@@ -102,9 +138,9 @@ public sealed class PubgAdapter : GameAdapterBase
         if (string.IsNullOrWhiteSpace(cfg.PlayerId))
         {
             var pr = await GetAsync($"shards/{shard}/players?filter[playerNames]={Uri.EscapeDataString(playerName)}", key).ConfigureAwait(false);
-            if (!pr.Ok) { SetError($"API error: {pr.Error}"); return; }
+            if (!pr.Ok) { SetError($"API error: {pr.Error}"); return null; }
             var info = PubgParser.ParsePlayer(pr.Body, playerName);
-            if (info == null) { SetError("Player name not found on this shard."); return; }
+            if (info == null) { SetError("Player name not found on this shard."); return null; }
             cfg.PlayerId = info.Id;
             rec.ConfigJson = JsonSerializer.Serialize(cfg, GameConfigService.JsonOpts);
             Runtime.Configs.Save(rec);
@@ -114,16 +150,16 @@ public sealed class PubgAdapter : GameAdapterBase
         if (string.IsNullOrWhiteSpace(_seasonId) || _seasonShard != shard || (DateTime.UtcNow - _seasonFetchedUtc) > TimeSpan.FromHours(6))
         {
             var sr = await GetAsync($"shards/{shard}/seasons", key).ConfigureAwait(false);
-            if (!sr.Ok) { SetError($"API error: {sr.Error}"); return; }
+            if (!sr.Ok) { SetError($"API error: {sr.Error}"); return null; }
             var seasonId = PubgParser.ParseCurrentSeasonId(sr.Body);
-            if (string.IsNullOrWhiteSpace(seasonId)) { SetError("Current season not found in the API response."); return; }
+            if (string.IsNullOrWhiteSpace(seasonId)) { SetError("Current season not found in the API response."); return null; }
             _seasonId = seasonId!;
             _seasonShard = shard;
             _seasonFetchedUtc = DateTime.UtcNow;
         }
 
         var listResp = await GetAsync($"shards/{shard}/players/{Uri.EscapeDataString(cfg.PlayerId)}/seasons/{Uri.EscapeDataString(_seasonId)}", key).ConfigureAwait(false);
-        if (!listResp.Ok) { SetError($"API error: {listResp.Error}"); return; }
+        if (!listResp.Ok) { SetError($"API error: {listResp.Error}"); return null; }
         var matchIds = PubgParser.ParseSeasonMatchIds(listResp.Body);
 
         DateTime baseline = DateTime.MinValue;
@@ -150,7 +186,7 @@ public sealed class PubgAdapter : GameAdapterBase
             var tracked = PubgParser.ParseMatch(mr.Body, cfg.PlayerId, playerName);
             if (tracked == null) { SchedulePending(matchId, existingPending, "Player not in match data yet"); continue; }
 
-            if (baseline != DateTime.MinValue && DateTime.TryParse(tracked.EndedAtUtc ?? tracked.StartedAtUtc, null, System.Globalization.DateTimeStyles.RoundtripKind, out var ended) && ended.ToUniversalTime() < baseline)
+            if (!includeHistory && baseline != DateTime.MinValue && DateTime.TryParse(tracked.EndedAtUtc ?? tracked.StartedAtUtc, null, System.Globalization.DateTimeStyles.RoundtripKind, out var ended) && ended.ToUniversalTime() < baseline)
             {
                 Runtime.Store.DeletePending(GameId, matchId);
                 continue;
@@ -164,6 +200,7 @@ public sealed class PubgAdapter : GameAdapterBase
         _lastError = null;
         _detail = $"Last API check {DateTime.Now:HH:mm}" + (saved > 0 ? $" · {saved} new match saved" : string.Empty);
         Runtime.ReportActivity(GameId, false, _detail);
+        return saved;
     }
 
     private void SetError(string text)
