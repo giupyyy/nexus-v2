@@ -393,7 +393,7 @@ export async function renderCustomization(root, ctx) {
               <span class="layout-count"><strong>${visible.length}</strong> shown · ${widgets.length - visible.length} hidden</span>
               <button class="btn btn-sm btn-primary" id="cust-add-widget" type="button">${icon('plus', 14)}<span>Add widget</span></button>
               <button class="btn btn-xs btn-ghost" id="cust-reset-layout" type="button">${icon('rotate', 12)}<span>Reset layout</span></button>
-              <button class="btn btn-sm btn-ghost" id="cust-open-dashboard" type="button">${icon('dashboard', 14)}<span>View Dashboard</span></button>
+              <button class="btn btn-xs btn-ghost" id="cust-open-dashboard" type="button">${icon('dashboard', 13)}<span>View Dashboard</span></button>
             </div>
           </div>
           <div class="widget-cards" id="widget-list">
@@ -403,20 +403,24 @@ export async function renderCustomization(root, ctx) {
               return `
                 <div class="widget-card ${w.visible ? '' : 'is-hidden'}" draggable="true" data-widget-row="${w.id}" data-idx="${i}">
                   <span class="widget-drag" title="Drag to reorder">${icon('grip', 15)}</span>
-                  <span class="widget-ic">${icon(meta.icon || 'layout', 16)}</span>
-                  <div class="widget-info">
-                    <div class="widget-title">${esc(meta.label)} ${optional ? '<span class="widget-tag">Optional</span>' : ''}</div>
-                    <div class="widget-desc">${esc(meta.desc)}</div>
-                  </div>
-                  <div class="widget-controls">
-                    <div class="segmented seg-sm" role="group" aria-label="Widget width">
-                      <button type="button" class="${w.span === 1 ? 'active' : ''}" data-w-span="${w.id}" data-span="1" title="Half width">Half</button>
-                      <button type="button" class="${w.span === 2 ? 'active' : ''}" data-w-span="${w.id}" data-span="2" title="Full width">Full</button>
+                  <div class="widget-main">
+                    <div class="widget-top">
+                      <span class="widget-ic">${icon(meta.icon || 'layout', 16)}</span>
+                      <div class="widget-title"><span class="widget-title-text">${esc(meta.label)}</span>${optional ? '<span class="widget-tag">Optional</span>' : ''}</div>
+                      <label class="switch widget-switch" title="${w.visible ? 'Hide widget' : 'Show widget'}">
+                        <input type="checkbox" data-w-vis="${w.id}" ${w.visible ? 'checked' : ''} />
+                        <span class="switch-track"></span>
+                      </label>
                     </div>
-                    <label class="switch widget-switch" title="${w.visible ? 'Hide widget' : 'Show widget'}">
-                      <input type="checkbox" data-w-vis="${w.id}" ${w.visible ? 'checked' : ''} />
-                      <span class="switch-track"></span>
-                    </label>
+                    <div class="widget-bottom">
+                      <div class="widget-desc" title="${esc(meta.desc)}">${esc(meta.desc)}</div>
+                      <div class="widget-controls">
+                        <div class="segmented seg-sm" role="group" aria-label="Widget width">
+                          <button type="button" class="${w.span === 1 ? 'active' : ''}" data-w-span="${w.id}" data-span="1" title="Half width">Half</button>
+                          <button type="button" class="${w.span === 2 ? 'active' : ''}" data-w-span="${w.id}" data-span="2" title="Full width">Full</button>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>`;
             }).join('')}

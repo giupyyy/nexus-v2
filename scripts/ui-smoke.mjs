@@ -200,6 +200,12 @@ async function main() {
   check('Layout studio has draggable preview widgets, minus buttons and Add widget (no arrows)',
     studio.cards === 9 && studio.mockWidgets === 5 && studio.hideBtns === 5 && studio.addBtn && studio.arrows === 0 && !studio.hasGoalCard && studio.mock && !studio.sidebarTab,
     JSON.stringify(studio));
+  const studioCols = await evaluate(`(() => {
+    const ed = document.querySelector('.layout-editor-card')?.getBoundingClientRect();
+    const pv = document.querySelector('.layout-preview-col')?.getBoundingClientRect();
+    return { editor: Math.round(ed?.width || 0), preview: Math.round(pv?.width || 0) };
+  })()`);
+  check('Layout editor column is much smaller than the live preview', studioCols.editor > 0 && studioCols.preview >= studioCols.editor * 1.8, JSON.stringify(studioCols));
 
   await evaluate(`document.querySelector('[data-w-vis="hero"]')?.click()`);
   await sleep(600);
