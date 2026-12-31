@@ -192,9 +192,15 @@ async function main() {
     mockWidgets: document.querySelectorAll('.dash-mock-w').length,
     hasGoalCard: !!document.querySelector('[data-widget-row="goals"]'),
     mock: !!document.querySelector('.dash-mock'),
-    sidebarTab: !!document.querySelector('[data-tab="sidebar"]')
+    sidebarTab: !!document.querySelector('[data-tab="sidebar"]'),
+    arrows: document.querySelectorAll('[data-w-up], [data-w-down], .widget-move').length,
+    hideBtns: document.querySelectorAll('.dash-mock-w [data-w-hide]').length,
+    addBtn: !!document.getElementById('cust-add-widget')
   })`);
-  check('Dashboard layout studio has widget cards and a live preview', studio.cards === 9 && studio.mockWidgets === 5 && !studio.hasGoalCard && studio.mock && !studio.sidebarTab, JSON.stringify(studio));
+  check('Layout studio has draggable preview widgets, minus buttons and Add widget (no arrows)',
+    studio.cards === 9 && studio.mockWidgets === 5 && studio.hideBtns === 5 && studio.addBtn && studio.arrows === 0 && !studio.hasGoalCard && studio.mock && !studio.sidebarTab,
+    JSON.stringify(studio));
+
   await evaluate(`document.querySelector('[data-w-vis="hero"]')?.click()`);
   await sleep(600);
   const hiddenMock = await evaluate(`document.querySelectorAll('.dash-mock-w').length`);
@@ -202,6 +208,60 @@ async function main() {
   await sleep(600);
   const shownMock = await evaluate(`document.querySelectorAll('.dash-mock-w').length`);
   check('Layout studio visibility updates the live preview', hiddenMock === 4 && shownMock === 5, `${hiddenMock} -> ${shownMock}`);
+
+  // Minus button on a preview widget hides it; Add widget adds it back.
+  await evaluate(`document.querySelector('[data-w-hide="hero"]')?.click()`);
+  await sleep(600);
+  const hiddenByMinus = await evaluate(`({ mock: document.querySelectorAll('.dash-mock-w').length, rowHidden: document.querySelector('[data-widget-row="hero"]')?.classList.contains('is-hidden'), heroSwitch: document.querySelector('[data-w-vis="hero"]')?.checked })`);
+  await click('#cust-add-widget');
+  await sleep(350);
+  const addModal = await evaluate(`({ open: /Add Widget/i.test(document.querySelector('#modal-container .modal-title')?.textContent || ''), rows: document.querySelectorAll('#add-widget-list [data-w-add]').length, heroRow: !!document.querySelector('#add-widget-list [data-w-add="hero"]') })`);
+  await click('#add-widget-list [data-w-add="hero"]');
+  await sleep(600);
+  const addedBack = await evaluate(`({ mock: document.querySelectorAll('.dash-mock-w').length, hiddenRows: document.querySelectorAll('#add-widget-list [data-w-add]').length, heroShown: document.querySelector('[data-w-vis="hero"]')?.checked })`);
+  await click('#add-widget-close');
+  await sleep(300);
+  check('Minus hides a preview widget and Add widget adds it back',
+    hiddenByMinus.mock === 4 && hiddenByMinus.rowHidden && hiddenByMinus.heroSwitch === false && addModal.open && addModal.rows === 5 && addModal.heroRow && addedBack.mock === 5 && addedBack.hiddenRows === 4 && addedBack.heroShown === true,
+    JSON.stringify({ hiddenByMinus, addModal, addedBack }));
+
+  // Drag a preview widget onto another to reorder; the dashboard follows the new order.
+  const dragResult = await evaluate(`(() => {
+    const grid = document.querySelector('.dash-mock-grid');
+    const items = [...grid.querySelectorAll('.dash-mock-w')];
+    const before = items.map((n) => n.dataset.widgetId);
+    const src = items[0];
+    const dst = items[2];
+    const sr = src.getBoundingClientRect();
+    const dr = dst.getBoundingClientRect();
+    const sx = sr.left + 20, sy = sr.top + 10;
+    const ex = dr.right - 4, ey = dr.bottom - 4;
+    const fire = (target, type, x, y) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+    fire(src, 'pointerdown', sx, sy);
+    fire(window, 'pointermove', sx + 12, sy + 12);
+    fire(window, 'pointermove', ex, ey);
+    fire(window, 'pointerup', ex, ey);
+    return { before, after: [...grid.querySelectorAll('.dash-mock-w')].map((n) => n.dataset.widgetId) };
+  })()`);
+  await sleep(800);
+  const afterDrag = await evaluate(`({ preview: [...document.querySelectorAll('.dash-mock-w')].map((n) => n.dataset.widgetId), ghost: document.querySelectorAll('.mock-drag-ghost').length })`);
+  check('Dragging a preview widget moves it',
+    dragResult.before.join(',') === 'hero,games,recentMatches,telemetry,trackingStatus' && dragResult.after.join(',') === 'games,recentMatches,hero,telemetry,trackingStatus' && afterDrag.preview.join(',') === 'games,recentMatches,hero,telemetry,trackingStatus' && afterDrag.ghost === 0,
+    JSON.stringify({ dragResult, afterDrag }));
+
+  await click('#cust-open-dashboard');
+  const dashboardFollowed = await waitFor(`document.querySelectorAll('#view-root [data-widget]').length === 5`, 5000);
+  const dashOrder = await evaluate(`[...document.querySelectorAll('#view-root [data-widget]')].map((n) => n.dataset.widget)`);
+  check('Dashboard uses the new widget order', dashboardFollowed && dashOrder.join(',') === 'games,recentMatches,hero,telemetry,trackingStatus', dashOrder.join(','));
+
+  await nav('customization');
+  await sleep(500);
+  await click('[data-tab="layout"]');
+  await sleep(500);
+  await click('#cust-reset-layout');
+  await sleep(700);
+  const resetOrder = await evaluate(`[...document.querySelectorAll('.dash-mock-w')].map((n) => n.dataset.widgetId)`);
+  check('Reset layout restores the default widget order', resetOrder.join(',') === 'hero,games,recentMatches,telemetry,trackingStatus', resetOrder.join(','));
   await click('[data-tab="appearance"]');
   await sleep(400);
 

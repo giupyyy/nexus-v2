@@ -124,9 +124,6 @@ input[type="range"].cust-range { height: 22px; background: transparent; }
 .widget-controls { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .segmented.seg-sm { padding: 2px; gap: 2px; border-radius: 8px; background: var(--bg-surface); }
 .segmented.seg-sm button { padding: 4px 9px; font-size: 10.5px; border-radius: 6px; }
-.widget-move { display: flex; flex-direction: column; gap: 2px; flex-shrink: 0; }
-.widget-move .icon-btn { width: 24px; height: 22px; }
-.widget-move .icon-btn:disabled { opacity: 0.3; cursor: default; }
 @media (max-width: 760px) {
   .widget-card { flex-wrap: wrap; }
   .widget-controls { margin-left: auto; }
@@ -165,8 +162,42 @@ input[type="range"].cust-range { height: 22px; background: transparent; }
 .dash-mock-pill { width: 28px; height: 10px; border-radius: 999px; background: var(--bg-surface-2); border: 1px solid var(--border-subtle); }
 .dash-mock-pill.accent { width: 38px; background: var(--accent-dim); border-color: var(--accent-border); }
 .dash-mock-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; align-items: start; }
-.dash-mock-w { min-width: 0; }
+.dash-mock-w {
+  min-width: 0; position: relative; cursor: grab; user-select: none; touch-action: none;
+  border-radius: var(--radius-md); transition: opacity var(--anim);
+}
+.dash-mock-w:active { cursor: grabbing; }
 .dash-mock-w.span-2 { grid-column: span 2; }
+.dash-mock-w.mock-drag-source { opacity: 0.25; outline: 1.5px dashed var(--accent); outline-offset: 2px; }
+.mock-drag-ghost {
+  position: fixed; z-index: 4000; pointer-events: none; margin: 0; cursor: grabbing;
+  transform: rotate(1.2deg) scale(1.02); transform-origin: center; opacity: 0.97;
+  filter: drop-shadow(0 18px 28px rgba(0, 0, 0, 0.5));
+}
+body.mock-dragging { user-select: none; cursor: grabbing; }
+body.mock-dragging .dash-mock-w { cursor: grabbing; }
+.mock-hide-btn {
+  position: absolute; top: -7px; right: -7px; z-index: 6;
+  width: 22px; height: 22px; padding: 0; display: grid; place-items: center;
+  border-radius: 50%; border: 1px solid var(--border-strong);
+  background: var(--bg-elevated); color: var(--text-secondary);
+  cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); opacity: 0.9;
+  transition: background var(--anim), color var(--anim), border-color var(--anim), opacity var(--anim), transform var(--anim);
+}
+.dash-mock-w:hover .mock-hide-btn, .mock-hide-btn:focus-visible { opacity: 1; }
+.mock-hide-btn:hover { background: var(--danger); border-color: var(--danger); color: #fff; transform: scale(1.08); }
+
+/* Add widget dialog */
+.add-widget-list { display: flex; flex-direction: column; gap: 8px; }
+.add-widget-row {
+  display: flex; align-items: center; gap: 10px; padding: 10px;
+  border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--bg-surface-2);
+}
+.add-widget-empty {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 22px 12px; color: var(--text-muted); font-size: 12.5px;
+  border: 1px dashed var(--border-default); border-radius: 12px;
+}
 .dash-mock-empty {
   grid-column: span 2; display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 6px; min-height: 200px; color: var(--text-muted); font-size: 11px;

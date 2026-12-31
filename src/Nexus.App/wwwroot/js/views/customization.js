@@ -387,10 +387,11 @@ export async function renderCustomization(root, ctx) {
           <div class="layout-editor-head">
             <div>
               <div class="card-title">${icon('layout', 15)}<span>Dashboard widgets</span></div>
-              <div class="card-sub">Drag to reorder. Pick half or full width, or hide a widget. Changes save and apply live.</div>
+              <div class="card-sub">Drag cards or widgets in the live preview to move them. Press − on a preview widget to hide it. Changes save and apply live.</div>
             </div>
             <div class="row-wrap">
               <span class="layout-count"><strong>${visible.length}</strong> shown · ${widgets.length - visible.length} hidden</span>
+              <button class="btn btn-sm btn-primary" id="cust-add-widget" type="button">${icon('plus', 14)}<span>Add widget</span></button>
               <button class="btn btn-xs btn-ghost" id="cust-reset-layout" type="button">${icon('rotate', 12)}<span>Reset layout</span></button>
               <button class="btn btn-sm btn-ghost" id="cust-open-dashboard" type="button">${icon('dashboard', 14)}<span>View Dashboard</span></button>
             </div>
@@ -416,10 +417,6 @@ export async function renderCustomization(root, ctx) {
                       <input type="checkbox" data-w-vis="${w.id}" ${w.visible ? 'checked' : ''} />
                       <span class="switch-track"></span>
                     </label>
-                  </div>
-                  <div class="widget-move">
-                    <button class="icon-btn" data-w-up="${i}" type="button" title="Move up" ${i === 0 ? 'disabled' : ''}>${icon('arrowUp', 13)}</button>
-                    <button class="icon-btn" data-w-down="${i}" type="button" title="Move down" ${i === widgets.length - 1 ? 'disabled' : ''}>${icon('arrowDown', 13)}</button>
                   </div>
                 </div>`;
             }).join('')}
@@ -448,12 +445,18 @@ export async function renderCustomization(root, ctx) {
               </div>
               <div class="dash-mock-grid">
                 ${visible.length
-                  ? visible.map((w) => `<div class="dash-mock-w span-${w.span === 2 ? 2 : 1}">${mockWidget(w)}</div>`).join('')
-                  : `<div class="dash-mock-empty">${icon('layout', 16)}<span>No widgets visible</span></div>`}
+                  ? visible.map((w) => {
+                      const label = (WIDGET_META[w.id] || {}).label || w.id;
+                      return `<div class="dash-mock-w span-${w.span === 2 ? 2 : 1}" data-widget-id="${w.id}" title="Drag to move">
+                        ${mockWidget(w)}
+                        <button class="mock-hide-btn" type="button" data-w-hide="${w.id}" title="Hide ${esc(label)}" aria-label="Hide ${esc(label)}">${icon('minus', 12)}</button>
+                      </div>`;
+                    }).join('')
+                  : `<div class="dash-mock-empty">${icon('layout', 16)}<span>No widgets visible — add one with Add widget</span></div>`}
               </div>
             </div>
           </div>
-          <div class="layout-preview-hint">${icon('info', 12)}<span>Preview uses your current theme. Hidden widgets do not appear on the Dashboard.</span></div>
+          <div class="layout-preview-hint">${icon('info', 12)}<span>Drag preview widgets to move them. Press − on a widget to hide it. Hidden widgets stay saved and do not appear on the Dashboard.</span></div>
         </aside>
       </div>`;
   };
@@ -505,6 +508,55 @@ export async function renderCustomization(root, ctx) {
     } catch {
       holder.innerHTML = '';
     }
+  };
+
+  const openAddWidgetModal = () => {
+    openModal({
+      title: 'Add Widget',
+      bodyHtml: `
+        <div class="add-widget-list" id="add-widget-list"></div>
+        <div class="field-hint" style="margin-top:10px">Hidden widgets stay saved. You can hide any widget again with the − button in the live preview.</div>
+      `,
+      footerHtml: `<button class="btn btn-ghost" id="add-widget-close" type="button">Close</button>`,
+      onMount: (el, close) => {
+        const listEl = el.querySelector('#add-widget-list');
+        const paint = () => {
+          const hidden = current().dashboardWidgets
+            .slice()
+            .sort((a, b) => a.order - b.order)
+            .filter((w) => !w.visible);
+          if (hidden.length === 0) {
+            listEl.innerHTML = `<div class="add-widget-empty">${icon('check', 15)}<span>All widgets are on your dashboard.</span></div>`;
+            return;
+          }
+          listEl.innerHTML = hidden.map((w) => {
+            const meta = WIDGET_META[w.id] || { label: w.id, desc: '', icon: 'layout' };
+            return `
+              <div class="add-widget-row" data-add-row="${w.id}">
+                <span class="widget-ic">${icon(meta.icon || 'layout', 16)}</span>
+                <div class="widget-info">
+                  <div class="widget-title">${esc(meta.label)}</div>
+                  <div class="widget-desc">${esc(meta.desc)}</div>
+                </div>
+                <button class="btn btn-sm btn-primary" type="button" data-w-add="${w.id}">${icon('plus', 14)}<span>Add</span></button>
+              </div>`;
+          }).join('');
+          listEl.querySelectorAll('[data-w-add]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const id = btn.dataset.wAdd;
+              commit((d) => {
+                const w = d.dashboardWidgets.find((x) => x.id === id);
+                if (w) w.visible = true;
+              });
+              toast(`${(WIDGET_META[id] || {}).label || id} added to the dashboard.`, 'ok');
+              paint();
+            });
+          });
+        };
+        paint();
+        el.querySelector('#add-widget-close')?.addEventListener('click', close);
+      }
+    });
   };
 
   const render = () => {
@@ -703,17 +755,20 @@ export async function renderCustomization(root, ctx) {
     });
 
     // --- Dashboard layout events ---
-    const moveWidget = (idx, delta) => commit((d) => {
+    const applyOrder = (d, orderedIds) => {
       const list = d.dashboardWidgets.slice().sort((a, b) => a.order - b.order);
-      const target = idx + delta;
-      if (target < 0 || target >= list.length) return;
-      [list[idx], list[target]] = [list[target], list[idx]];
-      list.forEach((w, i) => { w.order = i; });
-      d.dashboardWidgets = list;
-    });
+      const byId = new Map(list.map((w) => [w.id, w]));
+      const seen = new Set();
+      const ordered = [];
+      orderedIds.forEach((id) => {
+        const w = byId.get(id);
+        if (w && !seen.has(id)) { ordered.push(w); seen.add(id); }
+      });
+      list.forEach((w) => { if (!seen.has(w.id)) ordered.push(w); });
+      ordered.forEach((w, i) => { w.order = i; });
+      d.dashboardWidgets = ordered;
+    };
 
-    root.querySelectorAll('[data-w-up]').forEach((b) => b.addEventListener('click', () => moveWidget(Number(b.dataset.wUp), -1)));
-    root.querySelectorAll('[data-w-down]').forEach((b) => b.addEventListener('click', () => moveWidget(Number(b.dataset.wDown), 1)));
     root.querySelectorAll('[data-w-span]').forEach((b) => b.addEventListener('click', () => {
       commit((d) => {
         const w = d.dashboardWidgets.find((x) => x.id === b.dataset.wSpan);
@@ -726,6 +781,16 @@ export async function renderCustomization(root, ctx) {
         if (w) w.visible = cb.checked;
       });
     }));
+    root.querySelectorAll('[data-w-hide]').forEach((b) => b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const label = (WIDGET_META[b.dataset.wHide] || {}).label || 'Widget';
+      commit((d) => {
+        const w = d.dashboardWidgets.find((x) => x.id === b.dataset.wHide);
+        if (w) w.visible = false;
+      });
+      toast(`${label} hidden. Add it again with Add widget.`, 'info');
+    }));
+    root.querySelector('#cust-add-widget')?.addEventListener('click', () => openAddWidgetModal());
     root.querySelector('#cust-reset-layout')?.addEventListener('click', () => {
       commit((d) => {
         d.dashboardWidgets = DEFAULT_CUSTOMIZATION.dashboardWidgets.map((w) => ({ ...w }));
@@ -734,14 +799,14 @@ export async function renderCustomization(root, ctx) {
     });
     root.querySelector('#cust-open-dashboard')?.addEventListener('click', () => ctx.navigate('dashboard'));
 
-    // --- Drag & drop (widget cards) ---
+    // --- Drag & drop (widget cards in the editor list) ---
     let dragSource = null;
     root.querySelectorAll('.widget-card[draggable="true"]').forEach((row) => {
       row.addEventListener('dragstart', (e) => {
         dragSource = row;
         row.classList.add('dragging');
         e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/plain', row.dataset.idx || '');
+        e.dataTransfer.setData('text/plain', row.dataset.widgetRow || '');
       });
       row.addEventListener('dragend', () => {
         row.classList.remove('dragging');
@@ -758,19 +823,97 @@ export async function renderCustomization(root, ctx) {
         e.preventDefault();
         row.classList.remove('drag-over');
         if (!dragSource || dragSource === row || dragSource.parentElement !== row.parentElement) return;
-        const from = Number(dragSource.dataset.idx);
-        const to = Number(row.dataset.idx);
-        if (row.dataset.widgetRow) {
-          commit((d) => {
-            const list = d.dashboardWidgets.slice().sort((a, b) => a.order - b.order);
-            const [moved] = list.splice(from, 1);
-            list.splice(to, 0, moved);
-            list.forEach((w, i) => { w.order = i; });
-            d.dashboardWidgets = list;
-          });
-        }
+        const fromId = dragSource.dataset.widgetRow;
+        const toId = row.dataset.widgetRow;
+        dragSource = null;
+        root.querySelectorAll('.widget-card').forEach((el) => el.classList.remove('dragging', 'drag-over'));
+        if (!fromId || !toId || fromId === toId) return;
+        commit((d) => {
+          const ids = d.dashboardWidgets.slice().sort((a, b) => a.order - b.order).map((w) => w.id);
+          const from = ids.indexOf(fromId);
+          const to = ids.indexOf(toId);
+          if (from < 0 || to < 0) return;
+          ids.splice(from, 1);
+          ids.splice(to, 0, fromId);
+          applyOrder(d, ids);
+        });
       });
     });
+
+    // --- Drag & drop (widgets in the live preview, window-style) ---
+    const previewGrid = root.querySelector('.dash-mock-grid');
+    if (previewGrid) {
+      let drag = null;
+      const stopDrag = () => {
+        if (!drag) return;
+        window.removeEventListener('pointermove', onDragMove);
+        window.removeEventListener('pointerup', onDragEnd);
+        window.removeEventListener('pointercancel', onDragEnd);
+        if (drag.ghost) drag.ghost.remove();
+        drag.el.classList.remove('mock-drag-source');
+        document.body.classList.remove('mock-dragging');
+        const active = drag.active;
+        const el = drag.el;
+        const initial = drag.initialIds;
+        drag = null;
+        if (!active || !el.isConnected) return;
+        const ids = [...previewGrid.querySelectorAll('.dash-mock-w')].map((n) => n.dataset.widgetId);
+        if (ids.join('|') === initial.join('|')) return;
+        const hiddenIds = current().dashboardWidgets
+          .slice()
+          .sort((a, b) => a.order - b.order)
+          .filter((w) => !w.visible)
+          .map((w) => w.id);
+        commit((d) => applyOrder(d, [...ids, ...hiddenIds]));
+      };
+      const onDragMove = (e) => {
+        if (!drag) return;
+        if (!drag.el.isConnected) { stopDrag(); return; }
+        if (!drag.active) {
+          if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 6) return;
+          drag.active = true;
+          const rect = drag.el.getBoundingClientRect();
+          const ghost = drag.el.cloneNode(true);
+          ghost.classList.add('mock-drag-ghost');
+          ghost.removeAttribute('data-widget-id');
+          ghost.querySelector('.mock-hide-btn')?.remove();
+          ghost.style.width = `${rect.width}px`;
+          ghost.style.height = `${rect.height}px`;
+          ghost.style.left = `${rect.left}px`;
+          ghost.style.top = `${rect.top}px`;
+          document.body.appendChild(ghost);
+          drag.ghost = ghost;
+          drag.offsetX = drag.startX - rect.left;
+          drag.offsetY = drag.startY - rect.top;
+          drag.el.classList.add('mock-drag-source');
+          document.body.classList.add('mock-dragging');
+        }
+        e.preventDefault();
+        drag.ghost.style.left = `${e.clientX - drag.offsetX}px`;
+        drag.ghost.style.top = `${e.clientY - drag.offsetY}px`;
+        const under = document.elementsFromPoint(e.clientX, e.clientY)
+          .find((n) => n instanceof Element && n.classList.contains('dash-mock-w') && n !== drag.el);
+        if (under && under.parentElement === previewGrid) {
+          const r = under.getBoundingClientRect();
+          const dStart = (e.clientX - r.left) ** 2 + (e.clientY - r.top) ** 2;
+          const dEnd = (e.clientX - r.right) ** 2 + (e.clientY - r.bottom) ** 2;
+          if (dStart < dEnd) previewGrid.insertBefore(drag.el, under);
+          else previewGrid.insertBefore(drag.el, under.nextSibling);
+        }
+      };
+      const onDragEnd = () => stopDrag();
+      root.querySelectorAll('.dash-mock-w').forEach((el) => {
+        el.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0 || e.target.closest('.mock-hide-btn')) return;
+          const initialIds = [...previewGrid.querySelectorAll('.dash-mock-w')].map((n) => n.dataset.widgetId);
+          drag = { el, startX: e.clientX, startY: e.clientY, active: false, ghost: null, offsetX: 0, offsetY: 0, initialIds };
+          try { el.setPointerCapture(e.pointerId); } catch { }
+          window.addEventListener('pointermove', onDragMove, { passive: false });
+          window.addEventListener('pointerup', onDragEnd);
+          window.addEventListener('pointercancel', onDragEnd);
+        });
+      });
+    }
 
     // --- Export / Import / Reset ---
     root.querySelector('#cust-export')?.addEventListener('click', async () => {
