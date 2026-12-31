@@ -7,8 +7,9 @@ public class ComparisonTests
 {
     private static readonly DateTime Now = new(2026, 12, 31, 12, 0, 0, DateTimeKind.Utc);
 
-    private static ComparisonInputMatch M(string game, string? session, double? kills, double? deaths, double? damage = null, double? placement = null, bool? win = null, int daysAgo = 1) => new()
+    private static ComparisonInputMatch M(string game, string? session, double? kills, double? deaths, double? damage = null, double? placement = null, bool? win = null, int daysAgo = 1, string? id = null, string? map = null, string? agent = null) => new()
     {
+        Id = id ?? string.Empty,
         Game = game,
         SessionId = session,
         StartedAtUtc = Now.AddDays(-daysAgo),
@@ -16,7 +17,9 @@ public class ComparisonTests
         Deaths = deaths,
         Damage = damage,
         Placement = placement,
-        Win = win
+        Win = win,
+        Map = map ?? string.Empty,
+        Agent = agent ?? string.Empty
     };
 
     private static ComparisonSide Session(string id) => new() { Type = "session", SessionId = id, Label = id };
@@ -196,5 +199,159 @@ public class ComparisonTests
         Assert.Equal(15.0, m.Kills);
         Assert.Equal(1500.0, m.Damage);
         Assert.Equal(1.88, m.Kd!.Value, 2); // 30 kills / 16 deaths, rounded to 2 decimals
+    }
+
+    [Fact]
+    public void Last10_Vs_Previous10_Splits_The_Twenty_Newest_Matches_Per_Game()
+    {
+        var data = new List<ComparisonInputMatch>();
+        // 25 CS2 matches: newest 10 have kills 100..109, the 10 before have kills 0..9, 5 oldest have kills 500.
+        for (int i = 0; i < 25; i++)
+        {
+            double kills = i < 5 ? 500 : i < 15 ? (i - 5) : (90 + i);
+            data.Add(M("cs2", null, kills, 10, daysAgo: 100 - i));
+        }
+        // A different game is split on its own matches.
+        data.Add(M("lol", null, 3, 1, win: true, daysAgo: 2));
+        data.Add(M("lol", null, 7, 2, win: false, daysAgo: 1));
+
+        var a = new ComparisonSide { Type = "period", Preset = "last10" };
+        var b = new ComparisonSide { Type = "period", Preset = "prev10" };
+        var result = ComparisonCalculator.Run(data, a, b, Now);
+
+        Assert.Equal("Last 10 matches", result.LabelA);
+        Assert.Equal("Previous 10 matches", result.LabelB);
+        Assert.True(result.AAvailable);
+        Assert.True(result.BAvailable);
+
+        var cs2 = result.Games.Single(g => g.Game == "cs2");
+        Assert.Equal(10, cs2.A.Matches);
+        Assert.Equal(10, cs2.B.Matches);
+        Assert.Equal(109.5, cs2.A.Kills); // i=15..24 -> 105..114
+        Assert.Equal(4.5, cs2.B.Kills);   // i=5..14 -> 0..9
+    }
+
+    [Fact]
+    public void Single_Match_Side_Filters_By_MatchId()
+    {
+        var data = new[]
+        {
+            M("valorant", "s", 20, 10, win: true, id: "m1", map: "Ascent", agent: "Jett"),
+            M("valorant", "s", 5, 12, win: false, id: "m2", map: "Haven", agent: "Omen")
+        };
+        var a = new ComparisonSide { Type = "match", MatchId = "m1" };
+        var b = new ComparisonSide { Type = "match", MatchId = "m2" };
+        var result = ComparisonCalculator.Run(data, a, b, Now);
+        var g = Assert.Single(result.Games);
+        Assert.Equal(1, g.A.Matches);
+        Assert.Equal(20, g.A.Kills);
+        Assert.Equal(1, g.B.Matches);
+        Assert.Equal(5, g.B.Kills);
+        Assert.Equal("a", g.Deltas.Single(d => d.Key == "kd").Better);
+    }
+
+    [Fact]
+    public void AllTime_Vs_Last30Days_Uses_Full_History_And_Recent_Window()
+    {
+        var data = new[]
+        {
+            M("cs2", "old", 10, 10, daysAgo: 60),
+            M("cs2", "recent", 30, 10, daysAgo: 5),
+            M("cs2", "recent", 20, 10, daysAgo: 10)
+        };
+        var result = ComparisonCalculator.Run(data,
+            new ComparisonSide { Type = "period", Preset = "all" },
+            new ComparisonSide { Type = "period", Preset = "30d" }, Now);
+        var g = Assert.Single(result.Games);
+        Assert.Equal(3, g.A.Matches);
+        Assert.Equal(2, g.B.Matches);
+        Assert.Equal(2.0, g.A.Kd);
+        Assert.Equal(2.5, g.B.Kd);
+        Assert.Equal("b", g.Deltas.Single(d => d.Key == "kd").Better);
+    }
+
+    [Fact]
+    public void Streaks_And_Records_Are_Computed_From_Results()
+    {
+        var data = new[]
+        {
+            M("lol", "s", 12, 3, win: true, daysAgo: 6),
+            M("lol", "s", 4, 8, win: false, daysAgo: 5),
+            M("lol", "s", 9, 2, win: true, daysAgo: 4),
+            M("lol", "s", 15, 1, win: true, daysAgo: 3),
+            M("lol", "t", 2, 9, win: false, daysAgo: 2),
+            M("lol", "t", 8, 4, win: false, daysAgo: 1)
+        };
+        var result = ComparisonCalculator.Run(data, Session("s"), Session("t"), Now);
+        var g = Assert.Single(result.Games);
+
+        // Side A: W L W W -> current W2, best win streak 2, best loss streak 1.
+        Assert.Equal("W", g.StreakA.CurrentType);
+        Assert.Equal(2, g.StreakA.CurrentLength);
+        Assert.Equal(2, g.StreakA.BestWinStreak);
+        Assert.Equal(1, g.StreakA.BestLossStreak);
+        // Side B: L L -> current L2.
+        Assert.Equal("L", g.StreakB.CurrentType);
+        Assert.Equal(2, g.StreakB.CurrentLength);
+        Assert.Equal(2, g.StreakB.BestLossStreak);
+
+        // Records use all matches of the game.
+        Assert.Equal(15, g.Records.MostKills);
+        Assert.Equal(15.0, g.Records.BestKd);
+        Assert.Equal(2, g.Records.LongestWinStreak);
+    }
+
+    [Fact]
+    public void Breakdown_Groups_By_Map_And_Agent_For_Both_Sides()
+    {
+        var data = new[]
+        {
+            M("valorant", "s", 20, 10, win: true, id: "m1", map: "Ascent", agent: "Jett"),
+            M("valorant", "s", 10, 10, win: false, id: "m2", map: "Haven", agent: "Jett"),
+            M("valorant", "t", 12, 12, win: false, id: "m3", map: "Ascent", agent: "Omen")
+        };
+        var result = ComparisonCalculator.Run(data, Session("s"), Session("t"), Now);
+        var g = Assert.Single(result.Games);
+
+        var mapRows = g.Breakdown.Where(r => r.Dimension == "map").ToList();
+        Assert.Equal(2, mapRows.Count);
+        var ascent = mapRows.Single(r => r.Name == "Ascent");
+        Assert.Equal(1, ascent.A.Matches);
+        Assert.Equal(1, ascent.B.Matches);
+        Assert.Equal(2.0, ascent.A.Kd);
+        Assert.Equal(1.0, ascent.B.Kd);
+        var haven = mapRows.Single(r => r.Name == "Haven");
+        Assert.Equal(1, haven.A.Matches);
+        Assert.Equal(0, haven.B.Matches);
+
+        var agentRows = g.Breakdown.Where(r => r.Dimension == "agent").ToList();
+        var jett = agentRows.Single(r => r.Name == "Jett");
+        Assert.Equal(2, jett.A.Matches);
+        Assert.Equal(1.5, jett.A.Kd); // 30 kills / 20 deaths
+        Assert.Equal(0, jett.B.Matches);
+    }
+
+    [Fact]
+    public void Trend_Contains_All_Metric_Series()
+    {
+        var data = new[]
+        {
+            M("cs2", "s", 20, 10, damage: 1500, win: true, daysAgo: 2),
+            M("cs2", "s", 10, 5, damage: 900, win: false, daysAgo: 1),
+            M("cs2", "t", 8, 8, damage: 700, win: false, daysAgo: 1)
+        };
+        var result = ComparisonCalculator.Run(data, Session("s"), Session("t"), Now);
+        var g = Assert.Single(result.Games);
+        foreach (var key in new[] { "kills", "kd", "damage", "placement", "winRate" })
+        {
+            Assert.True(g.Trend.Metrics.ContainsKey(key), $"missing trend series {key}");
+            Assert.Equal(2, g.Trend.Metrics[key].A.Count);
+            Assert.Equal(2, g.Trend.Metrics[key].B.Count);
+        }
+        Assert.Equal(new double?[] { 20, 10 }, g.Trend.Metrics["kills"].A);
+        Assert.Equal(new double?[] { 8, null }, g.Trend.Metrics["kills"].B);
+        Assert.Equal(new double?[] { 2.0, 2.0 }, g.Trend.Metrics["kd"].A);
+        Assert.Equal(new double?[] { 100, 0 }, g.Trend.Metrics["winRate"].A);
+        Assert.Equal(2, g.Trend.Labels.Count);
     }
 }

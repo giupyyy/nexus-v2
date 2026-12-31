@@ -630,7 +630,17 @@ public sealed class NexusBridge : IDisposable
             s.Status,
             trackedCount = counts.TryGetValue(s.Id, out var c) ? c : 0
         }).ToList();
-        return new { sessions = list, totalTracked = tracked.Count };
+        var sessionNames = sessions.ToDictionary(s => s.Id, s => s.Name, StringComparer.OrdinalIgnoreCase);
+        var matches = tracked.Take(300).Select(m => new
+        {
+            m.Id,
+            m.Game,
+            label = GameStatsCalculator.Describe(m),
+            startedAtUtc = m.StartedAtUtc,
+            sessionId = m.SessionId,
+            sessionName = m.SessionId != null && sessionNames.TryGetValue(m.SessionId, out var sn) ? sn : null
+        }).ToList();
+        return new { sessions = list, matches, totalTracked = tracked.Count };
     }
 
     private ComparisonResult RunComparison(JsonObject? p)
@@ -644,6 +654,8 @@ public sealed class NexusBridge : IDisposable
                 : DateTime.MinValue;
             return new ComparisonInputMatch
             {
+                Id = m.Id,
+                Label = string.IsNullOrWhiteSpace(m.Label) ? GameStatsCalculator.Describe(m) : m.Label,
                 Game = m.Game,
                 SessionId = m.SessionId,
                 StartedAtUtc = dt,
@@ -651,14 +663,21 @@ public sealed class NexusBridge : IDisposable
                 Deaths = m.Deaths,
                 Damage = m.Damage,
                 Placement = m.Placement,
-                Win = m.Win
+                Win = m.Win,
+                Map = m.Map,
+                Agent = m.Agent
             };
         }).ToList();
+        var byId = tracked.ToDictionary(m => m.Id, StringComparer.OrdinalIgnoreCase);
 
         var a = ParseComparisonSide(p?["a"]?.AsObject());
         var b = ParseComparisonSide(p?["b"]?.AsObject());
         if (a.Type == "session") a.Label = SessionLabel(a.SessionId) ?? "Session";
         if (b.Type == "session") b.Label = SessionLabel(b.SessionId) ?? "Session";
+        if (a.Type == "match")
+            a.Label = a.MatchId != null && byId.TryGetValue(a.MatchId, out var am) ? GameStatsCalculator.Describe(am) : "Match";
+        if (b.Type == "match")
+            b.Label = b.MatchId != null && byId.TryGetValue(b.MatchId, out var bm) ? GameStatsCalculator.Describe(bm) : "Match";
         if (string.IsNullOrEmpty(a.Label)) a.Label = ComparisonCalculator.PresetLabel(a.Preset);
         if (string.IsNullOrEmpty(b.Label)) b.Label = ComparisonCalculator.PresetLabel(b.Preset);
 
@@ -677,9 +696,10 @@ public sealed class NexusBridge : IDisposable
         {
             Type = (GetStringOrNull(o, "type") ?? "period").ToLowerInvariant(),
             SessionId = GetStringOrNull(o, "sessionId"),
+            MatchId = GetStringOrNull(o, "matchId"),
             Preset = (GetStringOrNull(o, "preset") ?? "30d").ToLowerInvariant()
         };
-        if (side.Type != "session") side.Type = "period";
+        if (side.Type != "session" && side.Type != "match") side.Type = "period";
         return side;
     }
 

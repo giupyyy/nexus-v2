@@ -1,6 +1,6 @@
 import { invoke } from '../bridge.js';
 import { icon } from '../icons.js';
-import { esc, emptyState, toast } from '../ui.js';
+import { esc, emptyState, toast, openModal, fmtDateTime } from '../ui.js';
 import { drawLineChart } from '../charts.js';
 
 const GAME_META = {
@@ -21,13 +21,45 @@ const METRICS = [
   { key: 'winRate', label: 'Win rate', better: 'Higher is better' }
 ];
 
+const TREND_METRICS = [
+  ['kills', 'Kills'],
+  ['kd', 'K/D'],
+  ['damage', 'Damage'],
+  ['placement', 'Placement'],
+  ['winRate', 'Win %']
+];
+
 const PERIODS = [
+  ['last10', 'Last 10 matches'],
+  ['prev10', 'Previous 10 matches'],
   ['7d', 'Last 7 days'],
   ['30d', 'Last 30 days'],
   ['90d', 'Last 90 days'],
   ['all', 'All time'],
   ['prev', 'Previous period']
 ];
+
+const GOALS_KEY = 'nexus.compare.goals.v1';
+const DEFAULT_GOALS = { kd: 1.5, winRate: 50, kills: 0, deaths: 0 };
+
+function loadGoals() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(GOALS_KEY) || '{}');
+    const pick = (v, fb) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : fb);
+    return {
+      kd: pick(raw.kd, DEFAULT_GOALS.kd),
+      winRate: pick(raw.winRate, DEFAULT_GOALS.winRate),
+      kills: pick(raw.kills, DEFAULT_GOALS.kills),
+      deaths: pick(raw.deaths, DEFAULT_GOALS.deaths)
+    };
+  } catch {
+    return { ...DEFAULT_GOALS };
+  }
+}
+
+function saveGoals(goals) {
+  try { localStorage.setItem(GOALS_KEY, JSON.stringify(goals)); } catch { }
+}
 
 function fmtMetric(key, v) {
   if (v === null || v === undefined || !Number.isFinite(Number(v))) return 'N/A';
@@ -53,12 +85,45 @@ function fmtDelta(key, delta) {
   return `${sign}${abs.toFixed(2)}`;
 }
 
+function streakText(s) {
+  if (!s || !s.currentType || !s.currentLength) return '—';
+  return `${s.currentType}${s.currentLength}`;
+}
+
+function goalRows(goals, a) {
+  const rows = [];
+  const add = (key, label, target, value, lowerIsBetter = false) => {
+    if (!(target > 0)) return;
+    const hasValue = value !== null && value !== undefined && Number.isFinite(Number(value));
+    const hit = hasValue && (lowerIsBetter ? Number(value) <= target : Number(value) >= target);
+    let pct = 0;
+    if (hasValue) {
+      pct = lowerIsBetter
+        ? (hit ? 100 : Math.min(100, Math.round((target / Number(value)) * 100)))
+        : Math.min(100, Math.round((Number(value) / target) * 100));
+    }
+    rows.push({ key, label, target, value, hasValue, hit, pct, actualText: hasValue ? fmtMetric(key === 'winRate' ? 'winRate' : key === 'kd' ? 'kd' : key, value) : 'N/A' });
+  };
+  add('kd', 'K/D', goals.kd, a.kd);
+  add('winRate', 'Win rate', goals.winRate, a.winRate);
+  add('kills', 'Kills / match', goals.kills, a.kills);
+  add('deaths', 'Deaths / match', goals.deaths, a.deaths, true);
+  return rows;
+}
+
 export async function renderCompare(root, ctx) {
   let overview = null;
   let result = null;
   let game = 'all';
-  let sideA = { type: 'period', sessionId: '', preset: '30d' };
-  let sideB = { type: 'period', sessionId: '', preset: 'prev' };
+  let mode = 'sessions'; // sessions | matches | periods
+  let sessionA = '';
+  let sessionB = '';
+  let matchA = '';
+  let matchB = '';
+  let periodA = 'last10';
+  let periodB = 'prev10';
+  let trendMetric = 'kills';
+  let goals = loadGoals();
   let busy = false;
   let disposed = false;
 
@@ -70,35 +135,70 @@ export async function renderCompare(root, ctx) {
   }
 
   const sessions = (overview?.sessions || []).filter((s) => s.trackedCount > 0);
+  const matches = overview?.matches || [];
+
   if (sessions.length >= 2) {
-    sideA = { type: 'session', sessionId: sessions[0].id, preset: '30d' };
-    sideB = { type: 'session', sessionId: sessions[1].id, preset: '30d' };
-  } else if (sessions.length === 1) {
-    sideA = { type: 'session', sessionId: sessions[0].id, preset: '30d' };
-    sideB = { type: 'period', sessionId: '', preset: '30d' };
+    mode = 'sessions';
+    sessionA = sessions[0].id;
+    sessionB = sessions[1].id;
+  } else {
+    mode = 'periods';
+    periodA = 'last10';
+    periodB = 'prev10';
   }
+  if (matches.length >= 2) {
+    matchA = matches[0].id;
+    matchB = matches[1].id;
+  } else if (matches.length === 1) {
+    matchA = matches[0].id;
+    matchB = matches[0].id;
+  }
+  if (sessions.length === 1) sessionA = sessions[0].id;
 
   const presetLabel = (p) => (PERIODS.find(([k]) => k === p) || [null, 'Previous period'])[1];
+  const matchName = (m) => `${fmtDateTime(m.startedAtUtc)} · ${m.label}`;
 
-  const sidePayload = (side, isB) => {
-    if (side.type === 'session') return { type: 'session', sessionId: side.sessionId, preset: '30d', label: sessions.find((s) => s.id === side.sessionId)?.name || 'Session' };
-    let preset = side.preset;
-    if (isB && preset === 'prev') {
-      const valid = sideA.type === 'period' && ['7d', '30d', '90d'].includes(sideA.preset);
-      if (!valid) preset = '30d';
+  const periodPrevAllowed = (which) => {
+    const base = which === 'b' ? periodA : periodB;
+    // For side B the "previous 10" only works when A is "Last 10 matches".
+    return which === 'b' ? periodA === 'last10' : true;
+  };
+
+  const buildPayloads = () => {
+    if (mode === 'sessions') {
+      if (!sessionA || !sessionB) return null;
+      return {
+        a: { type: 'session', sessionId: sessionA, preset: '30d' },
+        b: { type: 'session', sessionId: sessionB, preset: '30d' }
+      };
     }
-    return { type: 'period', preset };
+    if (mode === 'matches') {
+      if (!matchA || !matchB) return null;
+      return {
+        a: { type: 'match', matchId: matchA, preset: '30d' },
+        b: { type: 'match', matchId: matchB, preset: '30d' }
+      };
+    }
+    let pb = periodB;
+    if (pb === 'prev10' && periodA !== 'last10') pb = '30d';
+    if (pb === 'prev' && !['7d', '30d', '90d'].includes(periodA)) pb = '30d';
+    return {
+      a: { type: 'period', preset: periodA, label: presetLabel(periodA) },
+      b: { type: 'period', preset: pb, label: presetLabel(pb) }
+    };
   };
 
   const runCompare = async () => {
     if (busy) return;
+    const payloads = buildPayloads();
+    if (!payloads) {
+      result = null;
+      if (!disposed) paintResults();
+      return;
+    }
     busy = true;
     try {
-      if (sideA.type === 'session' && !sideA.sessionId) sideA.sessionId = sessions[0]?.id || '';
-      if (sideB.type === 'session' && !sideB.sessionId) sideB.sessionId = sessions[1]?.id || sessions[0]?.id || '';
-      const a = sidePayload(sideA, false);
-      const b = sidePayload(sideB, true);
-      result = await invoke('compare:run', { a, b, game: game === 'all' ? null : game });
+      result = await invoke('compare:run', { a: payloads.a, b: payloads.b, game: game === 'all' ? null : game });
     } catch (err) {
       toast(err.message, 'error');
     } finally {
@@ -107,36 +207,80 @@ export async function renderCompare(root, ctx) {
     if (!disposed) paintResults();
   };
 
-  const sidePickerHtml = (side, which) => {
+  const pickerHtml = (which) => {
     const isA = which === 'a';
-    const other = isA ? sideB : sideA;
-    const prevAllowed = isA || (other.type === 'period' && ['7d', '30d', '90d'].includes(other.preset));
+    const sideLabel = isA ? 'A' : 'B';
+    if (mode === 'sessions') {
+      const val = isA ? sessionA : sessionB;
+      if (sessions.length === 0) {
+        return `<div class="cmp-pick" data-pick="${which}"><div class="cmp-pick-head"><span class="cmp-tag ${which}">${sideLabel}</span><span class="cmp-hint">No session with tracked matches yet.</span></div></div>`;
+      }
+      return `
+        <div class="cmp-pick" data-pick="${which}">
+          <div class="cmp-pick-head">
+            <span class="cmp-tag ${which}">${sideLabel}</span>
+            <span class="eyebrow">Whole session</span>
+          </div>
+          <select class="select cmp-select" data-side="${which}" data-role="session">
+            ${sessions.map((s) => `<option value="${esc(s.id)}" ${s.id === val ? 'selected' : ''}>${esc(s.name)} · ${s.trackedCount} match${s.trackedCount === 1 ? '' : 'es'}</option>`).join('')}
+          </select>
+        </div>`;
+    }
+    if (mode === 'matches') {
+      const val = isA ? matchA : matchB;
+      if (matches.length === 0) {
+        return `<div class="cmp-pick" data-pick="${which}"><div class="cmp-pick-head"><span class="cmp-tag ${which}">${sideLabel}</span><span class="cmp-hint">No tracked matches yet.</span></div></div>`;
+      }
+      return `
+        <div class="cmp-pick" data-pick="${which}">
+          <div class="cmp-pick-head">
+            <span class="cmp-tag ${which}">${sideLabel}</span>
+            <span class="eyebrow">Single match</span>
+          </div>
+          <select class="select cmp-select" data-side="${which}" data-role="match">
+            ${matches.map((m) => `<option value="${esc(m.id)}" ${m.id === val ? 'selected' : ''}>${esc(matchName(m))}</option>`).join('')}
+          </select>
+        </div>`;
+    }
+    const val = isA ? periodA : periodB;
     return `
       <div class="cmp-pick" data-pick="${which}">
         <div class="cmp-pick-head">
-          <span class="cmp-tag ${which}">${which.toUpperCase()}</span>
-          <div class="segmented cmp-seg">
-            <button type="button" data-side="${which}" data-type="session" class="${side.type === 'session' ? 'active' : ''}" ${sessions.length === 0 ? 'disabled' : ''}>Session</button>
-            <button type="button" data-side="${which}" data-type="period" class="${side.type === 'period' ? 'active' : ''}">Time period</button>
-          </div>
+          <span class="cmp-tag ${which}">${sideLabel}</span>
+          <span class="eyebrow">Time range</span>
         </div>
-        ${side.type === 'session'
-          ? `<select class="select cmp-select" data-side="${which}" data-role="session">
-              ${sessions.map((s) => `<option value="${esc(s.id)}" ${s.id === side.sessionId ? 'selected' : ''}>${esc(s.name)} · ${s.trackedCount} match${s.trackedCount === 1 ? '' : 'es'}</option>`).join('')}
-            </select>`
-          : `<select class="select cmp-select" data-side="${which}" data-role="period">
-              ${PERIODS.map(([k, label]) => `<option value="${k}" ${side.preset === k ? 'selected' : ''} ${k === 'prev' && !prevAllowed ? 'disabled' : ''}>${esc(label)}${k === 'prev' && !prevAllowed ? ' (pick a period for A first)' : ''}</option>`).join('')}
-            </select>`}
+        <select class="select cmp-select" data-side="${which}" data-role="period">
+          ${PERIODS.map(([k, label]) => {
+            const disabled = k === 'prev10' && which === 'b' && periodA !== 'last10'
+              || k === 'prev' && which === 'b' && !['7d', '30d', '90d'].includes(periodA)
+              || k === 'prev' && which === 'a' && false;
+            return `<option value="${k}" ${val === k ? 'selected' : ''} ${disabled ? 'disabled' : ''}>${esc(label)}</option>`;
+          }).join('')}
+        </select>
       </div>`;
   };
 
   const controlsHtml = () => `
     <section class="card cmp-controls">
-      <div class="cmp-pickers">
-        ${sidePickerHtml(sideA, 'a')}
-        <button class="icon-btn cmp-swap" type="button" id="cmp-swap" title="Swap sides" aria-label="Swap sides">${icon('compare', 16)}</button>
-        ${sidePickerHtml(sideB, 'b')}
+      <div class="cmp-mode-row">
+        <div class="segmented cmp-seg cmp-mode-seg">
+          <button type="button" data-mode="sessions" class="${mode === 'sessions' ? 'active' : ''}">Whole sessions</button>
+          <button type="button" data-mode="matches" class="${mode === 'matches' ? 'active' : ''}" ${matches.length === 0 ? 'disabled' : ''}>Single matches</button>
+          <button type="button" data-mode="periods" class="${mode === 'periods' ? 'active' : ''}">Time ranges</button>
+        </div>
+        <div class="row-wrap cmp-quick">
+          <span class="eyebrow">Quick compare</span>
+          <button class="btn btn-xs" id="cmp-quick-last10" type="button">Last 10 vs previous 10</button>
+          <button class="btn btn-xs" id="cmp-quick-all30" type="button">All-time vs last 30 days</button>
+        </div>
+        <button class="btn btn-xs btn-ghost" id="cmp-edit-goals" type="button">${icon('target', 13)}<span>Edit goals</span></button>
       </div>
+      <div class="cmp-pickers">
+        ${pickerHtml('a')}
+        <button class="icon-btn cmp-swap" type="button" id="cmp-swap" title="Swap sides" aria-label="Swap sides">${icon('compare', 16)}</button>
+        ${pickerHtml('b')}
+      </div>
+      ${mode === 'periods' ? `<div class="cmp-hint">Tip: “Last 10 matches” compares the 10 newest matches with the 10 before them. “All-time” against “Last 30 days” shows long-term form versus recent form.</div>` : ''}
       <div class="cmp-filter">
         <span class="eyebrow">Game</span>
         <div class="row-wrap" style="gap:6px">
@@ -167,6 +311,103 @@ export async function renderCompare(root, ctx) {
       </div>`;
   };
 
+  const goalsHtml = (g) => {
+    const rows = goalRows(goals, g.a);
+    if (rows.length === 0) return '';
+    return `
+      <div class="cmp-goals-box">
+        <div class="cmp-block-title">${icon('target', 13)}<span>Goals · Side A</span></div>
+        <div class="goal-grid">
+          ${rows.map((r) => {
+            const badge = !r.hasValue
+              ? `<span class="badge">N/A</span>`
+              : r.hit
+                ? `<span class="badge badge-ok">${icon('check', 10)} Hit</span>`
+                : `<span class="badge badge-warn">In progress</span>`;
+            return `
+              <div class="goal-row">
+                <div class="row-between">
+                  <span style="font-size:12px;font-weight:600">${esc(r.label)} ${badge}</span>
+                  <span class="mono" style="font-size:11.5px;color:var(--text-secondary)"><strong style="color:${r.hit ? 'var(--ok)' : 'var(--accent)'};font-size:13px">${esc(r.actualText)}</strong> / ${esc(fmtMetric(r.key === 'winRate' ? 'winRate' : r.key === 'kd' ? 'kd' : r.key === 'kills' ? 'kills' : 'deaths', r.target))}</span>
+                </div>
+                <div class="bar-track"><div class="bar-fill ${r.hit ? '' : 'volt'}" style="width:${r.pct}%;${r.hit ? 'background:linear-gradient(90deg, var(--accent), var(--ok))' : ''}"></div></div>
+              </div>`;
+          }).join('')}
+        </div>
+      </div>`;
+  };
+
+  const streaksRecordsHtml = (g) => {
+    const sa = g.streakA || {};
+    const sb = g.streakB || {};
+    const rec = g.records || {};
+    const chips = [];
+    if (rec.mostKills !== null && rec.mostKills !== undefined) chips.push(`<span class="cmp-record-chip">Most kills <strong>${rec.mostKills}</strong>${rec.mostKillsWhen ? `<small>${esc(rec.mostKillsWhen)}</small>` : ''}</span>`);
+    if (rec.bestKd !== null && rec.bestKd !== undefined) chips.push(`<span class="cmp-record-chip">Best K/D <strong>${Number(rec.bestKd).toFixed(2)}</strong>${rec.bestKdWhen ? `<small>${esc(rec.bestKdWhen)}</small>` : ''}</span>`);
+    if (rec.bestPlacement !== null && rec.bestPlacement !== undefined) chips.push(`<span class="cmp-record-chip">Best placement <strong>#${rec.bestPlacement}</strong>${rec.bestPlacementWhen ? `<small>${esc(rec.bestPlacementWhen)}</small>` : ''}</span>`);
+    if (rec.mostDamage !== null && rec.mostDamage !== undefined) chips.push(`<span class="cmp-record-chip">Highest damage <strong>${Number(rec.mostDamage).toLocaleString('en-US')}</strong>${rec.mostDamageWhen ? `<small>${esc(rec.mostDamageWhen)}</small>` : ''}</span>`);
+    if (rec.longestWinStreak > 0) chips.push(`<span class="cmp-record-chip">Longest win streak <strong>${rec.longestWinStreak}</strong></span>`);
+
+    const streakLine = (dotClass, label, s) => `
+      <div class="cmp-streak-row">
+        <i class="dot ${dotClass}"></i><strong style="color:var(--text-primary)">${label}</strong>
+        <span class="cmp-streak-badge ${s.currentType === 'W' ? 'w' : s.currentType === 'L' ? 'l' : ''}">${esc(streakText(s))}</span>
+        <span>current</span>
+        <span style="color:var(--text-muted)">· best win streak ${s.bestWinStreak || 0} · best loss streak ${s.bestLossStreak || 0}</span>
+      </div>`;
+
+    return `
+      <div class="cmp-insights-grid">
+        <div class="cmp-insight">
+          <div class="cmp-block-title">Streaks</div>
+          ${streakLine('a', 'A', sa)}
+          ${streakLine('b', 'B', sb)}
+        </div>
+        <div class="cmp-insight">
+          <div class="cmp-block-title">All-time records · this game</div>
+          ${chips.length
+            ? `<div class="cmp-records">${chips.join('')}</div>`
+            : `<div class="cmp-hint">No recorded values yet for this game.</div>`}
+        </div>
+      </div>`;
+  };
+
+  const breakdownHtml = (g) => {
+    const rows = g.breakdown || [];
+    if (rows.length === 0) return '';
+    return `
+      <div class="cmp-breakdown">
+        <div class="cmp-block-title">Map &amp; agent breakdown</div>
+        <div class="table-wrap">
+          <table class="data-table cmp-bd-table">
+            <thead>
+              <tr><th>Map / Agent</th><th>A games</th><th>A win rate</th><th>A K/D</th><th>A kills</th><th>B games</th><th>B win rate</th><th>B K/D</th><th>B kills</th></tr>
+            </thead>
+            <tbody>
+              ${rows.map((r) => `
+                <tr>
+                  <td><span class="cmp-bd-dim">${r.dimension === 'map' ? 'Map' : 'Agent'}</span>${esc(r.name)}</td>
+                  <td class="mono">${r.a?.matches ?? 0}</td>
+                  <td class="mono ${r.a?.winRate === null || r.a?.winRate === undefined ? 'muted' : ''}">${esc(fmtMetric('winRate', r.a?.winRate))}</td>
+                  <td class="mono">${esc(fmtMetric('kd', r.a?.kd))}</td>
+                  <td class="mono">${esc(fmtMetric('kills', r.a?.kills))}</td>
+                  <td class="mono">${r.b?.matches ?? 0}</td>
+                  <td class="mono ${r.b?.winRate === null || r.b?.winRate === undefined ? 'muted' : ''}">${esc(fmtMetric('winRate', r.b?.winRate))}</td>
+                  <td class="mono">${esc(fmtMetric('kd', r.b?.kd))}</td>
+                  <td class="mono">${esc(fmtMetric('kills', r.b?.kills))}</td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>`;
+  };
+
+  const hasTrendData = (g, metric) => {
+    const series = g.trend?.metrics?.[metric];
+    if (!series) return false;
+    return [...(series.a || []), ...(series.b || [])].some((v) => v !== null && v !== undefined);
+  };
+
   const gameHtml = (g, idx) => {
     const meta = GAME_META[g.game] || { name: g.game, icon: 'target' };
     const deltas = g.deltas || [];
@@ -174,8 +415,7 @@ export async function renderCompare(root, ctx) {
     const aWins = deltas.filter((d) => d.better === 'a').length;
     const bWins = deltas.filter((d) => d.better === 'b').length;
     const rows = METRICS.map((m) => metricRowHtml(m, byKey[m.key] || { key: m.key, a: null, b: null, delta: null, better: 'na' })).join('');
-    const trend = g.trend || { labels: [], a: [], b: [] };
-    const hasTrend = [...(trend.a || []), ...(trend.b || [])].some((v) => v !== null && v !== undefined);
+    const trendAvailable = hasTrendData(g, trendMetric);
     return `
       <section class="card cmp-game" data-game-card="${esc(g.game)}">
         <div class="cmp-game-head">
@@ -191,6 +431,7 @@ export async function renderCompare(root, ctx) {
             <span class="cmp-tally-pill b">B ${bWins}</span>
           </div>
         </div>
+        ${goalsHtml(g)}
         <div class="cmp-table">
           <div class="cmp-row cmp-row-head">
             <div class="cmp-metric">Metric</div>
@@ -200,25 +441,38 @@ export async function renderCompare(root, ctx) {
           </div>
           ${rows}
         </div>
-        ${hasTrend ? `
-          <div class="cmp-chart">
-            <div class="cmp-chart-title">
-              <span>Kills per match · last 12</span>
-              <span class="cmp-legend"><i class="dot a"></i>A <i class="dot b"></i>B</span>
+        ${streaksRecordsHtml(g)}
+        <div class="cmp-chart">
+          <div class="cmp-chart-title">
+            <span>Trend lines · ${trendMetric === 'kills' ? 'Kills' : TREND_METRICS.find(([k]) => k === trendMetric)?.[1] || trendMetric} per match · last 12</span>
+            <div class="cmp-trend-tabs">
+              ${TREND_METRICS.map(([k, label]) => `<button type="button" class="tracker-tab ${trendMetric === k ? 'active' : ''}" data-trend-metric="${k}">${esc(label)}</button>`).join('')}
             </div>
-            <canvas class="cmp-trend" data-trend="${idx}"></canvas>
-          </div>` : ''}
+          </div>
+          ${trendAvailable
+            ? `<canvas class="cmp-trend" data-trend="${idx}"></canvas>`
+            : `<div class="cmp-hint" style="padding:14px 0">No values for this metric in these selections.</div>`}
+          <div class="cmp-legend" style="justify-content:flex-end"><i class="dot a"></i>A <i class="dot b"></i>B ${trendMetric === 'placement' ? '· lower is better' : ''}</div>
+        </div>
+        ${breakdownHtml(g)}
       </section>`;
   };
 
   const resultsHtml = () => {
-    if (!result) return `<div class="card"><div class="tracker-empty">${icon('refresh', 18)}<div class="tracker-empty-title">Comparing…</div></div></div>`;
+    if (!result) {
+      const hint = mode === 'sessions' && (!sessionA || !sessionB)
+        ? 'Pick two sessions to compare.'
+        : mode === 'matches' && (!matchA || !matchB)
+          ? 'Pick two matches to compare.'
+          : '';
+      return `<div class="card"><div class="tracker-empty">${icon('compare', 18)}<div class="tracker-empty-title">${esc(hint || 'Comparing…')}</div></div></div>`;
+    }
     const games = result.games || [];
     if (games.length === 0) {
       return `<div class="card">${emptyState({
         iconName: 'compare',
         title: 'No tracked matches in these two selections',
-        desc: 'Pick other sessions, a wider time period or another game. Auto Tracking saves one match record for every finished match.',
+        desc: 'Pick other sessions, matches or a wider time range, or select another game. Auto Tracking saves one match record for every finished match.',
         actionHtml: `<button class="btn btn-sm btn-primary" id="cmp-empty-tracker" type="button">${icon('radar', 14)}<span>Open Auto Tracking</span></button>`
       })}</div>`;
     }
@@ -256,21 +510,64 @@ export async function renderCompare(root, ctx) {
     if (!holder) return;
     holder.innerHTML = resultsHtml();
     holder.querySelector('#cmp-empty-tracker')?.addEventListener('click', () => ctx.navigate('tracker'));
+    holder.querySelectorAll('[data-trend-metric]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        trendMetric = btn.dataset.trendMetric;
+        paintResults();
+      });
+    });
     holder.querySelectorAll('.cmp-trend').forEach((canvas) => {
       const idx = Number(canvas.dataset.trend);
       const g = result?.games?.[idx];
       if (!g) return;
       const trend = g.trend || {};
+      const series = trend.metrics?.[trendMetric] || { a: [], b: [] };
       const toNums = (arr) => (arr || []).map((v) => (v === null || v === undefined ? NaN : Number(v)));
       const css = getComputedStyle(document.documentElement);
       const accent = css.getPropertyValue('--accent').trim() || '#C8F135';
       const accent2 = css.getPropertyValue('--accent-2').trim() || '#22D3EE';
-      const raw = [...(trend.a || []), ...(trend.b || [])].filter((v) => v !== null && v !== undefined).map(Number);
-      const maxY = raw.length ? Math.max(1, ...raw) * 1.2 : 10;
+      const raw = [...(series.a || []), ...(series.b || [])].filter((v) => v !== null && v !== undefined).map(Number);
+      const maxY = trendMetric === 'winRate'
+        ? 100
+        : (raw.length ? Math.max(1, ...raw) * 1.2 : 10);
       drawLineChart(canvas, [
-        { color: accent, fill: true, dots: true, values: toNums(trend.a) },
-        { color: accent2, fill: false, dots: true, values: toNums(trend.b) }
+        { color: accent, fill: true, dots: true, values: toNums(series.a) },
+        { color: accent2, fill: false, dots: true, values: toNums(series.b) }
       ], { labels: trend.labels || [], maxY });
+    });
+  };
+
+  const openGoalsModal = () => {
+    openModal({
+      title: 'Compare goals',
+      bodyHtml: `
+        <div class="notice-bar">${icon('target', 16)}<span>Targets are checked against Side A on every game card. Set a value to 0 to turn that goal off. Saved on this PC.</span></div>
+        <div class="form-grid-2">
+          <div class="field"><label class="field-label" for="cg-kd">K/D target</label><input class="input mono" id="cg-kd" type="number" min="0" step="0.05" value="${goals.kd}" /></div>
+          <div class="field"><label class="field-label" for="cg-win">Win rate target (%)</label><input class="input mono" id="cg-win" type="number" min="0" max="100" step="1" value="${goals.winRate}" /></div>
+          <div class="field"><label class="field-label" for="cg-kills">Kills per match target</label><input class="input mono" id="cg-kills" type="number" min="0" step="0.5" value="${goals.kills}" /></div>
+          <div class="field"><label class="field-label" for="cg-deaths">Deaths per match target (max)</label><input class="input mono" id="cg-deaths" type="number" min="0" step="0.5" value="${goals.deaths}" /></div>
+        </div>`,
+      footerHtml: `<button class="btn btn-ghost" id="cg-cancel" type="button">Cancel</button><button class="btn btn-primary" id="cg-save" type="button">Save Goals</button>`,
+      onMount: (el, close) => {
+        el.querySelector('#cg-cancel').addEventListener('click', close);
+        el.querySelector('#cg-save').addEventListener('click', () => {
+          const num = (sel, fb) => {
+            const v = Number(el.querySelector(sel).value);
+            return Number.isFinite(v) && v >= 0 ? v : fb;
+          };
+          goals = {
+            kd: num('#cg-kd', 0),
+            winRate: Math.min(100, num('#cg-win', 0)),
+            kills: num('#cg-kills', 0),
+            deaths: num('#cg-deaths', 0)
+          };
+          saveGoals(goals);
+          close();
+          toast('Compare goals saved.', 'ok');
+          paintResults();
+        });
+      }
     });
   };
 
@@ -284,12 +581,9 @@ export async function renderCompare(root, ctx) {
     const holder = root.querySelector('#cmp-controls');
     if (!holder) return;
     holder.innerHTML = controlsHtml();
-    holder.querySelectorAll('[data-side][data-type]').forEach((btn) => {
+    holder.querySelectorAll('[data-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const which = btn.dataset.side;
-        const side = which === 'a' ? sideA : sideB;
-        side.type = btn.dataset.type;
-        if (side.type === 'session' && !side.sessionId) side.sessionId = sessions[0]?.id || '';
+        mode = btn.dataset.mode;
         paintControls();
         runCompare();
       });
@@ -297,14 +591,19 @@ export async function renderCompare(root, ctx) {
     holder.querySelectorAll('select[data-side]').forEach((sel) => {
       sel.addEventListener('change', () => {
         const which = sel.dataset.side;
-        const side = which === 'a' ? sideA : sideB;
-        if (sel.dataset.role === 'session') side.sessionId = sel.value;
-        else side.preset = sel.value;
+        const role = sel.dataset.role;
+        if (role === 'session') { if (which === 'a') sessionA = sel.value; else sessionB = sel.value; }
+        else if (role === 'match') { if (which === 'a') matchA = sel.value; else matchB = sel.value; }
+        else {
+          if (which === 'a') periodA = sel.value; else periodB = sel.value;
+          if (which === 'a' && periodA !== 'last10' && periodB === 'prev10') periodB = '30d';
+          if (which === 'a' && !['7d', '30d', '90d'].includes(periodA) && periodB === 'prev') periodB = '30d';
+        }
         paintControls();
         runCompare();
       });
     });
-    holder.querySelectorAll('[data-game]').forEach((btn) => {
+    holder.querySelectorAll('#cmp-controls [data-game]').forEach((btn) => {
       btn.addEventListener('click', () => {
         game = btn.dataset.game;
         paintControls();
@@ -312,15 +611,31 @@ export async function renderCompare(root, ctx) {
       });
     });
     holder.querySelector('#cmp-swap')?.addEventListener('click', () => {
-      const tmp = sideA;
-      sideA = sideB;
-      sideB = tmp;
-      if (sideB.type === 'period' && sideB.preset === 'prev' && !(sideA.type === 'period' && ['7d', '30d', '90d'].includes(sideA.preset))) {
-        sideB.preset = '30d';
+      if (mode === 'sessions') { const t = sessionA; sessionA = sessionB; sessionB = t; }
+      else if (mode === 'matches') { const t = matchA; matchA = matchB; matchB = t; }
+      else {
+        [periodA, periodB] = [periodB, periodA];
+        if (periodB === 'prev10' && periodA !== 'last10') periodB = '30d';
+        if (periodB === 'prev' && !['7d', '30d', '90d'].includes(periodA)) periodB = '30d';
       }
       paintControls();
       runCompare();
     });
+    holder.querySelector('#cmp-quick-last10')?.addEventListener('click', () => {
+      mode = 'periods';
+      periodA = 'last10';
+      periodB = 'prev10';
+      paintControls();
+      runCompare();
+    });
+    holder.querySelector('#cmp-quick-all30')?.addEventListener('click', () => {
+      mode = 'periods';
+      periodA = 'all';
+      periodB = '30d';
+      paintControls();
+      runCompare();
+    });
+    holder.querySelector('#cmp-edit-goals')?.addEventListener('click', openGoalsModal);
   };
 
   if ((overview?.totalTracked || 0) === 0) {
@@ -330,7 +645,7 @@ export async function renderCompare(root, ctx) {
           ${emptyState({
             iconName: 'compare',
             title: 'Nothing to compare yet',
-            desc: 'Auto Tracking saves one record for every finished match. Play a tracked game, then compare sessions or time periods here — K/D, kills, deaths, damage, placement and win rate are matched per game.',
+            desc: 'Auto Tracking saves one record for every finished match. Play a tracked game, then compare whole sessions, single matches or time ranges here — K/D, kills, deaths, damage, placement and win rate are matched per game.',
             actionHtml: `<div class="row-wrap" style="justify-content:center">
               <button class="btn btn-primary btn-sm" id="cmp-go-tracker" type="button">${icon('radar', 14)}<span>Open Auto Tracking</span></button>
               <button class="btn btn-sm" id="cmp-go-customize" type="button">${icon('palette', 14)}<span>Customize</span></button>
@@ -346,10 +661,9 @@ export async function renderCompare(root, ctx) {
   paintControls();
   await runCompare();
 
-  const onResize = () => paintResults();
-  window.addEventListener('resize', onResize);
+  window.addEventListener('resize', paintResults);
   return () => {
     disposed = true;
-    window.removeEventListener('resize', onResize);
+    window.removeEventListener('resize', paintResults);
   };
 }
