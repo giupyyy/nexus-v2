@@ -751,8 +751,15 @@ export async function renderTracker(root, ctx) {
         el.querySelector('#dm-yes')?.addEventListener('click', async () => {
           close();
           try {
-            await invoke('tracking:deleteMatch', { id: m.id });
-            toast('Tracked match deleted.', 'ok');
+            const res = await invoke('tracking:deleteMatch', { id: m.id });
+            toast('Tracked match deleted.', 'ok', res?.undoId ? {
+              label: 'Undo',
+              onClick: async () => {
+                const r = await invoke('data:restoreDeleted', { id: res.undoId });
+                toast(r?.message || (r?.ok ? 'Tracked match restored.' : 'Could not restore match.'), r?.ok ? 'ok' : 'error');
+                await refreshAll();
+              }
+            } : null);
             await refreshAll();
           } catch (err) {
             toast(err.message, 'error');

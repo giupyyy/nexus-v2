@@ -23,6 +23,7 @@ public sealed class AppHost : IDisposable
     private readonly ClipLibraryService _clips;
     private readonly CustomizationService _customization;
     private readonly AutoTrackingService _tracking;
+    private readonly DataSafetyService _dataSafety;
 
     private WinForms.NotifyIcon? _tray;
     private WinForms.ContextMenuStrip? _trayMenu;
@@ -44,11 +45,26 @@ public sealed class AppHost : IDisposable
     public ClipLibraryService Clips => _clips;
     public CustomizationService Customization => _customization;
     public AutoTrackingService Tracking => _tracking;
+    public DataSafetyService DataSafety => _dataSafety;
     public bool IsQuitting => _quitting;
 
     public AppHost()
     {
-        _db = new DatabaseService();
+        DatabaseService db;
+        try
+        {
+            db = new DatabaseService();
+        }
+        catch (Exception ex)
+        {
+            CrashLogger.Log("Database startup", ex);
+            if (!DatabaseService.TryRecoverCorruptDatabase(DatabaseService.DefaultDataDirectory, out var recoveryMessage))
+                throw;
+            CrashLogger.LogMessage("Database recovery", recoveryMessage);
+            db = new DatabaseService();
+        }
+        _db = db;
+        _dataSafety = new DataSafetyService(_db);
         _settings = new SettingsService(_db);
         _tournaments = new TournamentService(_db);
         _watcher = new ReplayWatcherService(_db, _settings, _tournaments);
@@ -65,6 +81,9 @@ public sealed class AppHost : IDisposable
         StartupService.Apply(_settings.Current.StartWithWindows, _settings.Current.StartHidden);
         _tracking.Start();
         _activeGame = _tracking.CurrentOverview.ActiveGame;
+
+        // Automatic data safety: one backup per day (first start of the day), newest 7 kept.
+        _ = Task.Run(() => _dataSafety.EnsureAutoBackup());
 
         // Clips are opt-in: only scan when the user has explicitly enabled them with a folder.
         if (_settings.Current.ClipsEnabled && _settings.HasValidClipFolders())

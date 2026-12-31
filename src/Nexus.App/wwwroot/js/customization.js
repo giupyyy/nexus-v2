@@ -99,7 +99,7 @@ export const DEFAULT_CUSTOMIZATION = {
   backgroundBlur: 0,
   adaptiveBackground: true,
   sidebarCollapsed: false,
-  sidebarOrder: ['dashboard', 'tracker', 'sessions', 'compare', 'tournaments', 'matches', 'customization', 'monitor', 'clips', 'settings'],
+  sidebarOrder: ['dashboard', 'tracker', 'sessions', 'compare', 'tournaments', 'matches', 'customization', 'monitor', 'clips', 'data', 'settings'],
   hiddenNav: [],
   dashboardWidgets: [
     { id: 'hero', visible: true, span: 2, order: 0 },

@@ -305,6 +305,7 @@ public partial class MainWindow : Window
                 _tracking,
                 _clips,
                 _monitor,
+                _host.DataSafety,
                 json => Dispatcher.BeginInvoke(() =>
                 {
                     try { WebView.CoreWebView2?.PostWebMessageAsJson(json); }
@@ -336,6 +337,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            CrashLogger.Log("WebView startup", ex);
             ShowFallback($"Failed to initialize NEXUS UI:\n{ex.Message}\n\nMake sure Microsoft Edge WebView2 Runtime is installed.");
         }
     }

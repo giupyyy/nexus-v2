@@ -228,7 +228,7 @@ public sealed class AutoTrackingService : IDisposable
                             Directory.Delete(stopped.ArchivePath);
                     }
                     catch { }
-                    _db.DeleteSession(stopped.Id);
+                    _db.DeleteSession(stopped.Id, recordUndo: false);
                 }
             }
             catch { }

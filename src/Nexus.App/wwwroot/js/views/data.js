@@ -1,0 +1,251 @@
+import { invoke } from '../bridge.js';
+import { icon } from '../icons.js';
+import { esc, toast, openModal, fmtDateTime, fmtRelative, fmtBytes } from '../ui.js';
+
+const KIND_LABELS = { session: 'Session', match: 'Match', tournament: 'Tournament', tracked_match: 'Tracked match' };
+const BACKUP_KIND_LABELS = { auto: 'Automatic', manual: 'Manual', safety: 'Safety (before restore)', backup: 'Backup' };
+
+export async function renderData(root, ctx) {
+  let data = null;
+  let repairResult = null;
+
+  const load = async () => {
+    try {
+      data = await invoke('data:diagnostics');
+    } catch (err) {
+      root.innerHTML = `<div class="notice-bar warn">${icon('info', 16)}<span>Could not load data diagnostics: ${esc(err.message)}</span></div>`;
+      return;
+    }
+    render();
+  };
+
+  const confirmRestore = (backup) => {
+    openModal({
+      title: 'Restore this backup?',
+      bodyHtml: `
+        <div class="notice-bar warn">
+          ${icon('shield', 16)}
+          <span>This replaces all current NEXUS data with the chosen backup. Your current database is saved first as a safety backup, so nothing is lost.</span>
+        </div>
+        <div class="data-row">
+          <div>
+            <div class="data-row-title">${esc(backup.name)}</div>
+            <div class="data-row-sub">${esc(backup.createdAtUtc ? fmtDateTime(backup.createdAtUtc) : 'Imported file')}${backup.sizeBytes ? ` · ${fmtBytes(backup.sizeBytes)}` : ''}</div>
+          </div>
+        </div>`,
+      footerHtml: `<button class="btn btn-ghost" id="dr-cancel" type="button">Cancel</button><button class="btn btn-danger" id="dr-confirm" type="button">${icon('rotate', 14)}<span>Restore Backup</span></button>`,
+      onMount: (el, close) => {
+        el.querySelector('#dr-cancel').addEventListener('click', close);
+        el.querySelector('#dr-confirm').addEventListener('click', async () => {
+          try {
+            const r = await invoke('data:restoreBackup', { path: backup.path });
+            close();
+            toast(r?.message || 'Database restored.', 'ok');
+            repairResult = null;
+            await ctx.refreshShellStatus();
+            await load();
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+        });
+      }
+    });
+  };
+
+  const render = () => {
+    if (!data) return;
+    const d = data.database || {};
+    const backups = data.backups || [];
+    const deleted = data.deleted || [];
+    const crash = data.crashLog || {};
+    const autoCount = backups.filter((b) => b.kind === 'auto').length;
+
+    root.innerHTML = `
+      <div class="stack-16 data-page">
+        <div class="notice-bar">
+          ${icon('shield', 16)}
+          <span>Your data stays on this PC. NEXUS keeps automatic backups, lets you undo deletes and can repair its own database. Your original Fortnite replays are never touched.</span>
+        </div>
+
+        <div class="stat-grid-6">
+          <div class="stat-tile"><b>${d.sessions ?? 0}</b><span>Sessions</span></div>
+          <div class="stat-tile"><b>${d.matches ?? 0}</b><span>Matches</span></div>
+          <div class="stat-tile"><b>${d.trackedMatches ?? 0}</b><span>Tracked matches</span></div>
+          <div class="stat-tile"><b>${d.tournaments ?? 0}</b><span>Tournaments</span></div>
+          <div class="stat-tile"><b>${fmtBytes((d.databaseBytes ?? 0) + (d.walBytes ?? 0))}</b><span>Database size</span></div>
+          <div class="stat-tile"><b>${autoCount}/${data.autoBackupKeep ?? 7}</b><span>Auto backups kept</span></div>
+        </div>
+
+        <div class="grid-12 settings-grid">
+          <div class="col-span-7 stack-16">
+            <!-- Automatic backups -->
+            <section class="card stack-12">
+              <div class="card-header" style="margin-bottom:4px">
+                <div>
+                  <div class="card-title">${icon('hardDrive', 15)}<span>Automatic &amp; Manual Backups</span></div>
+                  <div class="card-sub">One automatic backup is made per day on first start. NEXUS keeps the newest ${data.autoBackupKeep ?? 7} automatic backups. Manual and safety backups stay until you delete them.</div>
+                </div>
+                <span class="badge ${autoCount > 0 ? 'badge-ok' : ''}">${autoCount} automatic</span>
+              </div>
+              <div class="row-wrap">
+                <button class="btn btn-sm btn-primary" id="data-backup-now" type="button">${icon('download', 14)}<span>Back Up Now</span></button>
+                <button class="btn btn-sm" id="data-export" type="button">${icon('external', 14)}<span>Export Backup (.db)…</span></button>
+                <button class="btn btn-sm" id="data-import" type="button">${icon('upload', 14)}<span>Import Backup (.db)…</span></button>
+              </div>
+              ${backups.length === 0
+                ? `<div class="mini-empty">${icon('hardDrive', 15)}<span>No backups yet. NEXUS creates the first automatic backup on the next start, or press “Back Up Now”.</span></div>`
+                : `<div class="data-list">
+                    ${backups.map((b) => `
+                      <div class="data-row">
+                        <div class="data-row-main">
+                          <div class="data-row-title">${esc(b.name)} <span class="badge ${b.kind === 'auto' ? 'badge-ok' : b.kind === 'safety' ? 'badge-warn' : ''}">${esc(BACKUP_KIND_LABELS[b.kind] || 'Backup')}</span></div>
+                          <div class="data-row-sub">${esc(fmtDateTime(b.createdAtUtc))} · ${fmtBytes(b.sizeBytes)}</div>
+                        </div>
+                        <button class="btn btn-sm data-restore-backup" data-path="${esc(b.path)}" type="button">${icon('rotate', 13)}<span>Restore</span></button>
+                      </div>`).join('')}
+                  </div>`}
+            </section>
+
+            <!-- Undo delete -->
+            <section class="card stack-12">
+              <div class="card-header" style="margin-bottom:4px">
+                <div>
+                  <div class="card-title">${icon('rotate', 15)}<span>Recently Deleted — Undo</span></div>
+                  <div class="card-sub">Deleting a session, match, tournament or tracked match keeps a copy here. Restore it at any time. Original replay files are never deleted.</div>
+                </div>
+                <span class="badge">${deleted.length}</span>
+              </div>
+              ${deleted.length === 0
+                ? `<div class="mini-empty">${icon('trash', 15)}<span>Nothing deleted recently. Deleted items appear here so you can undo a delete even after restarting NEXUS.</span></div>`
+                : `<div class="data-list">
+                    ${deleted.map((it) => `
+                      <div class="data-row">
+                        <div class="data-row-main">
+                          <div class="data-row-title">${esc(it.label || 'Deleted item')} <span class="badge">${esc(KIND_LABELS[it.kind] || it.kind)}</span></div>
+                          <div class="data-row-sub">Deleted ${esc(fmtRelative(it.deletedAtUtc))} · ${esc(fmtDateTime(it.deletedAtUtc))}</div>
+                        </div>
+                        <button class="btn btn-sm data-restore-deleted" data-id="${esc(it.id)}" type="button">${icon('rotate', 13)}<span>Restore</span></button>
+                      </div>`).join('')}
+                  </div>`}
+            </section>
+          </div>
+
+          <div class="col-span-5 stack-16">
+            <!-- Database health & repair -->
+            <section class="card stack-12">
+              <div class="card-header" style="margin-bottom:4px">
+                <div>
+                  <div class="card-title">${icon('shield', 15)}<span>Database Health &amp; Repair</span></div>
+                  <div class="card-sub">Checks integrity, foreign keys and broken links, then rebuilds indexes and compacts the file.</div>
+                </div>
+                <span class="badge ${d.integrityOk ? 'badge-ok' : 'badge-warn'}">${d.integrityOk ? 'Integrity OK' : 'Needs attention'}</span>
+              </div>
+              <div class="mono" style="font-size:11.5px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(data.databasePath)}">${esc(data.databasePath)}</div>
+              <div class="data-row-sub">
+                Integrity: ${esc(d.integrityText || '—')} · Foreign key issues: ${d.foreignKeyIssues ?? 0} · Deleted items: ${d.deletedItems ?? 0}
+              </div>
+              ${repairResult ? `
+                <div class="notice-bar ${repairResult.ok ? '' : 'warn'}">
+                  ${icon(repairResult.ok ? 'check' : 'info', 16)}
+                  <div>
+                    <div><strong>${esc(repairResult.summary || '')}</strong></div>
+                    ${(repairResult.actions || []).length ? `<div style="font-size:11.5px;color:var(--text-muted);margin-top:4px">${(repairResult.actions || []).map((a) => esc(a)).join(' · ')}</div>` : ''}
+                  </div>
+                </div>` : ''}
+              <div class="row-wrap">
+                <button class="btn btn-sm btn-primary" id="data-repair" type="button">${icon('refresh', 14)}<span>Repair Database</span></button>
+                <button class="btn btn-sm" id="data-recheck" type="button">${icon('check', 14)}<span>Check Again</span></button>
+                <button class="btn btn-sm" id="data-open-folder" type="button">${icon('folder', 14)}<span>Open Data Folder</span></button>
+              </div>
+              <div class="mono" style="font-size:11px;color:var(--text-muted)">Backups folder: ${esc(data.backupDirectory || '')}</div>
+            </section>
+
+            <!-- Crash log -->
+            <section class="card stack-12">
+              <div class="card-header" style="margin-bottom:4px">
+                <div>
+                  <div class="card-title">${icon('info', 15)}<span>Crash Log</span></div>
+                  <div class="card-sub">Unexpected errors and startup recovery notes are written here automatically.</div>
+                </div>
+                <span class="badge">${fmtBytes(crash.sizeBytes ?? 0)}</span>
+              </div>
+              <div class="mono" style="font-size:11px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(crash.path || '')}">${esc(crash.path || '')}</div>
+              ${crash.text
+                ? `<pre class="crash-log-box">${esc(crash.text)}</pre>`
+                : `<div class="mini-empty">${icon('check', 15)}<span>No errors have been logged. Everything is running cleanly.</span></div>`}
+              <div class="row-wrap">
+                <button class="btn btn-sm" id="data-open-logs" type="button">${icon('folder', 14)}<span>Open Logs Folder</span></button>
+                <button class="btn btn-sm btn-ghost" id="data-clear-crash" type="button" ${crash.sizeBytes ? '' : 'disabled'}>${icon('trash', 14)}<span>Clear Log</span></button>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    `;
+
+    root.querySelector('#data-backup-now')?.addEventListener('click', async () => {
+      try {
+        const b = await invoke('data:createBackup');
+        toast(`Backup created: ${b.name}`, 'ok');
+        await load();
+      } catch (err) { toast(err.message, 'error'); }
+    });
+
+    root.querySelector('#data-export')?.addEventListener('click', async () => {
+      try {
+        const r = await invoke('data:exportBackup');
+        if (r.ok) toast(`Backup exported to ${r.path}`, 'ok');
+      } catch (err) { toast(err.message, 'error'); }
+    });
+
+    root.querySelector('#data-import')?.addEventListener('click', async () => {
+      try {
+        const r = await invoke('data:pickBackupFile');
+        if (!r || r.cancelled) return;
+        if (!r.valid) { toast(`Cannot import this file: ${r.message}`, 'error'); return; }
+        const name = String(r.path || '').split(/[\\/]/).pop() || 'Backup file';
+        confirmRestore({ name, path: r.path, createdAtUtc: r.backup?.createdAtUtc, sizeBytes: r.backup?.sizeBytes });
+      } catch (err) { toast(err.message, 'error'); }
+    });
+
+    root.querySelectorAll('.data-restore-backup').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const b = backups.find((x) => x.path === btn.dataset.path);
+        if (b) confirmRestore(b);
+      });
+    });
+
+    root.querySelectorAll('.data-restore-deleted').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          const r = await invoke('data:restoreDeleted', { id: btn.dataset.id });
+          toast(r?.message || (r?.ok ? 'Item restored.' : 'Could not restore item.'), r?.ok ? 'ok' : 'error');
+          await ctx.refreshShellStatus();
+          await load();
+        } catch (err) { toast(err.message, 'error'); }
+      });
+    });
+
+    root.querySelector('#data-repair')?.addEventListener('click', async () => {
+      try {
+        repairResult = await invoke('data:repair');
+        toast(repairResult?.summary || 'Repair finished.', repairResult?.ok ? 'ok' : 'warn');
+        await ctx.refreshShellStatus();
+        await load();
+      } catch (err) { toast(err.message, 'error'); }
+    });
+
+    root.querySelector('#data-recheck')?.addEventListener('click', () => { repairResult = null; load(); });
+    root.querySelector('#data-open-folder')?.addEventListener('click', () => invoke('data:openFolder', { which: 'data' }));
+    root.querySelector('#data-open-logs')?.addEventListener('click', () => invoke('data:openFolder', { which: 'logs' }));
+    root.querySelector('#data-clear-crash')?.addEventListener('click', async () => {
+      try {
+        await invoke('data:clearCrashLog');
+        toast('Crash log cleared.', 'ok');
+        await load();
+      } catch (err) { toast(err.message, 'error'); }
+    });
+  };
+
+  await load();
+}

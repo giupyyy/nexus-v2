@@ -241,13 +241,16 @@ export async function renderSettings(root, ctx) {
               <div class="card-header" style="margin-bottom:4px">
                 <div>
                   <div class="card-title">${icon('hardDrive', 15)}<span>Local Database &amp; Backups</span></div>
-                  <div class="card-sub">Everything stays on this PC. Copy a backup whenever you want.</div>
+                  <div class="card-sub">Automatic daily backups (7 kept), restore, import/export, undo delete and repair.</div>
                 </div>
               </div>
               <div class="mono" style="font-size:11.5px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(cfg.databasePath)}">${esc(cfg.databasePath)}</div>
               <div class="row-wrap">
                 <button class="btn btn-sm" id="btn-backup" type="button">${icon('download', 14)}<span>Backup Database (.db)</span></button>
                 <button class="btn btn-sm" id="btn-copy-data" type="button">${icon('copy', 14)}<span>Copy Data Path</span></button>
+              </div>
+              <div class="row-wrap">
+                <button class="btn btn-sm btn-primary" id="btn-data-repair" type="button">${icon('shield', 14)}<span>Backups, Import &amp; Repair</span></button>
               </div>
             </section>
 
@@ -351,6 +354,7 @@ export async function renderSettings(root, ctx) {
       await invoke('clipboard:copy', { text: cfg.dataDirectory });
       toast('Data folder path copied to clipboard.', 'ok');
     });
+    root.querySelector('#btn-data-repair').addEventListener('click', () => ctx.navigate('data'));
     root.querySelector('#btn-customize').addEventListener('click', () => ctx.navigate('customization'));
 
     root.querySelector('#save-settings').addEventListener('click', async () => {

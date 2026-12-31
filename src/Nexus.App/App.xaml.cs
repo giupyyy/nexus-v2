@@ -1,5 +1,6 @@
 using System.Threading;
 using System.Windows;
+using Nexus.App.Services;
 using Nexus.App.Services.Tracking;
 
 namespace Nexus.App;
@@ -48,6 +49,29 @@ public partial class App : Application
 
         base.OnStartup(e);
 
+        // Crash log: every unexpected error is written to the local crash log (Data & Repair).
+        DispatcherUnhandledException += (_, args) =>
+        {
+            CrashLogger.Log("UI exception", args.Exception);
+            args.Handled = true;
+            try
+            {
+                MessageBox.Show(
+                    "NEXUS hit an unexpected error. It was written to the crash log (Data & Repair → Crash log).\n\n" + args.Exception.Message,
+                    "NEXUS", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            catch { }
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            if (args.ExceptionObject is Exception ex) CrashLogger.Log("Unhandled exception", ex);
+        };
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            CrashLogger.Log("Background task exception", args.Exception);
+            args.SetObserved();
+        };
+
         _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
         _ = Task.Run(() =>
         {
@@ -62,8 +86,23 @@ public partial class App : Application
         });
 
         // The tray host owns tracking and stays alive without a window (ShutdownMode=OnExplicitShutdown).
-        _host = new AppHost();
-        _host.Start(startHidden);
+        try
+        {
+            _host = new AppHost();
+            _host.Start(startHidden);
+        }
+        catch (Exception ex)
+        {
+            CrashLogger.Log("Startup", ex);
+            try
+            {
+                MessageBox.Show(
+                    "NEXUS could not start:\n\n" + ex.Message + "\n\nDetails were written to the crash log: " + CrashLogger.LogFilePath,
+                    "NEXUS", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            catch { }
+            Shutdown(1);
+        }
     }
 
     protected override void OnExit(ExitEventArgs e)

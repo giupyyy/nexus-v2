@@ -203,9 +203,16 @@ export async function renderTournaments(root, ctx, options = {}) {
       onMount: (el, close) => {
         el.querySelector('#td-no').addEventListener('click', close);
         el.querySelector('#td-yes').addEventListener('click', async () => {
-          await invoke('tournaments:delete', { id: selected.id });
+          const res = await invoke('tournaments:delete', { id: selected.id });
           close();
-          toast('Tournament deleted.', 'ok');
+          toast('Tournament deleted.', 'ok', res?.undoId ? {
+            label: 'Undo',
+            onClick: async () => {
+              const r = await invoke('data:restoreDeleted', { id: res.undoId });
+              toast(r?.message || (r?.ok ? 'Tournament restored.' : 'Could not restore tournament.'), r?.ok ? 'ok' : 'error');
+              ctx.navigate('tournaments', r?.ok ? { selectedId: selected.id } : {});
+            }
+          } : null);
           ctx.navigate('tournaments');
         });
       }

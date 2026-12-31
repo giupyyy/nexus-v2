@@ -12,6 +12,7 @@ import { renderClips, openClipPlayerModal } from './views/clips.js';
 import { renderMonitor } from './views/monitor.js';
 import { renderCustomization } from './views/customization.js';
 import { renderSettings } from './views/settings.js';
+import { renderData } from './views/data.js';
 import { renderInfo } from './views/info.js';
 
 export const NAV_ITEMS = [
@@ -24,6 +25,7 @@ export const NAV_ITEMS = [
   { id: 'clips', label: 'Clips', icon: 'clips', subtitle: 'Optional read-only Rewind clip library' },
   { id: 'monitor', label: 'System Monitor', icon: 'monitor', subtitle: 'Real-time Windows hardware telemetry' },
   { id: 'customization', label: 'Customization', icon: 'palette', subtitle: 'Themes, colors, layout and widget studio' },
+  { id: 'data', label: 'Data & Repair', icon: 'shield', subtitle: 'Backups, import/export, undo delete, repair and crash log' },
   { id: 'info', label: 'Info', icon: 'info', subtitle: 'About NEXUS and its creator', pinned: true },
   { id: 'settings', label: 'Settings', icon: 'settings', subtitle: 'Profile, paths, optional clips, backups and preferences', locked: true }
 ];
@@ -45,7 +47,7 @@ export const appState = {
 let saveTimer = null;
 
 export function isNavVisible(id) {
-  if (id === 'settings' || id === 'info') return true;
+  if (id === 'settings' || id === 'info' || id === 'data') return true;
   if (id === 'clips' && !appState.clipsEnabled) return false;
   return !appState.customization.hiddenNav.includes(id);
 }
@@ -136,6 +138,7 @@ export function navigate(route, options = {}) {
     monitor: renderMonitor,
     customization: renderCustomization,
     settings: renderSettings,
+    data: renderData,
     info: renderInfo
   };
 

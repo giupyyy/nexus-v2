@@ -29,6 +29,7 @@ public sealed class NexusBridge : IDisposable
     private readonly AutoTrackingService _tracking;
     private readonly ClipLibraryService _clips;
     private readonly SystemMonitorService _monitor;
+    private readonly DataSafetyService _dataSafety;
     private readonly Action<string> _sendEvent;
 
     public static readonly JsonSerializerOptions JsonOpts = new()
@@ -47,6 +48,7 @@ public sealed class NexusBridge : IDisposable
         AutoTrackingService tracking,
         ClipLibraryService clips,
         SystemMonitorService monitor,
+        DataSafetyService dataSafety,
         Action<string> sendEvent)
     {
         _window = window;
@@ -58,6 +60,7 @@ public sealed class NexusBridge : IDisposable
         _tracking = tracking;
         _clips = clips;
         _monitor = monitor;
+        _dataSafety = dataSafety;
         _sendEvent = sendEvent;
 
         _onSnapshot = snap => Emit("system:snapshot", snap);
@@ -198,6 +201,18 @@ public sealed class NexusBridge : IDisposable
                 "settings:get" => GetSettingsBundle(),
                 "settings:save" => SaveSettings(p),
                 "settings:backupDb" => BackupDatabase(),
+
+                // Data safety: backups, import/export, undo, repair, crash log
+                "data:diagnostics" => GetDataDiagnostics(),
+                "data:createBackup" => _dataSafety.CreateBackup("manual"),
+                "data:exportBackup" => BackupDatabase(),
+                "data:pickBackupFile" => PickBackupFile(),
+                "data:restoreBackup" => RestoreBackup(p),
+                "data:repair" => _db.Repair(),
+                "data:listDeleted" => _db.ListDeleted(),
+                "data:restoreDeleted" => RestoreDeleted(GetString(p, "id")),
+                "data:openFolder" => OpenDataFolder(GetStringOrNull(p, "which")),
+                "data:clearCrashLog" => ClearCrashLog(),
                 "dialog:pickFolder" => PickFolder(GetStringOrNull(p, "title")),
                 "dialog:pickFile" => PickFile(GetStringOrNull(p, "title"), GetStringOrNull(p, "filter")),
                 "dialog:pickImage" => PickImage(GetStringOrNull(p, "title")),
@@ -509,11 +524,11 @@ public sealed class NexusBridge : IDisposable
         return _tracking.Store.GetTrackedMatchById(id);
     }
 
-    private bool DeleteTrackedMatch(string id)
+    private object DeleteTrackedMatch(string id)
     {
-        _tracking.Store.DeleteTrackedMatch(id);
+        var undoId = _db.DeleteTrackedMatchWithUndo(id);
         _tracking.RefreshOverview();
-        return true;
+        return new { ok = true, undoId };
     }
 
     private bool ClipsEnabled() => _settings.Current.ClipsEnabled && _settings.HasValidClipFolders();
@@ -690,11 +705,11 @@ public sealed class NexusBridge : IDisposable
         return _db.GetSessionById(id);
     }
 
-    private bool DeleteSession(string id)
+    private object DeleteSession(string id)
     {
         if (_db.GetActiveSession()?.Id == id) _watcher.StopSession();
-        _db.DeleteSession(id);
-        return true;
+        var undoId = _db.DeleteSession(id);
+        return new { ok = true, undoId };
     }
 
     private object ImportReplays(JsonObject? p)
@@ -708,8 +723,14 @@ public sealed class NexusBridge : IDisposable
                 if (!string.IsNullOrWhiteSpace(s)) paths.Add(s);
             }
         }
-        var imported = _watcher.ImportReplays(paths, GetStringOrNull(p, "sessionId"));
-        return new { importedCount = imported.Count, matches = imported };
+        var imported = _watcher.ImportReplays(paths, GetStringOrNull(p, "sessionId"), out var duplicates);
+        return new
+        {
+            importedCount = imported.Count,
+            matches = imported,
+            duplicateCount = duplicates.Count,
+            duplicates
+        };
     }
 
     private List<MatchRecord> GetMatches(string? sessionId, string? tournamentId)
@@ -748,10 +769,10 @@ public sealed class NexusBridge : IDisposable
         return updated;
     }
 
-    private bool DeleteMatch(string id)
+    private object DeleteMatch(string id)
     {
-        _db.DeleteMatch(id);
-        return true;
+        var undoId = _db.DeleteMatch(id);
+        return new { ok = true, undoId };
     }
 
     private object ExportMatchesCsv()
@@ -790,10 +811,10 @@ public sealed class NexusBridge : IDisposable
         return _tournaments.Save(model);
     }
 
-    private bool DeleteTournament(string id)
+    private object DeleteTournament(string id)
     {
-        _tournaments.Delete(id);
-        return true;
+        var undoId = _tournaments.Delete(id);
+        return new { ok = true, undoId };
     }
 
     private object UpdateClip(JsonObject? p)
@@ -883,6 +904,98 @@ public sealed class NexusBridge : IDisposable
                 return (object)new { ok = false, message = ex.Message };
             }
         });
+    }
+
+    private object GetDataDiagnostics()
+    {
+        return new
+        {
+            database = _db.GetDiagnostics(),
+            backups = _dataSafety.ListBackups(),
+            backupDirectory = _dataSafety.BackupDirectory,
+            autoBackupKeep = DataSafetyService.AutoBackupKeep,
+            deleted = _db.ListDeleted(50),
+            dataDirectory = _db.DataDirectory,
+            databasePath = _db.DatabasePath,
+            crashLog = new
+            {
+                path = CrashLogger.LogFilePath,
+                directory = CrashLogger.LogDirectory,
+                sizeBytes = CrashLogger.GetSizeBytes(),
+                text = CrashLogger.ReadTail(200)
+            }
+        };
+    }
+
+    private object PickBackupFile()
+    {
+        return InvokeUi(() =>
+        {
+            var ofd = new OpenFileDialog
+            {
+                Title = "Import NEXUS Backup",
+                Filter = "NEXUS database backup (*.db)|*.db|All files (*.*)|*.*"
+            };
+            if (ofd.ShowDialog(_window) != true) return (object)new { ok = false, cancelled = true };
+            return _dataSafety.InspectBackupFile(ofd.FileName);
+        });
+    }
+
+    private object RestoreBackup(JsonObject? p)
+    {
+        var path = GetString(p, "path");
+        if (string.IsNullOrWhiteSpace(path)) throw new InvalidOperationException("Choose a backup to restore.");
+        if (_db.GetActiveSession() != null)
+        {
+            try { _watcher.StopSession(); } catch { }
+        }
+        var result = _dataSafety.RestoreFromFile(path);
+        try
+        {
+            foreach (var def in GameCatalog.All)
+            {
+                try { _tracking.OnConfigSaved(def.Id); } catch { }
+            }
+            _tracking.RefreshOverview();
+        }
+        catch { }
+        return result;
+    }
+
+    private object RestoreDeleted(string id)
+    {
+        var result = _db.RestoreDeleted(id);
+        if (result.Ok)
+        {
+            try { _tracking.RefreshOverview(); } catch { }
+        }
+        return result;
+    }
+
+    private object OpenDataFolder(string? which)
+    {
+        var dir = which switch
+        {
+            "logs" => CrashLogger.LogDirectory,
+            "backups" => _dataSafety.BackupDirectory,
+            _ => _db.DataDirectory
+        };
+        Directory.CreateDirectory(dir);
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{dir}\"")
+            {
+                UseShellExecute = true
+            });
+        }
+        catch { }
+        return new { ok = true, path = dir };
+    }
+
+    private bool ClearCrashLog()
+    {
+        CrashLogger.Clear();
+        return true;
     }
 
     private object BackupDatabase()

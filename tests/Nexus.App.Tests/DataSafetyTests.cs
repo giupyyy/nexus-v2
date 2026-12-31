@@ -1,0 +1,236 @@
+using System.IO;
+using Nexus.App.Models;
+using Nexus.App.Services;
+using Nexus.App.Services.Tracking;
+using Xunit;
+
+namespace Nexus.App.Tests;
+
+public class DataSafetyTests : IDisposable
+{
+    private readonly string _dir;
+
+    public DataSafetyTests()
+    {
+        _dir = Path.Combine(Path.GetTempPath(), "nexus-data-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_dir);
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_dir, true); } catch { }
+    }
+
+    private static SessionRecord NewSession(string id, string name = "Test Session") => new()
+    {
+        Id = id,
+        Name = name,
+        Mode = "Ranked Solo",
+        StartedAtUtc = DateTime.UtcNow.ToString("O"),
+        Status = "completed",
+        ArchivePath = Path.Combine(Path.GetTempPath(), "nexus-archive-" + id),
+        Notes = "",
+        Game = "fortnite",
+        Source = "manual"
+    };
+
+    private static MatchRecord NewMatch(string id, string sessionId, string label = "Game 1") => new()
+    {
+        Id = id,
+        SessionId = sessionId,
+        GameNumber = 1,
+        Label = label,
+        OriginalFileName = "replay.replay",
+        OriginalFilePath = @"C:\demos\replay.replay",
+        ArchivedFilePath = @"C:\archive\replay.replay",
+        FileHash = "hash-" + id,
+        FileSizeBytes = 1024,
+        RecordedAtUtc = DateTime.UtcNow.ToString("O"),
+        CreatedAtUtc = DateTime.UtcNow.ToString("O"),
+        Mode = "Ranked Solo",
+        Placement = 1,
+        Eliminations = 5,
+        IsEncrypted = false
+    };
+
+    [Fact]
+    public void Auto_Backups_Are_Daily_And_Keep_Seven()
+    {
+        var db = new DatabaseService(_dir);
+        var safety = new DataSafetyService(db);
+        var backupDir = Path.Combine(_dir, "backups");
+        Directory.CreateDirectory(backupDir);
+
+        // Older automatic backups with fixed names (not today's date).
+        for (int day = 1; day <= 8; day++)
+        {
+            var name = $"nexus-auto-202601{day:00}-120000.db";
+            File.Copy(db.DatabasePath, Path.Combine(backupDir, name), overwrite: true);
+        }
+
+        safety.EnsureAutoBackup();
+        var autos = safety.ListBackups().Where(b => b.Kind == "auto").ToList();
+        Assert.Equal(DataSafetyService.AutoBackupKeep, autos.Count);
+        Assert.DoesNotContain(autos, b => b.Name.Contains("20260101"));
+        Assert.DoesNotContain(autos, b => b.Name.Contains("20260102"));
+        Assert.Contains(autos, b => b.Name.StartsWith($"nexus-auto-{DateTime.Now:yyyyMMdd}-"));
+
+        // Starting again on the same day does not create another automatic backup.
+        safety.EnsureAutoBackup();
+        Assert.Equal(DataSafetyService.AutoBackupKeep, safety.ListBackups().Count(b => b.Kind == "auto"));
+    }
+
+    [Fact]
+    public void Delete_Session_Can_Be_Undone_With_Matches_Reattached()
+    {
+        var db = new DatabaseService(_dir);
+        db.InsertSession(NewSession("s1", "Grind Night"));
+        db.InsertMatch(NewMatch("m1", "s1", "Game 1"));
+        db.InsertMatch(NewMatch("m2", "s1", "Game 2"));
+
+        var undoId = db.DeleteSession("s1");
+        Assert.NotNull(undoId);
+        Assert.Null(db.GetSessionById("s1"));
+        Assert.All(db.GetMatches("s1"), m => Assert.True(false, "Matches should be detached after session delete"));
+        var detached = db.GetMatches();
+        Assert.Equal(2, detached.Count);
+        Assert.All(detached, m => Assert.Null(m.SessionId));
+
+        var deleted = db.ListDeleted();
+        Assert.Single(deleted);
+        Assert.Equal("session", deleted[0].Kind);
+        Assert.Equal("Grind Night", deleted[0].Label);
+
+        var restored = db.RestoreDeleted(undoId!);
+        Assert.True(restored.Ok, restored.Message);
+        Assert.NotNull(db.GetSessionById("s1"));
+        var reattached = db.GetMatches("s1");
+        Assert.Equal(2, reattached.Count);
+        Assert.Empty(db.ListDeleted());
+    }
+
+    [Fact]
+    public void Delete_Match_Tournament_And_Tracked_Match_Can_Be_Undone()
+    {
+        var db = new DatabaseService(_dir);
+        var tournaments = new TournamentService(db);
+        var t = tournaments.Save(new TournamentRecord
+        {
+            Name = "Test Cup",
+            Format = "Solo",
+            Region = "EU",
+            EventDate = "2026-01-01",
+            Status = "active",
+            Scoring = new TournamentScoringConfig { PointsPerElimination = 1 }
+        });
+        db.InsertSession(NewSession("s1"));
+        db.UpdateSession(new SessionRecord
+        {
+            Id = "s1", Name = "Test Session", Mode = "Ranked Solo", TournamentId = t.Id,
+            StartedAtUtc = DateTime.UtcNow.ToString("O"), Status = "completed",
+            ArchivePath = Path.Combine(Path.GetTempPath(), "nexus-archive-s1"), Notes = "", Game = "fortnite", Source = "manual"
+        });
+        var match = NewMatch("m1", "s1");
+        match.TournamentId = t.Id;
+        db.InsertMatch(match);
+
+        // Delete + undo a match.
+        var matchUndo = db.DeleteMatch("m1");
+        Assert.NotNull(matchUndo);
+        Assert.Null(db.GetMatchById("m1"));
+        Assert.True(db.RestoreDeleted(matchUndo!).Ok);
+        Assert.NotNull(db.GetMatchById("m1"));
+
+        // Delete + undo a tournament: match and session links come back.
+        var tourUndo = tournaments.Delete(t.Id);
+        Assert.NotNull(tourUndo);
+        Assert.Null(db.GetTournamentById(t.Id));
+        Assert.Null(db.GetMatchById("m1")!.TournamentId);
+        Assert.Null(db.GetSessionById("s1")!.TournamentId);
+        var tourRestored = db.RestoreDeleted(tourUndo!);
+        Assert.True(tourRestored.Ok, tourRestored.Message);
+        Assert.NotNull(db.GetTournamentById(t.Id));
+        Assert.Equal(t.Id, db.GetMatchById("m1")!.TournamentId);
+        Assert.Equal(t.Id, db.GetSessionById("s1")!.TournamentId);
+
+        // Delete + undo a tracked match.
+        var store = new TrackingRepository(db);
+        var tracked = new TrackedMatch
+        {
+            Id = "tm1",
+            Game = "lol",
+            ExternalId = "lol-123",
+            Mode = "CLASSIC",
+            Map = "Summoner's Rift",
+            Agent = "Ahri",
+            Kills = 9,
+            Deaths = 2,
+            Assists = 5,
+            Win = true,
+            DurationSeconds = 1800,
+            StartedAtUtc = DateTime.UtcNow.ToString("O"),
+            Source = "auto",
+            CreatedAtUtc = DateTime.UtcNow.ToString("O")
+        };
+        Assert.True(store.InsertTrackedMatch(tracked));
+        var trackedUndo = db.DeleteTrackedMatchWithUndo("tm1");
+        Assert.NotNull(trackedUndo);
+        Assert.Null(store.GetTrackedMatchById("tm1"));
+        var trackedRestored = db.RestoreDeleted(trackedUndo!);
+        Assert.True(trackedRestored.Ok, trackedRestored.Message);
+        var back = store.GetTrackedMatchById("tm1");
+        Assert.NotNull(back);
+        Assert.Equal(9, back!.Kills);
+        Assert.True(back.Win);
+    }
+
+    [Fact]
+    public void Validate_Backup_Restore_And_Safety_Backup_Work()
+    {
+        var db = new DatabaseService(_dir);
+        db.InsertSession(NewSession("s1", "Before Restore"));
+        var safety = new DataSafetyService(db);
+        var backup = safety.CreateBackup("manual");
+
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db.DatabasePath}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM sessions WHERE id = 's1'";
+            cmd.ExecuteNonQuery();
+        }
+        Assert.Null(db.GetSessionById("s1"));
+
+        Assert.True(DatabaseService.ValidateDatabaseFile(backup.Path).ok);
+        var badFile = Path.Combine(_dir, "not-a-db.db");
+        File.WriteAllText(badFile, "this is not sqlite");
+        Assert.False(DatabaseService.ValidateDatabaseFile(badFile).ok);
+
+        safety.RestoreFromFile(backup.Path);
+        Assert.NotNull(db.GetSessionById("s1"));
+        Assert.Equal("Before Restore", db.GetSessionById("s1")!.Name);
+        // A safety backup of the pre-restore state was created.
+        Assert.Contains(safety.ListBackups(), b => b.Kind == "safety");
+    }
+
+    [Fact]
+    public void Diagnostics_And_Repair_Report_Healthy_Database()
+    {
+        var db = new DatabaseService(_dir);
+        db.InsertSession(NewSession("s1"));
+        db.InsertMatch(NewMatch("m1", "s1"));
+        db.DeleteSession("s1", recordUndo: false);
+
+        var diag = db.GetDiagnostics();
+        Assert.True(diag.IntegrityOk);
+        Assert.Equal(1, diag.Matches);
+        Assert.Equal(0, diag.Sessions);
+
+        var repair = db.Repair();
+        Assert.True(repair.Ok, repair.Summary);
+        Assert.True(repair.IntegrityOkAfter);
+        Assert.Contains(repair.Actions, a => a.Contains("Rebuilt database indexes"));
+        Assert.Contains(repair.Actions, a => a.Contains("VACUUM"));
+        Assert.Equal("ok", db.GetDiagnostics().IntegrityText.ToLowerInvariant());
+    }
+}

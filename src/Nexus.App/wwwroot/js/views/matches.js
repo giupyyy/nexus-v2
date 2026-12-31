@@ -267,9 +267,17 @@ export async function renderMatches(root, ctx, options = {}) {
           onMount: (el, close) => {
             el.querySelector('#md-no').addEventListener('click', close);
             el.querySelector('#md-yes').addEventListener('click', async () => {
-              await invoke('matches:delete', { id: m.id });
+              const res = await invoke('matches:delete', { id: m.id });
               close();
-              toast('Match entry removed.', 'ok');
+              toast('Match entry removed.', 'ok', res?.undoId ? {
+                label: 'Undo',
+                onClick: async () => {
+                  const r = await invoke('data:restoreDeleted', { id: res.undoId });
+                  toast(r?.message || (r?.ok ? 'Match restored.' : 'Could not restore match.'), r?.ok ? 'ok' : 'error');
+                  await ctx.refreshShellStatus();
+                  ctx.navigate('matches', { tab: activeTab, tournamentId: filterTourney, search, sort: sortBy });
+                }
+              } : null);
               await ctx.refreshShellStatus();
               ctx.navigate('matches', { tab: activeTab, tournamentId: filterTourney });
             });

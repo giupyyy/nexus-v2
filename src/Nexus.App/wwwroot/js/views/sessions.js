@@ -233,9 +233,17 @@ export async function renderSessions(root, ctx, options = {}) {
         onMount: (el, close) => {
           el.querySelector('#ds-cancel').addEventListener('click', close);
           el.querySelector('#ds-confirm').addEventListener('click', async () => {
-            await invoke('sessions:delete', { id: detail.session.id });
+            const res = await invoke('sessions:delete', { id: detail.session.id });
             close();
-            toast('Session removed from library.', 'ok');
+            toast('Session removed from library.', 'ok', res?.undoId ? {
+              label: 'Undo',
+              onClick: async () => {
+                const r = await invoke('data:restoreDeleted', { id: res.undoId });
+                toast(r?.message || (r?.ok ? 'Session restored.' : 'Could not restore session.'), r?.ok ? 'ok' : 'error');
+                await ctx.refreshShellStatus();
+                ctx.navigate('sessions', r?.ok ? { selectedId: detail.session.id } : {});
+              }
+            } : null);
             await ctx.refreshShellStatus();
             ctx.navigate('sessions');
           });
@@ -344,7 +352,11 @@ async function openImportReplaysModal(sessions, defaultSessionId, onDone) {
         try {
           const res = await invoke('sessions:importReplays', { filePaths: picked, sessionId });
           close();
-          toast(`Copied ${res.importedCount} replay(s) safely into NEXUS.`, 'ok');
+          if (res.importedCount > 0) toast(`Copied ${res.importedCount} replay(s) safely into NEXUS.`, 'ok');
+          if (res.duplicateCount > 0) {
+            const names = (res.duplicates || []).slice(0, 3).join(', ');
+            toast(`Duplicate warning: skipped ${res.duplicateCount} replay(s) already in NEXUS${names ? ` (${names}${res.duplicateCount > 3 ? ', …' : ''})` : ''}.`, 'warn', { durationMs: 8000 });
+          }
           if (onDone) onDone();
         } catch (err) {
           toast(err.message, 'error');

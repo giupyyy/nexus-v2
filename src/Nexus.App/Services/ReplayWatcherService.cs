@@ -452,7 +452,11 @@ public sealed class ReplayWatcherService : IDisposable
     }
 
     public List<MatchRecord> ImportReplays(List<string> filePaths, string? targetSessionId = null)
+        => ImportReplays(filePaths, targetSessionId, out _);
+
+    public List<MatchRecord> ImportReplays(List<string> filePaths, string? targetSessionId, out List<string> duplicateNames)
     {
+        duplicateNames = new List<string>();
         SessionRecord? session = !string.IsNullOrWhiteSpace(targetSessionId)
             ? _db.GetSessionById(targetSessionId)
             : _activeSession;
@@ -472,7 +476,12 @@ public sealed class ReplayWatcherService : IDisposable
         foreach (var path in ordered)
         {
             var record = ArchiveReplayFile(path, session, out bool wasDuplicate);
-            if (record != null && !wasDuplicate)
+            if (wasDuplicate)
+            {
+                duplicateNames.Add(Path.GetFileName(path));
+                continue;
+            }
+            if (record != null)
             {
                 imported.Add(record);
                 _lastArchivedLabel = record.Label;

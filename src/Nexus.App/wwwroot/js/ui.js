@@ -71,7 +71,7 @@ export function fmtRelative(iso) {
   return fmtDate(iso);
 }
 
-export function toast(message, level = 'info') {
+export function toast(message, level = 'info', action = null) {
   const root = document.getElementById('toast-root');
   if (!root) return;
   const el = document.createElement('div');
@@ -79,13 +79,25 @@ export function toast(message, level = 'info') {
   const iconName = level === 'ok' ? 'check' : level === 'error' ? 'close' : 'info';
   const iconColor = level === 'ok' ? 'var(--ok)' : level === 'warn' ? 'var(--warn)' : level === 'error' ? 'var(--danger)' : 'var(--accent-cyan)';
   el.innerHTML = `<span style="color:${iconColor};display:flex;margin-top:1px">${icon(iconName, 15)}</span><span>${esc(message)}</span>`;
+  if (action && typeof action.onClick === 'function') {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-action';
+    btn.textContent = action.label || 'Undo';
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try { await action.onClick(); } catch (err) { toast(err.message || 'Action failed.', 'error'); }
+      el.remove();
+    });
+    el.appendChild(btn);
+  }
   root.appendChild(el);
   setTimeout(() => {
     el.style.opacity = '0';
     el.style.transform = 'translateX(14px)';
     el.style.transition = 'opacity 0.2s, transform 0.2s';
     setTimeout(() => el.remove(), 220);
-  }, 3400);
+  }, action ? (action.durationMs || 12000) : 3400);
 }
 
 export function openModal({ title, bodyHtml, footerHtml = '', size = '', onMount }) {
