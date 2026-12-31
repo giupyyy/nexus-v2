@@ -93,6 +93,7 @@ export const DEFAULT_CUSTOMIZATION = {
   cornerRadius: 11,
   transparency: 0,
   animations: true,
+  dashboardVersion: 2,
   backgroundImagePath: '',
   backgroundImageUrl: '',
   backgroundDim: 55,
@@ -103,24 +104,26 @@ export const DEFAULT_CUSTOMIZATION = {
   hiddenNav: [],
   dashboardWidgets: [
     { id: 'hero', visible: true, span: 2, order: 0 },
-    { id: 'telemetry', visible: true, span: 1, order: 1 },
-    { id: 'tournaments', visible: true, span: 1, order: 2 },
-    { id: 'insights', visible: true, span: 2, order: 3 },
-    { id: 'goals', visible: true, span: 2, order: 4 },
-    { id: 'recentMatches', visible: true, span: 2, order: 5 },
-    { id: 'recentSessions', visible: true, span: 1, order: 6 },
-    { id: 'recentClips', visible: true, span: 1, order: 7 }
+    { id: 'games', visible: true, span: 2, order: 1 },
+    { id: 'recentMatches', visible: true, span: 2, order: 2 },
+    { id: 'telemetry', visible: true, span: 1, order: 3 },
+    { id: 'trackingStatus', visible: true, span: 1, order: 4 },
+    { id: 'recentSessions', visible: false, span: 1, order: 5 },
+    { id: 'tournaments', visible: false, span: 1, order: 6 },
+    { id: 'insights', visible: false, span: 2, order: 7 },
+    { id: 'recentClips', visible: false, span: 1, order: 8 }
   ]
 };
 
 export const WIDGET_META = {
-  hero: { label: 'Session Command Hero', desc: 'Active session, watcher & quick controls', icon: 'play' },
+  hero: { label: 'Overview Hero', desc: 'Greeting, live tracking status and quick actions', icon: 'dashboard' },
+  games: { label: 'Your Games', desc: 'Per-game matches, win rate and K/D across all tracked games', icon: 'radar' },
+  recentMatches: { label: 'Recent Matches', desc: 'Latest tracked matches from every game', icon: 'matches' },
   telemetry: { label: 'System Monitor', desc: 'Compact CPU, RAM, network & GPU widget', icon: 'monitor' },
-  tournaments: { label: 'Tournament Snapshot', desc: 'Active event points, elims & games', icon: 'trophy' },
-  insights: { label: 'Performance Insights', desc: 'Form trend, win rate & best drop spot from real matches', icon: 'sparkles' },
-  goals: { label: 'Weekly Goals', desc: 'Editable weekly targets with progress bars', icon: 'target' },
-  recentMatches: { label: 'Recent Matches', desc: 'Latest archived games & quick stat edit', icon: 'matches' },
-  recentSessions: { label: 'Recent Sessions', desc: 'Session history with game counts', icon: 'sessions' },
+  trackingStatus: { label: 'Tracking Status', desc: 'Which games are armed, off or recording', icon: 'shield' },
+  recentSessions: { label: 'Fortnite Sessions', desc: 'Archived Fortnite replay sessions (optional)', icon: 'sessions' },
+  tournaments: { label: 'Tournament Snapshot', desc: 'Fortnite event points, elims and games (optional)', icon: 'trophy' },
+  insights: { label: 'Fortnite Match Insights', desc: 'Placement, eliminations and drop spots from archived Fortnite matches (optional)', icon: 'sparkles' },
   recentClips: { label: 'Recent Clips', desc: 'Opt-in Rewind clip cards', icon: 'clips' }
 };
 
@@ -203,8 +206,10 @@ export function sanitizeCustomization(input = {}) {
   const hidden = (Array.isArray(input.hiddenNav) ? input.hiddenNav : [])
     .filter((id) => knownIds.has(id) && id !== 'settings');
 
+  // Layouts saved before dashboard version 2 reset once to the new multi-game defaults.
+  const useSavedLayout = (Number(input.dashboardVersion) || 0) >= 2;
   const incomingWidgets = new Map(
-    (Array.isArray(input.dashboardWidgets) ? input.dashboardWidgets : [])
+    (useSavedLayout && Array.isArray(input.dashboardWidgets) ? input.dashboardWidgets : [])
       .filter((w) => w && WIDGET_META[w.id])
       .map((w) => [w.id, w])
   );
@@ -212,7 +217,7 @@ export function sanitizeCustomization(input = {}) {
     const w = incomingWidgets.get(def.id) || {};
     return {
       id: def.id,
-      visible: typeof w.visible === 'boolean' ? w.visible : true,
+      visible: typeof w.visible === 'boolean' ? w.visible : def.visible !== false,
       span: clamp(w.span, 1, 2, def.span),
       order: clamp(w.order, 0, 99, idx)
     };
@@ -250,6 +255,7 @@ export function sanitizeCustomization(input = {}) {
     sidebarCollapsed: Boolean(input.sidebarCollapsed),
     sidebarOrder: order,
     hiddenNav: [...new Set(hidden)],
+    dashboardVersion: 2,
     dashboardWidgets: widgets
   };
 }

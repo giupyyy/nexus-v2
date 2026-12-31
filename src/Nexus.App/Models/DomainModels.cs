@@ -61,6 +61,8 @@ public sealed class CustomizationSettings
     public bool AnimPulse { get; set; } = true;
     public bool AnimBackground { get; set; } = true;
     public bool PauseWhenUnfocused { get; set; } = true;
+    // Version 2 = multi-game dashboard defaults. Older layouts reset once to the new defaults.
+    public int DashboardVersion { get; set; } = 2;
     public string BackgroundImagePath { get; set; } = string.Empty;
     public int BackgroundDim { get; set; } = 55; // 0..90 percent
     public int BackgroundBlur { get; set; } = 0; // 0..24 px
@@ -78,16 +80,19 @@ public sealed class CustomizationSettings
         "dashboard", "tracker", "sessions", "compare", "tournaments", "matches", "customization", "monitor", "clips", "settings"
     };
 
-    public static readonly (string Id, int Span)[] DefaultWidgets =
+    // Default dashboard: multi-game tracker first. Fortnite archive widgets stay available
+    // in Customization but are hidden by default.
+    public static readonly (string Id, int Span, bool Visible)[] DefaultWidgets =
     {
-        ("hero", 2),
-        ("telemetry", 1),
-        ("tournaments", 1),
-        ("insights", 2),
-        ("goals", 2),
-        ("recentMatches", 2),
-        ("recentSessions", 1),
-        ("recentClips", 1)
+        ("hero", 2, true),
+        ("games", 2, true),
+        ("recentMatches", 2, true),
+        ("telemetry", 1, true),
+        ("trackingStatus", 1, true),
+        ("recentSessions", 1, false),
+        ("tournaments", 1, false),
+        ("insights", 2, false),
+        ("recentClips", 1, false)
     };
 
     public static CustomizationSettings CreateDefault()
@@ -118,7 +123,7 @@ public sealed class CustomizationSettings
             {
                 Id = w.Id,
                 Span = w.Span,
-                Visible = true,
+                Visible = w.Visible,
                 Order = i
             }).ToList()
         };

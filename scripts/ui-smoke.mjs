@@ -123,6 +123,20 @@ async function main() {
     check('Tour completion is saved in settings', false, err.message);
   }
 
+  // 2b. Dashboard is multi-game first and has no Weekly Goals.
+  const dashState = await evaluate(`(() => {
+    const root = document.getElementById('view-root');
+    return {
+      widgets: [...root.querySelectorAll('[data-widget]')].map((e) => e.dataset.widget),
+      hasGoals: root.innerText.includes('Weekly Goals'),
+      heroHasFortnite: (root.querySelector('.hero-card')?.innerText || '').includes('Fortnite'),
+      hasTrackerBtn: !!document.getElementById('dash-open-tracker')
+    };
+  })()`);
+  check('Dashboard defaults to multi-game widgets (no Weekly Goals)',
+    JSON.stringify(dashState.widgets) === JSON.stringify(['hero', 'games', 'recentMatches', 'telemetry', 'trackingStatus']) && !dashState.hasGoals && !dashState.heroHasFortnite && dashState.hasTrackerBtn,
+    JSON.stringify(dashState));
+
   // 3. Light theme quick toggle.
   await click('#topbar-theme-btn');
   await sleep(500);
@@ -195,6 +209,27 @@ async function main() {
     check('Tracker table sorts ascending and descending', false, 'no rows');
   }
 
+  // 6b. Wizard uses styled switches instead of plain checkboxes.
+  await click('[data-setup="valorant"]');
+  await sleep(550);
+  const wzSwitch = await evaluate(`(() => {
+    const cb = document.getElementById('wz-enabled');
+    return { exists: !!cb, inSwitch: !!cb?.closest('.switch'), styled: getComputedStyle(document.querySelector('.switch-track') || document.body).borderRadius };
+  })()`);
+  check('Tracker setup uses styled switches (no plain checkbox)', wzSwitch.exists && wzSwitch.inSwitch, JSON.stringify(wzSwitch));
+  await click('#wz-cancel');
+  await sleep(300);
+
+  // 6c. Dashboard shows per-game tiles, recent tracked matches and tracking status.
+  await nav('dashboard');
+  await waitFor(`document.querySelectorAll('.dash-game-tile').length >= 3`, 4000);
+  const dashData = await evaluate(`({
+    tiles: document.querySelectorAll('.dash-game-tile').length,
+    rows: document.querySelectorAll('[data-widget="recentMatches"] tbody tr').length,
+    statuses: document.querySelectorAll('.dash-status-row').length
+  })`);
+  check('Dashboard shows game tiles, recent tracked matches and tracking status', dashData.tiles >= 3 && dashData.rows >= 5 && dashData.statuses >= 5, JSON.stringify(dashData));
+
   // 7. Compare + comparison share image modal.
   await nav('compare');
   await waitFor(`!!document.querySelector('#cmp-results .cmp-summary')`, 5000);
@@ -234,9 +269,16 @@ async function main() {
   const matchState = await evaluate(`({ title: document.querySelector('.empty-title')?.textContent || '', hasImport: !!document.getElementById('m-empty-import'), table: !!document.getElementById('matches-table') })`);
   check('Matches view shows a useful empty state (or table)', matchState.hasImport || matchState.table, JSON.stringify(matchState));
 
-  // 12. Settings: tour redo, shortcuts, update check.
+  // 12. Settings: clean layout, switches, tour redo, shortcuts, update check.
   await nav('settings');
   await waitFor(`!!document.getElementById('btn-tour')`, 3000);
+  const setState = await evaluate(`({
+    cards: document.querySelectorAll('.set-card').length,
+    switches: document.querySelectorAll('.set-row-toggle .switch').length,
+    themeBtn: !!document.getElementById('btn-theme-quick'),
+    save: !!document.getElementById('save-settings')
+  })`);
+  check('Settings uses compact card layout with switches', setState.cards >= 5 && setState.switches >= 7 && setState.themeBtn && setState.save, JSON.stringify(setState));
   await click('#btn-tour');
   await sleep(400);
   const redoOpen = await evaluate(`!!document.getElementById('tour-layer')`);

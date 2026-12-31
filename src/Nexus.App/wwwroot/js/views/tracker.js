@@ -555,7 +555,10 @@ export async function renderTracker(root, ctx) {
 
     if (game === 'fortnite') {
       fieldsHtml = `
-        <label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" id="wz-tourn" ${cfg.tournamentParseOnly !== false ? 'checked' : ''} /><span>Tournament sessions: parse replays only after the session ends (slower start, lower CPU during play)</span></label>
+        <label class="tracker-toggle-row">
+          <span class="tracker-toggle-text">Tournament sessions: parse replays only after the session ends<span class="tracker-field-hint">Slower start, lower CPU during play.</span></span>
+          <span class="switch"><input type="checkbox" id="wz-tourn" ${cfg.tournamentParseOnly !== false ? 'checked' : ''} /><span class="switch-track"></span></span>
+        </label>
         <div class="notice-bar">${icon('info', 16)}<span>Replay source folder (Settings): <span class="mono">${esc(status.detail || 'checked by Test')}</span></span></div>
       `;
     } else if (game === 'valorant') {
@@ -648,7 +651,10 @@ export async function renderTracker(root, ctx) {
       size: 'wide',
       bodyHtml: body,
       footerHtml: `
-        <label class="row" style="gap:8px;cursor:pointer;margin-right:auto"><input type="checkbox" id="wz-enabled" ${view.enabled ? 'checked' : ''} /><span>Enable automatic tracking</span></label>
+        <label class="wz-enable-toggle" title="Enable automatic tracking">
+          <span class="switch"><input type="checkbox" id="wz-enabled" ${view.enabled ? 'checked' : ''} /><span class="switch-track"></span></span>
+          <span>Enable automatic tracking</span>
+        </label>
         <button class="btn btn-ghost" type="button" id="wz-cancel">Close</button>
         <button class="btn" type="button" id="wz-test">${icon('zap', 14)}<span>Test connection</span></button>
         <button class="btn btn-primary" type="button" id="wz-save">${icon('check', 14)}<span>Save setup</span></button>

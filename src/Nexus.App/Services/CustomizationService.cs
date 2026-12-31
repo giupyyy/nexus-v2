@@ -209,19 +209,24 @@ public sealed class CustomizationService
             .ToList();
 
         // Dashboard widgets: keep canonical set, apply user order/span/visibility.
-        var widgetMap = (input.DashboardWidgets ?? new List<WidgetLayout>())
-            .Where(w => w != null && !string.IsNullOrWhiteSpace(w.Id))
-            .GroupBy(w => w.Id, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        // Layouts saved before dashboard version 2 reset once to the multi-game defaults.
+        result.DashboardVersion = 2;
+        var useSavedLayout = input.DashboardVersion >= 2;
+        var widgetMap = useSavedLayout
+            ? (input.DashboardWidgets ?? new List<WidgetLayout>())
+                .Where(w => w != null && !string.IsNullOrWhiteSpace(w.Id))
+                .GroupBy(w => w.Id, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, WidgetLayout>(StringComparer.OrdinalIgnoreCase);
 
         result.DashboardWidgets = CustomizationSettings.DefaultWidgets
             .Select((w, idx) =>
             {
-                var user = widgetMap.GetValueOrDefault(w.Id);
+                var user = useSavedLayout ? widgetMap.GetValueOrDefault(w.Id) : null;
                 return new WidgetLayout
                 {
                     Id = w.Id,
-                    Visible = user?.Visible ?? true,
+                    Visible = user?.Visible ?? w.Visible,
                     Span = Math.Clamp(user?.Span ?? w.Span, 1, 2),
                     Order = user?.Order ?? idx
                 };

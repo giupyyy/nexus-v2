@@ -1,39 +1,38 @@
 import { invoke, on } from '../bridge.js';
 import { icon } from '../icons.js';
 import { drawSparkline } from '../charts.js';
-import { esc, fmtBytes, fmtKbps, fmtDuration, fmtElapsed, fmtRelative, emptyState, toast, openModal } from '../ui.js';
+import { esc, fmtBytes, fmtKbps, fmtElapsed, fmtRelative, emptyState, toast } from '../ui.js';
 
 const WIDGET_LABELS = {
-  hero: 'Session Command',
-  telemetry: 'System Monitor',
-  tournaments: 'Tournament Snapshot',
-  insights: 'Performance Insights',
-  goals: 'Weekly Goals',
+  hero: 'Overview',
+  games: 'Your Games',
   recentMatches: 'Recent Matches',
-  recentSessions: 'Recent Sessions',
+  telemetry: 'System Monitor',
+  trackingStatus: 'Tracking Status',
+  tournaments: 'Tournament Snapshot',
+  insights: 'Fortnite Match Insights',
+  recentSessions: 'Fortnite Sessions',
   recentClips: 'Recent Clips'
 };
 
-const GOALS_KEY = 'nexus.goals.v1';
-const DEFAULT_GOALS = { elims: 50, wins: 3, games: 20 };
-
-function loadGoals() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(GOALS_KEY) || '{}');
-    const pick = (v, fb) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Math.round(Number(v)) : fb);
-    return { elims: pick(raw.elims, DEFAULT_GOALS.elims), wins: pick(raw.wins, DEFAULT_GOALS.wins), games: pick(raw.games, DEFAULT_GOALS.games) };
-  } catch {
-    return { ...DEFAULT_GOALS };
-  }
-}
-
-function startOfWeek() {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  const day = (d.getDay() + 6) % 7; // Monday = 0
-  d.setDate(d.getDate() - day);
-  return d;
-}
+const GAME_ORDER = ['valorant', 'cs2', 'lol', 'dota2', 'pubg', 'rocketleague', 'fortnite'];
+const GAME_META = {
+  fortnite: { name: 'Fortnite', short: 'FN', icon: 'target' },
+  valorant: { name: 'Valorant', short: 'VAL', icon: 'flame' },
+  cs2: { name: 'Counter-Strike 2', short: 'CS2', icon: 'zap' },
+  lol: { name: 'League of Legends', short: 'LOL', icon: 'star' },
+  dota2: { name: 'Dota 2', short: 'DOTA', icon: 'shield' },
+  pubg: { name: 'PUBG: Battlegrounds', short: 'PUBG', icon: 'radar' },
+  rocketleague: { name: 'Rocket League', short: 'RL', icon: 'trendUp' }
+};
+const gameMeta = (id) => GAME_META[id] || { name: id ? String(id) : 'Game', short: String(id || '?').slice(0, 4).toUpperCase(), icon: 'target' };
+const hasNum = (v) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
+const nOrNa = (v) => (hasNum(v) ? String(v) : 'N/A');
+const kdOf = (m) => (hasNum(m.kills) && hasNum(m.deaths) ? (Number(m.deaths) === 0 ? Number(m.kills) : Number(m.kills) / Number(m.deaths)) : null);
+const resultOf = (m) => (m.win === true ? 'Win' : m.win === false ? 'Loss' : hasNum(m.placement) ? `#${m.placement}` : 'N/A');
+const resultTone = (m) => (m.win === true ? 'win' : m.win === false ? 'loss' : '');
+const detailOf = (m) => [m.map, m.agent, m.mode].filter(Boolean).join(' · ') || gameMeta(m.game).name;
+const fmtAvg = (v, digits = 1) => (hasNum(v) ? Number(v).toFixed(digits) : 'N/A');
 
 function computeInsights(matches) {
   const withStats = matches.filter((m) => m.placement !== null && m.placement !== undefined);
@@ -78,79 +77,201 @@ function computeInsights(matches) {
 }
 
 export async function renderDashboard(root, ctx) {
-  const [dash, tournaments, settingsBundle, cust, matches, profileRes] = await Promise.all([
+  const [dash, tournaments, settingsBundle, cust, matches, profileRes, statsRes] = await Promise.all([
     invoke('dashboard:get'),
     invoke('tournaments:list'),
     invoke('settings:get'),
     invoke('customization:get'),
     invoke('matches:list').catch(() => []),
-    invoke('profile:get').catch(() => null)
+    invoke('profile:get').catch(() => null),
+    invoke('tracking:stats', {}).catch(() => null)
   ]);
 
   const s = settingsBundle.settings;
   const active = dash.activeSession;
+  const overview = dash.tracking || { games: [] };
+  const stats = statsRes || {};
+  const allStats = stats.all || { matches: 0 };
+  const byGame = stats.byGame || {};
+  const trackedRecent = Array.isArray(stats.recent) ? stats.recent : [];
   const displayName = String(profileRes?.displayName || '').trim();
   const hour = new Date().getHours();
   const greeting = hour < 5 ? 'Still up' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
-  const heroTitle = active ? esc(active.name) : `${greeting}${displayName ? `, ${esc(displayName)}` : ''}`;
-  const watcher = dash.watcher;
   const allMatches = Array.isArray(matches) ? matches : [];
   const insights = computeInsights(allMatches);
-  const goals = loadGoals();
-  const weekStart = startOfWeek().getTime();
-  const weekMatches = allMatches.filter((m) => {
-    const t = new Date(m.recordedAtUtc).getTime();
-    return Number.isFinite(t) && t >= weekStart;
-  });
-  const weekStats = {
-    elims: weekMatches.reduce((a, m) => a + (m.eliminations || 0), 0),
-    wins: weekMatches.filter((m) => m.placement === 1).length,
-    games: weekMatches.length
-  };
+
+  const gamesList = (overview.games || []).slice().sort((a, b) => GAME_ORDER.indexOf(a.game) - GAME_ORDER.indexOf(b.game));
+  const armed = gamesList.filter((g) => g.enabled && g.configured);
+  const activeTracked = overview.activeGame ? gamesList.find((g) => g.game === overview.activeGame) : null;
+  const activeTrackedName = overview.activeGame ? (activeTracked?.name || overview.activeGameName || gameMeta(overview.activeGame).name) : '';
+  const gamesWithData = GAME_ORDER
+    .map((id) => ({ id, meta: gameMeta(id), s: byGame[id] }))
+    .filter((x) => x.s && x.s.matches > 0);
+
+  const heroText = overview.activeGame
+    ? `Recording ${activeTrackedName} automatically. The match is saved here when the game ends.`
+    : active
+      ? `Fortnite replay session "${active.name}" is active. Auto Tracking for your other games keeps running.`
+      : armed.length > 0
+        ? `Ready for ${armed.map((g) => g.name).join(', ')}. Start any game — NEXUS detects it, records the match and ends the session by itself.`
+        : 'NEXUS tracks many games automatically. Set up a game once, then just play — no manual steps.';
 
   const widgets = {
     hero: () => `
-      <section class="hero-card ${active ? 'session-active' : ''}">
+      <section class="hero-card ${active || overview.activeGame ? 'session-active' : ''}">
         <div class="row-between" style="flex-wrap:wrap;gap:18px">
-          <div class="stack-8" style="min-width:260px">
+          <div class="stack-8" style="min-width:260px;max-width:720px">
             <div class="row" style="gap:8px;flex-wrap:wrap">
-              ${active
-                ? `<span class="badge badge-volt"><span class="status-dot live" style="width:6px;height:6px"></span> SESSION ACTIVE</span>`
-                : `<span class="badge">${icon('shield', 12)} READ-ONLY WATCHER</span>`}
-              ${watcher.sourceFolderExists
-                ? `<span class="badge badge-ok">${watcher.sourceReplayCount} replays in Demos</span>`
-                : `<span class="badge badge-warn">Demos folder not found</span>`}
+              ${overview.activeGame
+                ? `<span class="badge badge-volt"><span class="status-dot live" style="width:6px;height:6px"></span> RECORDING ${esc(activeTrackedName.toUpperCase())}</span>`
+                : armed.length > 0
+                  ? `<span class="badge badge-ok"><span class="status-dot idle" style="width:6px;height:6px"></span> AUTO TRACKING ON</span>
+                     <span class="badge">${armed.length} GAME${armed.length === 1 ? '' : 'S'} READY</span>`
+                  : `<span class="badge badge-warn">NO GAME SET UP YET</span>`}
+              ${(overview.pendingCount || 0) > 0 ? `<span class="badge badge-warn">${overview.pendingCount} WAITING FOR API</span>` : ''}
             </div>
             <h2 style="font-family:var(--font-display);font-size:26px;font-weight:700;letter-spacing:-0.01em">
-              ${heroTitle}
+              ${greeting}${displayName ? `, ${esc(displayName)}` : ''}
             </h2>
-            <p style="color:var(--text-secondary);max-width:620px;font-size:13px">
-              ${active
-                ? `Watching your Fortnite Demos folder and copying finished replays as <strong style="color:var(--text-primary)">Game ${active.matchCount + 1}</strong>…`
-                : 'Start a session to automatically archive new Fortnite replays as Game 1, Game 2, … without ever modifying or deleting original files.'}
-            </p>
+            <p style="color:var(--text-secondary);max-width:640px;font-size:13px">${esc(heroText)}</p>
             <div class="row-wrap" style="margin-top:4px">
+              <span class="stat-chip">Tracked matches <strong>${allStats.matches ?? 0}</strong></span>
+              <span class="stat-chip">Games tracked <strong>${gamesWithData.length}</strong></span>
               ${active
                 ? `<span class="stat-chip mono">⏱ <strong id="dash-session-timer">${fmtElapsed(active.startedAtUtc)}</strong></span>
-                   <span class="stat-chip">Archived <strong>${active.matchCount}</strong></span>
-                   <span class="stat-chip">Mode <strong>${esc(active.mode || '—')}</strong></span>
-                   ${active.tournamentName ? `<span class="stat-chip">Event <strong>${esc(active.tournamentName)}</strong></span>` : ''}`
-                : `<span class="stat-chip">Sessions <strong>${dash.totalSessions}</strong></span>
-                   <span class="stat-chip">Matches <strong>${dash.totalMatches}</strong></span>
-                   ${dash.clipsEnabled ? `<span class="stat-chip">Clips <strong>${dash.totalClips}</strong></span>` : ''}
-                   ${dash.matchesMissingStats > 0 ? `<span class="stat-chip" style="color:var(--warn)">Missing stats <strong>${dash.matchesMissingStats}</strong></span>` : ''}`}
+                   <span class="stat-chip">Fortnite session <strong>${esc(active.name)}</strong></span>`
+                : ''}
             </div>
           </div>
-
           <div class="row-wrap" style="gap:10px">
             ${active
               ? `<button class="btn btn-danger" id="dash-stop-session" type="button">${icon('stop', 15)}<span>Stop Session</span></button>
                  <button class="btn" id="dash-view-sessions" type="button">${icon('sessions', 15)}<span>Open Session</span></button>`
-              : `<button class="btn btn-primary" id="dash-start-session" type="button">${icon('play', 15)}<span>Start Session</span></button>
-                 <button class="btn" id="dash-copy-demos" type="button">${icon('copy', 15)}<span>Copy Demos Path</span></button>`}
+              : ''}
+            <button class="btn btn-primary" id="dash-open-tracker" type="button">${icon('radar', 15)}<span>${armed.length > 0 ? 'Open Auto Tracking' : 'Set Up Auto Tracking'}</span></button>
+            <button class="btn" id="dash-open-compare" type="button">${icon('compare', 15)}<span>Compare</span></button>
           </div>
         </div>
       </section>`,
+
+    games: () => `
+      <div class="card stack-12">
+        <div class="card-header" style="margin-bottom:0">
+          <div>
+            <div class="card-title">${icon('radar', 15)}<span>Your Games</span></div>
+            <div class="card-sub">Tracked matches per game · real values only, missing stats show N/A</div>
+          </div>
+          <button class="btn btn-sm btn-ghost" id="dash-all-tracker" type="button">All stats</button>
+        </div>
+        ${gamesWithData.length === 0
+          ? `${emptyState({
+              iconName: 'radar',
+              title: 'No tracked matches yet',
+              desc: 'Set up a game once in Auto Tracking. Finished matches from every supported game show up here automatically.',
+              actionHtml: `<button class="btn btn-primary btn-sm" id="dash-games-setup" type="button">${icon('radar', 14)}<span>Set Up a Game</span></button>`
+            })}
+            <div class="dash-supported">${GAME_ORDER.map((id) => `<span class="badge">${esc(gameMeta(id).name)}</span>`).join('')}</div>`
+          : `<div class="dash-games-grid">
+              ${gamesWithData.map(({ id, meta, s: gs }) => {
+                const fourth = gs.providesDamage && hasNum(gs.avgDamage)
+                  ? { label: 'Avg damage', value: Math.round(Number(gs.avgDamage)).toLocaleString('en-US') }
+                  : gs.providesPlacement && hasNum(gs.avgPlacement)
+                    ? { label: 'Avg placement', value: `#${Number(gs.avgPlacement).toFixed(1)}` }
+                    : { label: 'Avg assists', value: fmtAvg(gs.avgAssists) };
+                return `
+                  <button class="dash-game-tile" type="button" data-game-tile="${esc(id)}" title="Open tracked stats">
+                    <span class="dash-game-head">
+                      <span class="dash-game-glyph">${icon(meta.icon, 16)}</span>
+                      <span class="dash-game-name">${esc(meta.name)}</span>
+                      <span class="dash-game-count">${gs.matches} match${gs.matches === 1 ? '' : 'es'}</span>
+                    </span>
+                    <span class="dash-game-metrics">
+                      <span class="dash-game-metric"><span>Win rate</span><strong>${gs.winRate !== null && gs.winRate !== undefined ? `${Math.round(gs.winRate)}%` : 'N/A'}</strong></span>
+                      <span class="dash-game-metric"><span>K/D</span><strong>${fmtAvg(gs.kd, 2)}</strong></span>
+                      <span class="dash-game-metric"><span>Avg kills</span><strong>${fmtAvg(gs.avgKills, 1)}</strong></span>
+                      <span class="dash-game-metric"><span>${fourth.label}</span><strong>${fourth.value}</strong></span>
+                    </span>
+                    ${gs.bestMatchLabel ? `<span class="dash-game-best">${esc(gs.bestMatchLabel)}</span>` : ''}
+                  </button>`;
+              }).join('')}
+            </div>`}
+      </div>`,
+
+    recentMatches: () => `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">${icon('matches', 15)}<span>Recent Matches</span></div>
+            <div class="card-sub">Latest tracked matches from every game</div>
+          </div>
+          <button class="btn btn-sm btn-ghost" id="dash-all-matches" type="button">Open History</button>
+        </div>
+        ${trackedRecent.length === 0
+          ? emptyState({
+              iconName: 'matches',
+              title: 'No tracked matches yet',
+              desc: 'Play a tracked game. Each finished match appears here automatically with the stats the game provides.',
+              actionHtml: `<button class="btn btn-primary btn-sm" id="dash-recent-setup" type="button">${icon('radar', 14)}<span>Open Auto Tracking</span></button>`
+            })
+          : `<div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Game</th>
+                    <th>Match</th>
+                    <th>Result</th>
+                    <th>K / D / A</th>
+                    <th>K/D</th>
+                    <th>Damage</th>
+                    <th>When</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${trackedRecent.slice(0, 8).map((m) => {
+                    const meta = gameMeta(m.game);
+                    const kd = kdOf(m);
+                    const tone = resultTone(m);
+                    return `
+                      <tr>
+                        <td><span class="tracker-game-tag">${esc(meta.short)}</span> <span style="font-weight:600">${esc(meta.name)}</span></td>
+                        <td style="color:var(--text-secondary)">${esc(detailOf(m))}</td>
+                        <td class="${tone === 'win' ? 'tr-result win' : tone === 'loss' ? 'tr-result loss' : ''}">${esc(resultOf(m))}</td>
+                        <td class="mono">${esc(nOrNa(m.kills))} / ${esc(nOrNa(m.deaths))} / ${esc(nOrNa(m.assists))}</td>
+                        <td class="mono">${kd === null ? 'N/A' : kd.toFixed(2)}</td>
+                        <td class="mono">${hasNum(m.damage) ? Math.round(Number(m.damage)).toLocaleString('en-US') : 'N/A'}</td>
+                        <td style="color:var(--text-muted);font-size:11.5px">${esc(fmtRelative(m.startedAtUtc))}</td>
+                      </tr>`;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>`}
+      </div>`,
+
+    trackingStatus: () => `
+      <div class="card stack-12">
+        <div class="card-header" style="margin-bottom:0">
+          <div>
+            <div class="card-title">${icon('shield', 15)}<span>Tracking Status</span></div>
+            <div class="card-sub">Automatic game detection</div>
+          </div>
+          <button class="btn btn-sm btn-ghost" id="dash-manage-tracking" type="button">Manage</button>
+        </div>
+        ${gamesList.length === 0
+          ? `<div class="mini-empty">${icon('info', 15)}<span>Tracking status is loading.</span></div>`
+          : `<div class="dash-status-list">
+              ${gamesList.map((g) => {
+                const meta = gameMeta(g.game);
+                const cls = g.recording ? 'badge-volt' : g.enabled && g.configured ? (g.state === 'error' ? 'badge-warn' : 'badge-ok') : g.enabled ? 'badge-warn' : '';
+                const label = g.recording ? 'Recording' : (g.statusText || (g.enabled ? 'Enabled' : 'Off'));
+                return `
+                  <button class="dash-status-row" type="button" data-game-status="${esc(g.game)}" title="${esc(g.detail || '')}">
+                    <span class="dash-status-glyph">${icon(meta.icon, 14)}</span>
+                    <span class="dash-status-name">${esc(meta.name)}</span>
+                    <span class="badge ${cls}">${esc(label)}</span>
+                  </button>`;
+              }).join('')}
+            </div>`}
+      </div>`,
 
     telemetry: () => `
       <section class="card sys-widget">
@@ -235,16 +356,16 @@ export async function renderDashboard(root, ctx) {
       <div class="card stack-12">
         <div class="card-header" style="margin-bottom:0">
           <div>
-            <div class="card-title">${icon('sparkles', 15)}<span>Performance Insights</span></div>
-            <div class="card-sub">Computed from your last ${insights.sampleSize} match(es) with stats entered — real data only</div>
+            <div class="card-title">${icon('sparkles', 15)}<span>Fortnite Match Insights</span></div>
+            <div class="card-sub">Computed from your last ${insights.sampleSize} archived Fortnite match(es) with stats entered — real data only</div>
           </div>
           <button class="btn btn-sm btn-ghost" id="dash-open-insights" type="button">Analytics</button>
         </div>
         ${insights.sampleSize === 0
           ? emptyState({
               iconName: 'sparkles',
-              title: 'No stats to analyze yet',
-              desc: 'Enter placement and eliminations on your matches and NEXUS will show form trends, win rate and your best drop spots here.',
+              title: 'No Fortnite stats to analyze yet',
+              desc: 'Enter placement and eliminations on archived Fortnite matches to see form trends, win rate and your best drop spots here.',
               actionHtml: `<button class="btn btn-sm" id="dash-insights-matches" type="button">${icon('matches', 14)}<span>Open Match Library</span></button>`
             })
           : `<div class="insight-grid">
@@ -293,105 +414,17 @@ export async function renderDashboard(root, ctx) {
       </div>`;
     },
 
-    goals: () => {
-      const rows = [
-        { key: 'elims', label: 'Eliminations', value: weekStats.elims, target: goals.elims, color: 'var(--accent)' },
-        { key: 'wins', label: 'Wins', value: weekStats.wins, target: goals.wins, color: 'var(--ok)' },
-        { key: 'games', label: 'Games Played', value: weekStats.games, target: goals.games, color: 'var(--accent-2)' }
-      ];
-      const done = rows.filter((r) => r.target > 0 && r.value >= r.target).length;
-      return `
-      <div class="card stack-12">
-        <div class="card-header" style="margin-bottom:0">
-          <div>
-            <div class="card-title">${icon('target', 15)}<span>Weekly Goals</span></div>
-            <div class="card-sub">This week's progress · ${done}/${rows.length} targets hit · resets every Monday</div>
-          </div>
-          <button class="btn btn-sm btn-ghost" id="dash-edit-goals" type="button">${icon('edit', 13)}<span>Edit Targets</span></button>
-        </div>
-        <div class="goal-grid">
-          ${rows.map((r) => {
-            const pct = r.target > 0 ? Math.min(100, Math.round((r.value / r.target) * 100)) : 0;
-            const hit = r.target > 0 && r.value >= r.target;
-            return `
-              <div class="goal-row">
-                <div class="row-between">
-                  <span style="font-size:12.5px;font-weight:600">${r.label} ${hit ? `<span class="badge badge-ok" style="margin-left:4px">${icon('check', 10)} Done</span>` : ''}</span>
-                  <span class="mono" style="font-size:12px;color:var(--text-secondary)"><strong style="color:${r.color};font-size:14px">${r.value}</strong> / ${r.target > 0 ? r.target : '—'}</span>
-                </div>
-                <div class="bar-track"><div class="bar-fill ${hit ? '' : 'volt'}" style="width:${pct}%;${hit ? `background:linear-gradient(90deg, ${r.color}, var(--ok))` : ''}"></div></div>
-              </div>
-            `;
-          }).join('')}
-        </div>
-      </div>`;
-    },
-
-    recentMatches: () => `
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <div class="card-title">${icon('matches', 15)}<span>Recent Matches</span></div>
-            <div class="card-sub">Archived replays · Click edit to fill encrypted stats by hand</div>
-          </div>
-          <button class="btn btn-sm btn-ghost" id="dash-all-matches" type="button">View All</button>
-        </div>
-        ${dash.recentMatches.length === 0
-          ? emptyState({
-              iconName: 'sessions',
-              title: 'No archived matches yet',
-              desc: 'Start a live session to auto-archive new Fortnite replays, or import existing replays from your Demos folder.',
-              actionHtml: `<div class="row-wrap" style="justify-content:center">
-                <button class="btn btn-primary btn-sm" id="dash-empty-start" type="button">${icon('play', 14)}<span>Start Session</span></button>
-                <button class="btn btn-sm" id="dash-empty-import" type="button">${icon('download', 14)}<span>Scan Existing Replays</span></button>
-              </div>`
-            })
-          : `<div class="table-wrap">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Game</th>
-                    <th>Session</th>
-                    <th>Place</th>
-                    <th>Elims</th>
-                    <th>Duration</th>
-                    <th>Pts</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${dash.recentMatches.map((m) => `
-                    <tr>
-                      <td>
-                        <div style="font-weight:600">${esc(m.label)}</div>
-                        <div style="font-size:11px;color:var(--text-muted)">${fmtRelative(m.recordedAtUtc)}</div>
-                      </td>
-                      <td style="color:var(--text-secondary)">${esc(m.sessionName || '—')}</td>
-                      <td class="mono">${m.placement ? `#${m.placement}` : `<span class="badge badge-warn">Edit</span>`}</td>
-                      <td class="mono">${m.eliminations !== null && m.eliminations !== undefined ? m.eliminations : '—'}</td>
-                      <td class="mono" style="color:var(--text-secondary)">${fmtDuration(m.durationSeconds)}</td>
-                      <td class="mono" style="color:var(--accent);font-weight:600">${m.tournamentId ? m.computedPoints : '—'}</td>
-                      <td style="text-align:right">
-                        <button class="icon-btn dash-edit-match" data-id="${esc(m.id)}" title="Edit match stats">${icon('edit', 14)}</button>
-                      </td>
-                    </tr>
-                  `).join('')}
-                </tbody>
-              </table>
-            </div>`}
-      </div>`,
-
     recentSessions: () => `
       <div class="card">
         <div class="card-header">
-          <div class="card-title">${icon('sessions', 15)}<span>Recent Sessions</span></div>
+          <div class="card-title">${icon('sessions', 15)}<span>Fortnite Sessions</span></div>
           <button class="btn btn-sm btn-ghost" id="dash-sessions-link" type="button">All Sessions</button>
         </div>
         ${dash.recentSessions.length === 0
           ? emptyState({
               iconName: 'sessions',
-              title: 'No sessions yet',
-              desc: 'Each session tracks your games sequentially and backs up replays into its own folder.'
+              title: 'No Fortnite sessions yet',
+              desc: 'Optional: archive finished Fortnite replays as Game 1, 2… from the Sessions view.'
             })
           : `<div class="stack-8">
               ${dash.recentSessions.map((ses) => `
@@ -463,12 +496,14 @@ export async function renderDashboard(root, ctx) {
 
   // Wire buttons (all optional — widgets can be hidden by the user)
   root.querySelector('#dash-open-cust')?.addEventListener('click', () => ctx.navigate('customization'));
-  root.querySelector('#dash-start-session')?.addEventListener('click', () => ctx.openStartSessionModal());
-  root.querySelector('#dash-empty-start')?.addEventListener('click', () => ctx.openStartSessionModal());
-  root.querySelector('#dash-empty-import')?.addEventListener('click', () => ctx.navigate('sessions', { openImport: true }));
-  root.querySelector('#dash-copy-demos')?.addEventListener('click', async () => {
-    await invoke('clipboard:copy', { text: s.replaySourceFolder || '' });
-    toast('Demos folder path copied to clipboard.', 'ok');
+  root.querySelector('#dash-open-tracker')?.addEventListener('click', () => ctx.navigate('tracker'));
+  root.querySelector('#dash-open-compare')?.addEventListener('click', () => ctx.navigate('compare'));
+  root.querySelector('#dash-all-tracker')?.addEventListener('click', () => ctx.navigate('tracker'));
+  root.querySelector('#dash-games-setup')?.addEventListener('click', () => ctx.navigate('tracker'));
+  root.querySelector('#dash-recent-setup')?.addEventListener('click', () => ctx.navigate('tracker'));
+  root.querySelector('#dash-manage-tracking')?.addEventListener('click', () => ctx.navigate('tracker'));
+  root.querySelectorAll('[data-game-tile], [data-game-status]').forEach((el) => {
+    el.addEventListener('click', () => ctx.navigate('tracker'));
   });
   root.querySelector('#dash-stop-session')?.addEventListener('click', () => {
     if (typeof ctx.stopActiveSession === 'function') ctx.stopActiveSession();
@@ -476,43 +511,9 @@ export async function renderDashboard(root, ctx) {
   root.querySelector('#dash-open-monitor')?.addEventListener('click', () => ctx.navigate('monitor'));
   root.querySelector('#dash-open-insights')?.addEventListener('click', () => ctx.navigate('matches', { tab: 'analytics' }));
   root.querySelector('#dash-insights-matches')?.addEventListener('click', () => ctx.navigate('matches'));
-  root.querySelector('#dash-edit-goals')?.addEventListener('click', () => {
-    const g = loadGoals();
-    openModal({
-      title: 'Edit Weekly Goals',
-      bodyHtml: `
-        <div class="notice-bar">${icon('target', 16)}<span>Goals track matches recorded since Monday (local time). Set a target to 0 to hide its bar.</span></div>
-        <div class="form-grid-3">
-          <div class="field"><label class="field-label" for="goal-elims">Eliminations</label><input class="input mono" type="number" min="0" max="10000" id="goal-elims" value="${g.elims}" /></div>
-          <div class="field"><label class="field-label" for="goal-wins">Wins</label><input class="input mono" type="number" min="0" max="1000" id="goal-wins" value="${g.wins}" /></div>
-          <div class="field"><label class="field-label" for="goal-games">Games Played</label><input class="input mono" type="number" min="0" max="10000" id="goal-games" value="${g.games}" /></div>
-        </div>
-      `,
-      footerHtml: `<button class="btn btn-ghost" id="goal-cancel" type="button">Cancel</button><button class="btn btn-primary" id="goal-save" type="button">${icon('check', 14)}<span>Save Goals</span></button>`,
-      onMount: (el, close) => {
-        el.querySelector('#goal-cancel').addEventListener('click', close);
-        el.querySelector('#goal-save').addEventListener('click', () => {
-          const val = (id, fb) => {
-            const n = Number(el.querySelector(id).value);
-            return Number.isFinite(n) && n >= 0 ? Math.min(100000, Math.round(n)) : fb;
-          };
-          try {
-            localStorage.setItem(GOALS_KEY, JSON.stringify({
-              elims: val('#goal-elims', g.elims),
-              wins: val('#goal-wins', g.wins),
-              games: val('#goal-games', g.games)
-            }));
-          } catch { }
-          close();
-          toast('Weekly goals updated.', 'ok');
-          ctx.navigate('dashboard');
-        });
-      }
-    });
-  });
   root.querySelector('#dash-view-sessions')?.addEventListener('click', () => ctx.navigate('sessions'));
   root.querySelector('#dash-sessions-link')?.addEventListener('click', () => ctx.navigate('sessions'));
-  root.querySelector('#dash-all-matches')?.addEventListener('click', () => ctx.navigate('matches'));
+  root.querySelector('#dash-all-matches')?.addEventListener('click', () => ctx.navigate('tracker'));
   root.querySelector('#dash-all-clips')?.addEventListener('click', () => ctx.navigate('clips'));
   root.querySelector('#dash-all-tournaments')?.addEventListener('click', () => ctx.navigate('tournaments'));
   root.querySelector('#dash-create-tourney')?.addEventListener('click', () => ctx.navigate('tournaments', { openNew: true }));
@@ -521,13 +522,6 @@ export async function renderDashboard(root, ctx) {
     toast(`Indexed ${list.length} clip(s).`, 'ok');
     await ctx.refreshShellStatus();
     ctx.navigate('dashboard');
-  });
-
-  root.querySelectorAll('.dash-edit-match').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const m = dash.recentMatches.find((x) => x.id === btn.dataset.id);
-      if (m) ctx.openEditMatchModal(m, tournaments, () => ctx.navigate('dashboard'));
-    });
   });
 
   root.querySelectorAll('.dash-play-clip').forEach((el) => {
@@ -541,6 +535,7 @@ export async function renderDashboard(root, ctx) {
     const hist = ctx.appState.sysHistory || [];
     const latest = hist[hist.length - 1];
     if (!latest) return;
+    if (!root.querySelector('#d-cpu-val')) return;
 
     const setText = (id, val) => { const el = root.querySelector(id); if (el) el.textContent = val; };
     setText('#d-cpu-val', latest.cpuPercent !== null && latest.cpuPercent !== undefined ? `${latest.cpuPercent.toFixed(1)}%` : 'N/A');
@@ -563,6 +558,7 @@ export async function renderDashboard(root, ctx) {
   renderTelemetry();
   const unsubSys = on('system:snapshot', renderTelemetry);
   const unsubArchived = on('replay:archived', () => ctx.navigate('dashboard'));
+  const unsubTracked = on('tracking:match', () => ctx.navigate('dashboard'));
   const timer = setInterval(() => {
     const tEl = root.querySelector('#dash-session-timer');
     if (tEl && active) tEl.textContent = fmtElapsed(active.startedAtUtc);
@@ -571,6 +567,7 @@ export async function renderDashboard(root, ctx) {
   return () => {
     unsubSys();
     unsubArchived();
+    unsubTracked();
     clearInterval(timer);
   };
 }
