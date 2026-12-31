@@ -26,14 +26,21 @@ public partial class App : Application
 
         // One NEXUS per user. Starting NEXUS again (for example from a desktop shortcut) asks the
         // running tray instance to recreate its window instead of starting a second copy.
-        _instanceMutex = new Mutex(true, MutexName, out var createdNew);
+        // Temporary test data folders get their own lock so tests can run while NEXUS is open.
+        var testDataDir = Environment.GetEnvironmentVariable("NEXUS_DATA_DIR");
+        var instanceSuffix = string.IsNullOrWhiteSpace(testDataDir)
+            ? string.Empty
+            : "." + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(testDataDir)))[..12];
+        var mutexName = MutexName + instanceSuffix;
+        var showEventName = ShowEventName + instanceSuffix;
+        _instanceMutex = new Mutex(true, mutexName, out var createdNew);
         if (!createdNew)
         {
             try { _instanceMutex.Dispose(); } catch { }
             _instanceMutex = null;
             try
             {
-                using var signal = EventWaitHandle.OpenExisting(ShowEventName);
+                using var signal = EventWaitHandle.OpenExisting(showEventName);
                 signal.Set();
             }
             catch { }
@@ -66,7 +73,7 @@ public partial class App : Application
             args.SetObserved();
         };
 
-        _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+        _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, showEventName);
         _ = Task.Run(() =>
         {
             try

@@ -2,6 +2,7 @@ import { invoke, on } from '../bridge.js';
 import { icon } from '../icons.js';
 import { drawSparkline } from '../charts.js';
 import { esc, fmtBytes, fmtKbps, fmtElapsed, fmtRelative, emptyState, toast } from '../ui.js';
+import { hydrateClipThumbs } from '../clip-thumbs.js';
 
 const WIDGET_LABELS = {
   hero: 'Overview',
@@ -455,13 +456,13 @@ export async function renderDashboard(root, ctx) {
           ? emptyState({
               iconName: 'clips',
               title: 'No clips indexed yet',
-              desc: 'Clips are optional. Enable them in Settings by choosing your clips folder, then scan here.',
+              desc: 'Choose a clips folder in Settings, then scan to index your clips.',
               actionHtml: `<button class="btn btn-sm" id="dash-scan-clips" type="button">${icon('refresh', 14)}<span>Scan Clips</span></button>`
             })
           : `<div class="clips-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">
               ${dash.recentClips.map((c) => `
                 <div class="clip-card">
-                  <div class="clip-thumb dash-play-clip" data-id="${esc(c.id)}" style="height:106px">
+                  <div class="clip-thumb dash-play-clip" data-id="${esc(c.id)}" data-clip-id="${esc(c.id)}" style="height:106px">
                     <div class="clip-thumb-top">
                       <span class="badge">${esc(c.folderGroup)}</span>
                       ${c.matchLabel ? `<span class="badge badge-cyan">${esc(c.matchLabel)}</span>` : ''}
@@ -530,6 +531,7 @@ export async function renderDashboard(root, ctx) {
       if (c) ctx.openClipPlayerModal(c, dash.recentMatches, () => ctx.navigate('dashboard'));
     });
   });
+  hydrateClipThumbs(root, dash.recentClips);
 
   const renderTelemetry = () => {
     const hist = ctx.appState.sysHistory || [];

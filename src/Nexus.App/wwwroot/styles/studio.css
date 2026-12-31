@@ -290,3 +290,28 @@ input[type="range"].cust-range { height: 22px; background: transparent; }
 .anim-opt input[type="checkbox"]:focus-visible,
 .share-check input[type="checkbox"]:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-dim); }
 .imp-cb:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* ---------- Clip thumbnails ---------- */
+.clip-thumb-img {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+  z-index: 0; pointer-events: none; display: block;
+}
+.clip-thumb.has-thumb::after {
+  content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none;
+  background: linear-gradient(180deg, rgba(5, 7, 10, 0.62) 0%, rgba(5, 7, 10, 0) 40%, rgba(5, 7, 10, 0) 62%, rgba(5, 7, 10, 0.62) 100%);
+}
+.clip-thumb-top, .clip-thumb-bottom { z-index: 1; }
+.clip-thumb .clip-play-btn { position: relative; z-index: 1; }
+.clip-thumb.has-thumb .clip-play-btn {
+  background: rgba(10, 13, 18, 0.62); border-color: rgba(255, 255, 255, 0.28); color: #fff;
+  backdrop-filter: blur(6px);
+}
+.clip-thumb.has-thumb:hover .clip-play-btn {
+  background: var(--accent-volt); border-color: var(--accent-volt); color: var(--accent-contrast);
+}
+.clip-thumb.thumb-loading::before {
+  content: ""; position: absolute; top: 50%; left: 50%; width: 18px; height: 18px; margin: -22px 0 0 -9px;
+  border-radius: 50%; border: 2px solid var(--border-strong); border-top-color: var(--accent);
+  animation: thumbSpin 0.8s linear infinite; z-index: 1; opacity: 0.8;
+}
+@keyframes thumbSpin { to { transform: rotate(360deg); } }

@@ -448,13 +448,13 @@ public partial class MainWindow : Window
                 {
                     long len = end - start + 1;
                     var slice = new SubStream(fs, start, len);
-                    var headers = $"Content-Type: {mime}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{end}/{totalLen}\r\nContent-Length: {len}";
+                    var headers = $"Content-Type: {mime}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{end}/{totalLen}\r\nContent-Length: {len}\r\nAccess-Control-Allow-Origin: https://nexus.local";
                     e.Response = WebView.CoreWebView2.Environment.CreateWebResourceResponse(slice, 206, "Partial Content", headers);
                     return;
                 }
             }
 
-            var fullHeaders = $"Content-Type: {mime}\r\nAccept-Ranges: bytes\r\nContent-Length: {totalLen}";
+            var fullHeaders = $"Content-Type: {mime}\r\nAccept-Ranges: bytes\r\nContent-Length: {totalLen}\r\nAccess-Control-Allow-Origin: https://nexus.local";
             e.Response = WebView.CoreWebView2.Environment.CreateWebResourceResponse(fs, 200, "OK", fullHeaders);
         }
         catch

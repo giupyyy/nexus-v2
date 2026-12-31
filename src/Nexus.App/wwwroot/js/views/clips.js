@@ -1,6 +1,7 @@
 import { invoke } from '../bridge.js';
 import { icon } from '../icons.js';
 import { esc, fmtBytes, fmtDateTime, emptyState, openModal, toast } from '../ui.js';
+import { hydrateClipThumbs } from '../clip-thumbs.js';
 
 export async function renderClips(root, ctx) {
   let [clips, matches] = await Promise.all([
@@ -61,7 +62,7 @@ export async function renderClips(root, ctx) {
           : `<div class="clips-grid">
               ${filtered.map((c) => `
                 <article class="clip-card">
-                  <div class="clip-thumb cl-play" data-id="${esc(c.id)}">
+                  <div class="clip-thumb cl-play" data-id="${esc(c.id)}" data-clip-id="${esc(c.id)}">
                     <div class="clip-thumb-top">
                       <span class="badge">${esc(c.folderGroup)}</span>
                       ${c.isFavorite ? `<span class="badge badge-volt">${icon('star', 10)}</span>` : ''}
@@ -163,6 +164,8 @@ export async function renderClips(root, ctx) {
         toast('Clip path copied to clipboard.', 'ok');
       });
     });
+
+    hydrateClipThumbs(root, filtered);
   };
 
   render();
