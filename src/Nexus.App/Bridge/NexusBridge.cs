@@ -12,9 +12,15 @@ using Nexus.App.Services.Tracking;
 
 namespace Nexus.App.Bridge;
 
-public sealed class NexusBridge
+public sealed class NexusBridge : IDisposable
 {
     private readonly Window _window;
+    private readonly Action<SystemSnapshot> _onSnapshot;
+    private readonly Action<MatchRecord> _onReplayArchived;
+    private readonly Action<WatcherStatus> _onWatcherStatus;
+    private readonly Action<TrackedMatch> _onTrackingMatch;
+    private readonly Action<TrackingOverview> _onTrackingStatus;
+    private bool _disposed;
     private readonly DatabaseService _db;
     private readonly SettingsService _settings;
     private readonly CustomizationService _customization;
@@ -54,11 +60,29 @@ public sealed class NexusBridge
         _monitor = monitor;
         _sendEvent = sendEvent;
 
-        _monitor.SnapshotUpdated += snap => Emit("system:snapshot", snap);
-        _watcher.ReplayArchived += match => Emit("replay:archived", match);
-        _watcher.StatusChanged += status => Emit("watcher:status", status);
-        _tracking.MatchSaved += match => Emit("tracking:match", match);
-        _tracking.StatusChanged += overview => Emit("tracking:status", overview);
+        _onSnapshot = snap => Emit("system:snapshot", snap);
+        _onReplayArchived = match => Emit("replay:archived", match);
+        _onWatcherStatus = status => Emit("watcher:status", status);
+        _onTrackingMatch = match => Emit("tracking:match", match);
+        _onTrackingStatus = overview => Emit("tracking:status", overview);
+
+        _monitor.SnapshotUpdated += _onSnapshot;
+        _watcher.ReplayArchived += _onReplayArchived;
+        _watcher.StatusChanged += _onWatcherStatus;
+        _tracking.MatchSaved += _onTrackingMatch;
+        _tracking.StatusChanged += _onTrackingStatus;
+    }
+
+    /// <summary>Unsubscribes from long-lived services when the window (and its WebView) closes.</summary>
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _monitor.SnapshotUpdated -= _onSnapshot;
+        _watcher.ReplayArchived -= _onReplayArchived;
+        _watcher.StatusChanged -= _onWatcherStatus;
+        _tracking.MatchSaved -= _onTrackingMatch;
+        _tracking.StatusChanged -= _onTrackingStatus;
     }
 
     public void Emit(string eventName, object? payload)
@@ -97,7 +121,7 @@ public sealed class NexusBridge
                 "tracking:deleteMatch" => DeleteTrackedMatch(GetString(p, "id")),
                 "tracking:cfg" => TrackingCfgAction(p),
                 // Window chrome
-                "window:minimize" => InvokeUi(() => { _window.WindowState = WindowState.Minimized; return true; }),
+                "window:minimize" => InvokeUi(() => { (_window as MainWindow)?.MinimizeWindow(); return true; }),
                 "window:maximize" => InvokeUi(() =>
                 {
                     _window.WindowState = _window.WindowState == WindowState.Maximized
@@ -836,7 +860,7 @@ public sealed class NexusBridge
         var updated = p.Deserialize<AppSettings>(JsonOpts) ?? throw new ArgumentException("Invalid settings payload.");
         var saved = _settings.Save(updated);
         _watcher.Reconfigure();
-        StartupService.Apply(saved.StartWithWindows);
+        StartupService.Apply(saved.StartWithWindows, saved.StartHidden);
         _tracking.RefreshOverview();
         if (saved.ClipsEnabled)
         {

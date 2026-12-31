@@ -10,13 +10,17 @@ using Nexus.App.Bridge;
 using Nexus.App.Models;
 using Nexus.App.Services;
 using Nexus.App.Services.Tracking;
-using Drawing = System.Drawing;
-using WinForms = System.Windows.Forms;
 
 namespace Nexus.App;
 
+/// <summary>
+/// The visible NEXUS window (frameless WPF + WebView2). It is created by AppHost when
+/// the interface opens and fully disposed when the window closes to the tray or while
+/// a tracked game runs. Services and automatic tracking live in AppHost.
+/// </summary>
 public partial class MainWindow : Window
 {
+    private readonly AppHost _host;
     private readonly DatabaseService _db;
     private readonly SettingsService _settings;
     private readonly TournamentService _tournaments;
@@ -26,14 +30,9 @@ public partial class MainWindow : Window
     private readonly CustomizationService _customization;
     private readonly AutoTrackingService _tracking;
     private NexusBridge? _bridge;
-    private WinForms.NotifyIcon? _tray;
-    private bool _exiting;
-    private bool _trayHintShown;
 
-    // Power saving: suspend the WebView and system monitor while hidden in the tray or while a tracked game runs.
-    private bool _powerSuspended;
-    private bool _uiOverrideDuringGame;
-    private string? _activeGame;
+    // Window close control: the host decides between tray, prompt dialog and quit.
+    private bool _allowClose;
     private bool _webReady;
 
     // Frameless window: WebView2 child windows pass edge hit-tests to the WPF window so resizing works.
@@ -41,22 +40,21 @@ public partial class MainWindow : Window
     private readonly SubclassProc _subclassProc;
     private readonly HashSet<IntPtr> _hookedChildren = new();
 
-    public MainWindow()
+    public MainWindow(AppHost host)
     {
         InitializeComponent();
         _instance = this;
         _subclassProc = WebViewSubclassProc;
 
-        _db = new DatabaseService();
-        _settings = new SettingsService(_db);
-        _tournaments = new TournamentService(_db);
-        _watcher = new ReplayWatcherService(_db, _settings, _tournaments);
-        _clips = new ClipLibraryService(_db, _settings);
+        _host = host;
+        _db = host.Db;
+        _settings = host.Settings;
+        _tournaments = host.Tournaments;
+        _watcher = host.Watcher;
+        _clips = host.Clips;
+        _customization = host.Customization;
+        _tracking = host.Tracking;
         _monitor = new SystemMonitorService();
-        _customization = new CustomizationService(_db);
-        _tracking = new AutoTrackingService(_db, _settings, _watcher);
-        _tracking.MatchSaved += match => Dispatcher.BeginInvoke(() => NotifyMatchSaved(match));
-        _tracking.StatusChanged += OnTrackingStatus;
 
         SourceInitialized += OnSourceInitialized;
         StateChanged += OnWindowStateChanged;
@@ -65,124 +63,51 @@ public partial class MainWindow : Window
         Closed += OnClosed;
     }
 
-    // ---------- Tray, close-to-tray and match notifications ----------
+    // ---------- Close prompt (themed dialog) ----------
 
-    private void SetupTray()
+    /// <summary>Called by AppHost when the close prompt setting is on.</summary>
+    public void ShowClosePrompt()
     {
-        try
-        {
-            var icon = Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
-            _tray = new WinForms.NotifyIcon
-            {
-                Icon = icon ?? Drawing.SystemIcons.Application,
-                Text = "NEXUS — automatic game tracking",
-                Visible = true
-            };
-            var menu = new WinForms.ContextMenuStrip();
-            menu.Items.Add("Open NEXUS", null, (_, _) => Dispatcher.Invoke(RestoreFromTray));
-            menu.Items.Add("Exit NEXUS", null, (_, _) => Dispatcher.Invoke(ExitFromTray));
-            _tray.ContextMenuStrip = menu;
-            _tray.DoubleClick += (_, _) => Dispatcher.Invoke(RestoreFromTray);
-            _tray.BalloonTipClicked += (_, _) => Dispatcher.Invoke(RestoreFromTray);
-        }
-        catch { }
+        CloseDontAsk.IsChecked = false;
+        // WPF content cannot draw over the WebView2 HWND, so hide the WebView while the dialog shows.
+        try { WebView.Visibility = Visibility.Hidden; } catch { }
+        CloseOverlay.Visibility = Visibility.Visible;
     }
 
-    private void HideToTray()
+    private void CloseTray_Click(object sender, RoutedEventArgs e)
     {
-        Hide();
-        UpdatePowerState();
-        if (!_trayHintShown && _tray != null)
-        {
-            _trayHintShown = true;
-            try
-            {
-                _tray.ShowBalloonTip(3500, "NEXUS is still running in the tray",
-                    "Automatic game tracking continues in the background. Double-click the tray icon to open NEXUS.",
-                    WinForms.ToolTipIcon.Info);
-            }
-            catch { }
-        }
+        CloseOverlay.Visibility = Visibility.Collapsed;
+        _host.ApplyCloseChoice(this, toTray: true, dontAsk: CloseDontAsk.IsChecked == true);
     }
 
-    private void RestoreFromTray()
+    private void CloseQuit_Click(object sender, RoutedEventArgs e)
     {
-        Show();
-        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
-        UpdatePowerState();
-        Activate();
-        Topmost = true;
-        Topmost = false;
-        Focus();
+        CloseOverlay.Visibility = Visibility.Collapsed;
+        _host.ApplyCloseChoice(this, toTray: false, dontAsk: CloseDontAsk.IsChecked == true);
     }
 
-    // ---------- Power saving: tray / game-running suspension ----------
-
-    private void OnTrackingStatus(TrackingOverview overview)
+    /// <summary>Lets AppHost really close the window (to tray or on quit).</summary>
+    public void CloseForHost()
     {
-        if (!Dispatcher.HasShutdownStarted && !_exiting)
-        {
-            var active = overview.ActiveGame;
-            Dispatcher.BeginInvoke(() =>
-            {
-                if (string.Equals(active, _activeGame, StringComparison.OrdinalIgnoreCase)) return;
-                _activeGame = active;
-                _uiOverrideDuringGame = false;
-                UpdatePowerState();
-            });
-        }
+        _allowClose = true;
+        Close();
     }
 
-    private void ResumeUi_Click(object sender, RoutedEventArgs e)
+    public void MinimizeWindow()
     {
-        _uiOverrideDuringGame = true;
-        UpdatePowerState();
+        if (_settings.Current.MinimizeToTray)
+        {
+            _host.CloseWindowToTray(this);
+            return;
+        }
+        WindowState = WindowState.Minimized;
     }
 
-    private void UpdatePowerState()
+    private void OnClosing(object? sender, CancelEventArgs e)
     {
-        if (_exiting) return;
-        bool gameRunning = !string.IsNullOrEmpty(_activeGame);
-        bool hidden = !IsVisible || WindowState == WindowState.Minimized;
-        bool overlay = gameRunning && !hidden && !_uiOverrideDuringGame;
-
-        if (overlay)
-        {
-            var name = GameCatalog.Get(_activeGame!)?.Name ?? _activeGame;
-            PowerOverlayTitle.Text = $"Low-power mode — {name} is running";
-        }
-        PowerOverlay.Visibility = overlay ? Visibility.Visible : Visibility.Collapsed;
-
-        bool suspend = hidden || overlay;
-        SetSuspended(suspend);
-    }
-
-    private void SetSuspended(bool suspend)
-    {
-        if (suspend == _powerSuspended) return;
-        _powerSuspended = suspend;
-        var core = WebView.CoreWebView2;
-
-        if (suspend)
-        {
-            try { _monitor.Pause(); } catch { }
-            if (_webReady && core != null)
-            {
-                try { _ = core.ExecuteScriptAsync("document.body.classList.add('fx-paused')"); } catch { }
-                try { _ = core.TrySuspendAsync(); } catch { }
-            }
-            try { WebView.Visibility = Visibility.Hidden; } catch { }
-        }
-        else
-        {
-            try { WebView.Visibility = Visibility.Visible; } catch { }
-            if (_webReady && core != null)
-            {
-                try { core.Resume(); } catch { }
-                try { _ = core.ExecuteScriptAsync("document.body.classList.remove('fx-paused'); window.dispatchEvent(new Event('nexus:resumed'))"); } catch { }
-            }
-            try { _monitor.Resume(); } catch { }
-        }
+        if (_allowClose || _host.IsQuitting) return;
+        e.Cancel = true;
+        _host.RequestClose(this);
     }
 
     // ---------- Frameless window: native move loop + resize pass-through ----------
@@ -291,33 +216,6 @@ public partial class MainWindow : Window
         catch { }
     }
 
-    private void ExitFromTray()
-    {
-        _exiting = true;
-        Close();
-    }
-
-    private void OnClosing(object? sender, CancelEventArgs e)
-    {
-        if (_exiting) return;
-        if (_settings.Current.CloseToTray)
-        {
-            e.Cancel = true;
-            HideToTray();
-        }
-    }
-
-    private void NotifyMatchSaved(TrackedMatch match)
-    {
-        try
-        {
-            if (!_settings.Current.NotifyOnMatchSaved || _tray == null) return;
-            var game = GameCatalog.Get(match.Game)?.Name ?? match.Game;
-            _tray.ShowBalloonTip(4500, $"Match saved · {game}", GameStatsCalculator.Describe(match), WinForms.ToolTipIcon.Info);
-        }
-        catch { }
-    }
-
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
         var hwnd = new WindowInteropHelper(this).Handle;
@@ -332,19 +230,13 @@ public partial class MainWindow : Window
 
     private void OnWindowStateChanged(object? sender, EventArgs e)
     {
-        if (WindowState == WindowState.Minimized && _settings.Current.MinimizeToTray && !_exiting)
-        {
-            HideToTray();
-            return;
-        }
         bool max = WindowState == WindowState.Maximized;
         RootBorder.BorderThickness = max ? new Thickness(0) : new Thickness(1);
         RootBorder.Margin = max ? new Thickness(7) : new Thickness(0);
-        UpdatePowerState();
         _bridge?.Emit("window:state", new { isMaximized = max });
     }
 
-    private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+    private void Minimize_Click(object sender, RoutedEventArgs e) => MinimizeWindow();
 
     private void Maximize_Click(object sender, RoutedEventArgs e) =>
         WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
@@ -353,16 +245,6 @@ public partial class MainWindow : Window
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
-        SetupTray();
-        StartupService.Apply(_settings.Current.StartWithWindows);
-        _tracking.Start();
-
-        // Clips are opt-in: only scan when the user has explicitly enabled them with a folder.
-        if (_settings.Current.ClipsEnabled && _settings.HasValidClipFolders())
-        {
-            _ = Task.Run(() => _clips.ScanAndRefresh());
-        }
-
         try
         {
             var userDataDir = Path.Combine(_db.DataDirectory, "WebView2");
@@ -442,14 +324,13 @@ public partial class MainWindow : Window
 
             core.Navigate("https://nexus.local/index.html");
             _webReady = true;
-            UpdatePowerState();
             // Child windows of the WebView are created shortly after navigation starts; hook them a few times.
             _ = Task.Run(async () =>
             {
-                for (int i = 0; i < 6 && !_exiting; i++)
+                for (int i = 0; i < 6 && !_allowClose && !_host.IsQuitting; i++)
                 {
                     await Task.Delay(400);
-                    await Dispatcher.BeginInvoke(HookWebViewChildren);
+                    try { await Dispatcher.BeginInvoke(HookWebViewChildren); } catch { }
                 }
             });
         }
@@ -523,7 +404,7 @@ public partial class MainWindow : Window
         }
         catch
         {
-            e.Response = WebView.CoreWebView2.Environment.CreateWebResourceResponse(null, 500, "Error", "");
+            e.Response = WebView.CoreWebView2?.Environment.CreateWebResourceResponse(null, 500, "Error", "");
         }
     }
 
@@ -590,19 +471,12 @@ public partial class MainWindow : Window
 
     private void OnClosed(object? sender, EventArgs e)
     {
-        try
-        {
-            _tracking.Dispose();
-            _monitor.Dispose();
-            _watcher.Dispose();
-            if (_tray != null)
-            {
-                _tray.Visible = false;
-                _tray.Dispose();
-                _tray = null;
-            }
-        }
-        catch { }
+        if (ReferenceEquals(_instance, this)) _instance = null;
+        try { _bridge?.Dispose(); } catch { }
+        _bridge = null;
+        try { _monitor.Dispose(); } catch { }
+        // Dispose the WebView2 control so its browser processes exit while NEXUS runs in the tray.
+        try { WebView.Dispose(); } catch { }
     }
 
     [DllImport("dwmapi.dll", PreserveSig = true)]

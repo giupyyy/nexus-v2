@@ -1,3 +1,4 @@
+using System.Threading;
 using System.Windows;
 using Nexus.App.Services.Tracking;
 
@@ -5,6 +6,12 @@ namespace Nexus.App;
 
 public partial class App : Application
 {
+    private const string MutexName = @"Local\NEXUS.SingleInstance";
+    private const string ShowEventName = @"Local\NEXUS.ShowWindow";
+    private AppHost? _host;
+    private Mutex? _instanceMutex;
+    private EventWaitHandle? _showEvent;
+
     protected override void OnStartup(StartupEventArgs e)
     {
         // Worker mode: NEXUS.exe --replay-worker <replay-copy> <normal|events>
@@ -16,9 +23,54 @@ public partial class App : Application
             return;
         }
 
+        // --hidden is used by the optional "Start with Windows, hidden in the tray" setting.
+        var startHidden = e.Args.Any(a => string.Equals(a, "--hidden", StringComparison.OrdinalIgnoreCase));
+
+        // One NEXUS per user. Starting NEXUS again (for example from a desktop shortcut) asks the
+        // running tray instance to recreate its window instead of starting a second copy.
+        _instanceMutex = new Mutex(true, MutexName, out var createdNew);
+        if (!createdNew)
+        {
+            try { _instanceMutex.Dispose(); } catch { }
+            _instanceMutex = null;
+            if (!startHidden)
+            {
+                try
+                {
+                    using var signal = EventWaitHandle.OpenExisting(ShowEventName);
+                    signal.Set();
+                }
+                catch { }
+            }
+            Shutdown(0);
+            return;
+        }
+
         base.OnStartup(e);
-        var window = new MainWindow();
-        MainWindow = window;
-        window.Show();
+
+        _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                while (_showEvent.WaitOne())
+                {
+                    Dispatcher.BeginInvoke(() => _host?.ShowMainWindow());
+                }
+            }
+            catch { }
+        });
+
+        // The tray host owns tracking and stays alive without a window (ShutdownMode=OnExplicitShutdown).
+        _host = new AppHost();
+        _host.Start(startHidden);
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        try { _host?.Dispose(); } catch { }
+        try { _showEvent?.Dispose(); } catch { }
+        try { _instanceMutex?.ReleaseMutex(); _instanceMutex?.Dispose(); } catch { }
+        base.OnExit(e);
     }
 }

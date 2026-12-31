@@ -87,7 +87,9 @@ export async function renderSettings(root, ctx) {
       clipAutoMatchWindowMinutes: Number(root.querySelector('#set-window')?.value) || 15,
       minimizeToTray: root.querySelector('#set-tray')?.checked ?? false,
       closeToTray: root.querySelector('#set-close-tray')?.checked ?? true,
+      closePromptEnabled: root.querySelector('#set-close-prompt')?.checked ?? true,
       startWithWindows: root.querySelector('#set-startup')?.checked ?? false,
+      startHidden: root.querySelector('#set-start-hidden')?.checked ?? false,
       notifyOnMatchSaved: root.querySelector('#set-notify')?.checked ?? true,
       confirmStopSession: root.querySelector('#set-confirm')?.checked ?? true,
       clipsEnabled: root.querySelector('#set-clips-enabled')?.checked ?? false,
@@ -174,9 +176,11 @@ export async function renderSettings(root, ctx) {
                   <label class="field-label">Session Preferences</label>
                   <div class="stack-8">
                     <label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" id="set-confirm" ${s.confirmStopSession ? 'checked' : ''} /><span>Confirm before stopping an active session</span></label>
-                    <label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" id="set-tray" ${s.minimizeToTray ? 'checked' : ''} /><span>Minimize to system tray</span></label>
-                    <label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" id="set-close-tray" ${s.closeToTray !== false ? 'checked' : ''} /><span>Close button hides NEXUS to the system tray (tracking keeps running)</span></label>
+                    <label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" id="set-tray" ${s.minimizeToTray ? 'checked' : ''} /><span>Minimize button sends NEXUS to the system tray</span></label>
+                    <label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" id="set-close-prompt" ${s.closePromptEnabled !== false ? 'checked' : ''} /><span>Ask before closing (Minimize to tray or Quit NEXUS)</span></label>
+                    <label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" id="set-close-tray" ${s.closeToTray !== false ? 'checked' : ''} /><span>When not asking: close button minimizes to the tray (tracking keeps running)</span></label>
                     <label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" id="set-startup" ${s.startWithWindows ? 'checked' : ''} /><span>Start NEXUS with Windows</span></label>
+                    <label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" id="set-start-hidden" ${s.startHidden ? 'checked' : ''} /><span>Start hidden in the system tray (no window)</span></label>
                     <label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" id="set-notify" ${s.notifyOnMatchSaved !== false ? 'checked' : ''} /><span>Show a notification when a match is saved</span></label>
                   </div>
                 </div>
@@ -259,7 +263,7 @@ export async function renderSettings(root, ctx) {
       </div>
     `;
 
-    root.querySelectorAll('#set-demos, #set-archive, #set-mode, #set-window, #set-confirm, #set-tray, #set-close-tray, #set-startup, #set-notify').forEach((el) => {
+    root.querySelectorAll('#set-demos, #set-archive, #set-mode, #set-window, #set-confirm, #set-tray, #set-close-prompt, #set-close-tray, #set-startup, #set-start-hidden, #set-notify').forEach((el) => {
       el.addEventListener('input', () => { dirty = true; paintStatus(); });
       el.addEventListener('change', () => { dirty = true; paintStatus(); });
     });

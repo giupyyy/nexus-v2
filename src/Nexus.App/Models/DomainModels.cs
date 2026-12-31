@@ -11,7 +11,10 @@ public sealed class AppSettings
     public int ClipAutoMatchWindowMinutes { get; set; } = 15;
     public bool MinimizeToTray { get; set; }
     public bool CloseToTray { get; set; } = true;
+    // Show the themed "Minimize to tray / Quit NEXUS" dialog when the window is closed.
+    public bool ClosePromptEnabled { get; set; } = true;
     public bool StartWithWindows { get; set; }
+    public bool StartHidden { get; set; }
     public bool NotifyOnMatchSaved { get; set; } = true;
     public bool ConfirmStopSession { get; set; } = true;
     public string DefaultGameMode { get; set; } = "Ranked Solo";

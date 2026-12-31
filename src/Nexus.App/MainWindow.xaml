@@ -16,8 +16,7 @@
 
     <!-- Frameless shell: the sidebar and page header reach the top edge.
          Dragging uses window:drag (native caption move loop with Windows snap).
-         Resizing uses the WindowChrome border strip; WebView2 child windows are
-         subclassed to pass edge hit-tests through to the window. -->
+         Resizing is detected at the window edges in JS and starts the native resize loop. -->
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome CaptionHeight="0"
                             CornerRadius="0"
@@ -57,47 +56,60 @@
                 </StackPanel>
             </Border>
 
-            <!-- Low-power cover shown when a tracked game is running while the window is visible.
-                 The WebView and system monitor are suspended until the game closes. -->
-            <Border x:Name="PowerOverlay"
+            <!-- Themed close dialog: shown when the window is closed and "Ask before closing" is on. -->
+            <Border x:Name="CloseOverlay"
                     Visibility="Collapsed"
-                    Background="#F2090B0E">
-                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="440" Margin="24">
-                    <Border Width="54" Height="54" CornerRadius="16" HorizontalAlignment="Center"
-                            Background="#141A23" BorderBrush="#2A3444" BorderThickness="1">
-                        <Path Data="M12 3c1 4 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 .3 1.5 1 2 2 2-.5-3 0-6 1-8z"
-                              Stroke="#C8F135" StrokeThickness="1.7" Width="24" Height="24"
-                              Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"
-                              StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                    </Border>
-                    <TextBlock x:Name="PowerOverlayTitle"
-                               Text="Low-power mode"
-                               Foreground="#F1F5F9"
-                               FontFamily="Segoe UI Variable Display, Bahnschrift, Segoe UI"
-                               FontSize="20"
-                               FontWeight="Bold"
-                               TextAlignment="Center"
-                               TextWrapping="Wrap"
-                               Margin="0,16,0,0" />
-                    <TextBlock Text="NEXUS paused the interface, animations and system monitoring so your game gets the resources. Game detection and match tracking keep running."
-                               Foreground="#A9B6C8"
-                               FontSize="13"
-                               TextWrapping="Wrap"
-                               TextAlignment="Center"
-                               LineHeight="20"
-                               Margin="0,10,0,0" />
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,20,0,0">
-                        <Button x:Name="PowerResumeButton" Click="ResumeUi_Click"
-                                Content="Show interface during this game"
-                                Foreground="#0B0E13" Background="#C8F135" BorderThickness="0"
-                                Padding="14,8" FontSize="12.5" FontWeight="SemiBold" Cursor="Hand" />
+                    Background="#D9090B0E">
+                <Border Width="460"
+                        Background="#12171F"
+                        BorderBrush="#2A3444"
+                        BorderThickness="1"
+                        CornerRadius="14"
+                        Padding="26"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center">
+                    <StackPanel>
+                        <TextBlock Text="Close NEXUS?"
+                                   Foreground="#F1F5F9"
+                                   FontFamily="Segoe UI Variable Display, Bahnschrift, Segoe UI"
+                                   FontSize="19"
+                                   FontWeight="Bold" />
+                        <TextBlock Text="NEXUS keeps running in the system tray and is not fully closed."
+                                   Foreground="#A9B6C8"
+                                   FontSize="13"
+                                   TextWrapping="Wrap"
+                                   LineHeight="20"
+                                   Margin="0,10,0,0" />
+                        <CheckBox x:Name="CloseDontAsk"
+                                  Content="Don't show this again"
+                                  Foreground="#C7D2E0"
+                                  FontSize="12.5"
+                                  Margin="0,18,0,0" />
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,24,0,0">
+                            <Button x:Name="CloseQuitButton"
+                                    Content="Quit NEXUS"
+                                    Click="CloseQuit_Click"
+                                    Foreground="#E5E9F0"
+                                    Background="#1B2230"
+                                    BorderBrush="#2A3444"
+                                    BorderThickness="1"
+                                    Padding="16,9"
+                                    FontSize="12.5"
+                                    Cursor="Hand"
+                                    Margin="0,0,10,0" />
+                            <Button x:Name="CloseTrayButton"
+                                    Content="Minimize to tray"
+                                    Click="CloseTray_Click"
+                                    Foreground="#0B0E13"
+                                    Background="#C8F135"
+                                    BorderThickness="0"
+                                    Padding="16,9"
+                                    FontSize="12.5"
+                                    FontWeight="SemiBold"
+                                    Cursor="Hand" />
+                        </StackPanel>
                     </StackPanel>
-                    <TextBlock Text="The interface resumes by itself when the game closes."
-                               Foreground="#6F7C90"
-                               FontSize="11.5"
-                               TextAlignment="Center"
-                               Margin="0,12,0,0" />
-                </StackPanel>
+                </Border>
             </Border>
         </Grid>
     </Border>
