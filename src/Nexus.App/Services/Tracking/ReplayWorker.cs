@@ -1,5 +1,6 @@
 using System.Text.Json;
 using FortniteReplayReader;
+using FortniteReplayReader.Models;
 using Microsoft.Extensions.Logging.Abstractions;
 using Nexus.App.Services.Tracking.Parsers;
 using Unreal.Core.Models.Enums;
@@ -23,7 +24,7 @@ public static class ReplayWorker
         {
             if (args.Length >= 2 && string.Equals(args[1], "--version", StringComparison.OrdinalIgnoreCase))
             {
-                Console.Out.WriteLine(JsonSerializer.Serialize(new { ok = true, version = "FortniteReplayReader 2.4.0" }));
+                Console.Out.WriteLine(JsonSerializer.Serialize(new { ok = true, version = "FortniteReplayReader 3.2.1" }));
                 Console.Out.Flush();
                 return 0;
             }
@@ -52,9 +53,17 @@ public static class ReplayWorker
 
                 var stats = replay.Stats;
                 var teamStats = replay.TeamStats;
-                var owner = replay.PlayerData?.FirstOrDefault(p => p.IsReplayOwner);
+                var players = replay.PlayerData?.ToList() ?? new List<PlayerData>();
+                // Owner: the recorder first. Newer Fortnite builds do not always send the
+                // recorder actor, so fall back to the game session owner, then a single player.
+                var owner = players.FirstOrDefault(p => p.IsReplayOwner)
+                    ?? players.FirstOrDefault(p => p.IsGameSessionOwner == true)
+                    ?? (players.Count == 1 ? players[0] : null);
 
-                int? kills = stats != null ? (int)stats.Eliminations : null;
+                // The end-of-match stats block is missing in partial replays (for example
+                // when Fortnite rolls over an unsaved replay after 30 minutes). In that case
+                // take kills and placement from the owner's player state instead of N/A.
+                int? kills = stats != null ? (int)stats.Eliminations : (owner?.Kills != null ? (int?)owner.Kills : null);
                 int? assists = stats != null ? (int)stats.Assists : null;
                 int? damage = null;
                 if (stats != null)
@@ -81,7 +90,8 @@ public static class ReplayWorker
                     totalPlayers = teamStats != null && teamStats.TotalPlayers > 0 ? (int?)teamStats.TotalPlayers : null,
                     won,
                     playerName = owner?.PlayerName ?? string.Empty,
-                    playlist = replay.GameData?.CurrentPlaylist ?? string.Empty
+                    playlist = replay.GameData?.CurrentPlaylist ?? string.Empty,
+                    statsSource = stats != null ? "match" : (kills != null ? "player" : "none")
                 };
                 Console.Out.WriteLine(JsonSerializer.Serialize(result));
                 Console.Out.Flush();
