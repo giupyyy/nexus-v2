@@ -63,7 +63,7 @@ public static class GameStatsCalculator
         summary.WinRate = summary.Decided > 0 ? Math.Round(100.0 * wins / summary.Decided, 1) : null;
 
         summary.AvgKills = Avg(list.Select(m => m.Kills));
-        summary.AvgDeaths = Avg(list.Select(m => m.Deaths));
+        summary.AvgDeaths = Avg(list.Select(m => ResolveDeaths(m.Game, m.Deaths, m.Placement)));
         summary.AvgAssists = Avg(list.Select(m => m.Assists));
         summary.AvgDamage = Avg(list.Select(m => m.Damage));
         summary.AvgPlacement = Avg(list.Select(m => m.Placement.HasValue ? (double?)m.Placement.Value : null));
@@ -71,10 +71,13 @@ public static class GameStatsCalculator
         summary.TotalKills = Sum(list.Select(m => m.Kills));
 
         // K/D uses only matches that have both kills and deaths. N/A when deaths are unknown or zero.
-        var kdMatches = list.Where(m => m.Kills.HasValue && m.Deaths.HasValue).ToList();
-        var totalDeaths = kdMatches.Sum(m => m.Deaths!.Value);
+        var kdMatches = list
+            .Select(m => new { m.Kills, Deaths = ResolveDeaths(m.Game, m.Deaths, m.Placement) })
+            .Where(x => x.Kills.HasValue && x.Deaths.HasValue)
+            .ToList();
+        var totalDeaths = kdMatches.Sum(x => x.Deaths!.Value);
         summary.Kd = kdMatches.Count > 0 && totalDeaths > 0
-            ? Math.Round(kdMatches.Sum(m => (double)m.Kills!.Value) / totalDeaths, 2)
+            ? Math.Round(kdMatches.Sum(x => (double)x.Kills!.Value) / totalDeaths, 2)
             : null;
 
         var placements = list.Where(m => m.Placement.HasValue).ToList();
@@ -125,9 +128,23 @@ public static class GameStatsCalculator
         if (m.Placement.HasValue) stats.Add($"#{m.Placement}");
         else if (m.Win.HasValue) stats.Add(m.Win.Value ? "Win" : "Loss");
         if (m.Kills.HasValue) stats.Add($"{m.Kills} K");
-        if (m.Deaths.HasValue) stats.Add($"{m.Deaths} D");
+        var deaths = ResolveDeaths(m.Game, m.Deaths, m.Placement);
+        if (deaths.HasValue) stats.Add($"{deaths} D");
         if (m.Assists.HasValue) stats.Add($"{m.Assists} A");
         return stats.Count > 0 ? $"{head} ({string.Join(" / ", stats)})" : head;
+    }
+
+    /// <summary>
+    /// Fortnite replays and archive records do not store deaths. A battle royale match the player
+    /// did not win ends with the player's death, and a win has zero deaths, so placement fills it in.
+    /// </summary>
+    public static int? ResolveDeaths(string game, int? deaths, int? placement)
+    {
+        if (deaths.HasValue) return deaths;
+        if (string.Equals(game, GameCatalog.Fortnite, StringComparison.OrdinalIgnoreCase) &&
+            placement.HasValue && placement.Value > 0)
+            return placement.Value == 1 ? 0 : 1;
+        return null;
     }
 
     private static double? Avg(IEnumerable<int?> values)

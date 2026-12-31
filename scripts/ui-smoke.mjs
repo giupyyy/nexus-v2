@@ -394,7 +394,7 @@ async function main() {
     const fn = [...document.querySelectorAll('.cmp-game')].find(c => c.dataset.gameCard === 'fortnite');
     return { fn: !!fn, text: fn?.innerText || '', labels: [...document.querySelectorAll('.cmp-side-name')].map(e => e.textContent.trim()) };
   })()`);
-  check('Compare includes replay-archive sessions', cmpReplay.fn && /Fortnite/.test(cmpReplay.text) && /#8/.test(cmpReplay.text) && /5 K/.test(cmpReplay.text), JSON.stringify({ fn: cmpReplay.fn, labels: cmpReplay.labels }));
+  check('Compare includes replay-archive sessions with derived deaths and K/D', cmpReplay.fn && /Fortnite/.test(cmpReplay.text) && /#8/.test(cmpReplay.text) && /5\/1\/1/.test(cmpReplay.text) && /5\.00/.test(cmpReplay.text) && /Deaths \/ match/.test(cmpReplay.text), JSON.stringify({ fn: cmpReplay.fn, labels: cmpReplay.labels }));
   await evaluate(`(() => { const sel = document.querySelector('#cmp-controls select[data-side="b"]'); sel.value = 'smoke-sess-cs2'; sel.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await sleep(900);
 

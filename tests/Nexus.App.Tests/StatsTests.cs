@@ -89,7 +89,7 @@ public class StatsTests
     }
 
     [Fact]
-    public void Fortnite_Zero_Deaths_Gives_Null_Kd_When_No_Deaths_Data()
+    public void Fortnite_Deaths_Are_Derived_From_Placement_When_Missing()
     {
         var list = new List<TrackedMatch>
         {
@@ -97,7 +97,8 @@ public class StatsTests
             M("fortnite", "2026-12-30T11:00:00Z", k: 8, d: null, a: 2, dmg: 1500, place: 1, win: true, dur: 1200)
         };
         var s = GameStatsCalculator.Compute("fortnite", list);
-        Assert.Null(s.Kd);
+        Assert.Equal(12.0, s.Kd); // 12 kills / 1 death: the loss is one death, the win has zero
+        Assert.Equal(0.5, s.AvgDeaths);
         Assert.Equal(1, s.BestPlacement);
         Assert.Equal(1, s.Wins);
         Assert.Equal(1, s.Losses);
@@ -106,6 +107,10 @@ public class StatsTests
         Assert.Equal(1156.0, s.AvgDamage);
         Assert.Equal(1.5, s.AvgAssists);
         Assert.Equal(1050.0, s.AvgDurationSeconds);
+        Assert.Equal(1, GameStatsCalculator.ResolveDeaths("fortnite", null, 5));
+        Assert.Equal(0, GameStatsCalculator.ResolveDeaths("fortnite", null, 1));
+        Assert.Equal(7, GameStatsCalculator.ResolveDeaths("fortnite", 7, 5));
+        Assert.Null(GameStatsCalculator.ResolveDeaths("pubg", null, 5));
     }
 
     [Fact]

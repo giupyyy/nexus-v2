@@ -8,6 +8,7 @@ public sealed class FortniteParseResult
     public string Mode { get; set; } = string.Empty;
     public string? Error { get; set; }
     public int? Kills { get; set; }
+    public int? Deaths { get; set; }
     public int? Assists { get; set; }
     public int? Damage { get; set; }
     public int? Placement { get; set; }
@@ -41,6 +42,7 @@ public static class FortniteResultParser
                 Mode = Str(r, "mode"),
                 Error = Str(r, "error"),
                 Kills = Int(r, "kills"),
+                Deaths = Int(r, "deaths"),
                 Assists = Int(r, "assists"),
                 Damage = Int(r, "damage"),
                 Placement = Int(r, "placement"),

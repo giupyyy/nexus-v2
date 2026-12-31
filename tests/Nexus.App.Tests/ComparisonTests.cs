@@ -391,6 +391,19 @@ public class ComparisonTests
     }
 
     [Fact]
+    public void Fortnite_Match_With_Deaths_Computes_Kd_And_Best_Match()
+    {
+        var m = ComparisonCalculator.Compute(new[]
+        {
+            M("fortnite", "s", 5, 1, damage: 1300, placement: 8, assists: 1, win: null)
+        });
+        Assert.Equal(5.0, m.Kd);
+        Assert.Equal(6.0, m.Kda);
+        Assert.Contains("#8", m.BestMatchLabel);
+        Assert.Contains("5/1/1", m.BestMatchLabel);
+    }
+
+    [Fact]
     public void Match_Lists_Overall_And_New_Deltas_Are_Built()
     {
         var data = new[]

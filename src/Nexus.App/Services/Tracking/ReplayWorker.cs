@@ -1,6 +1,7 @@
 using System.Text.Json;
 using FortniteReplayReader;
 using FortniteReplayReader.Models;
+using FortniteReplayReader.Models.Events;
 using Microsoft.Extensions.Logging.Abstractions;
 using Nexus.App.Services.Tracking.Parsers;
 using Unreal.Core.Models.Enums;
@@ -78,11 +79,43 @@ public static class ReplayWorker
 
                 bool? won = placement == 1 ? true : null;
 
+                // Deaths: count elimination events where the owner was the eliminated player.
+                // Fall back to the player state death time, then to placement (a loss means one death,
+                // a win means zero) for replays where elimination events are missing.
+                int? deaths = null;
+                if (owner != null)
+                {
+                    var ownerIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    void AddOwnerId(string? value)
+                    {
+                        if (!string.IsNullOrWhiteSpace(value)) ownerIds.Add(value.Trim());
+                    }
+                    AddOwnerId(owner.PlayerId);
+                    AddOwnerId(owner.EpicId);
+                    AddOwnerId(owner.PlatformUniqueNetId);
+                    AddOwnerId(owner.PlayerName);
+
+                    int deathEvents = 0;
+                    var eliminations = replay.Eliminations != null ? replay.Eliminations.ToList() : new List<PlayerElimination>();
+                    foreach (var e in eliminations)
+                    {
+                        if (e.Knocked) continue;
+                        var eliminatedByEvent = !string.IsNullOrWhiteSpace(e.Eliminated) && ownerIds.Contains(e.Eliminated.Trim());
+                        var eliminatedById = e.EliminatedInfo?.Id != null && ownerIds.Contains(e.EliminatedInfo.Id.Trim());
+                        if (eliminatedByEvent || eliminatedById) deathEvents++;
+                    }
+                    if (deathEvents > 0) deaths = deathEvents;
+                    else if (owner.DeathTime.HasValue && owner.DeathTime.Value > 0) deaths = 1;
+                    else if (teamStats != null && teamStats.Position > 0) deaths = teamStats.Position == 1 ? 0 : 1;
+                    else if (owner.Placement.HasValue && owner.Placement.Value > 0) deaths = owner.Placement.Value == 1 ? 0 : 1;
+                }
+
                 var result = new
                 {
                     ok = true,
                     mode = modeName,
                     kills,
+                    deaths,
                     assists,
                     damage,
                     accuracy,

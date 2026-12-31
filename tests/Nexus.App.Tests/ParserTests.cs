@@ -241,6 +241,7 @@ public class ParserTests
         Assert.True(r!.Ok);
         Assert.Equal("events", r.Mode);
         Assert.Equal(4, r.Kills);
+        Assert.Equal(2, r.Deaths);
         Assert.Equal(1, r.Assists);
         Assert.Equal(812, r.Damage);
         Assert.Equal(5, r.Placement);

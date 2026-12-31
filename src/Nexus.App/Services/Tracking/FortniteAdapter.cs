@@ -197,7 +197,7 @@ public sealed class FortniteAdapter : GameAdapterBase
             Mode = match.Mode,
             Label = match.Label,
             Kills = result?.Ok == true ? result.Kills : null,
-            Deaths = null, // Fortnite replay stats do not include deaths
+            Deaths = result?.Ok == true ? result.Deaths : null,
             Assists = result?.Ok == true ? result.Assists : null,
             Damage = result?.Ok == true ? result.Damage : null,
             Placement = result?.Ok == true ? result.Placement : null,
