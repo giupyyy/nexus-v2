@@ -55,8 +55,8 @@ export async function renderClips(root, ctx) {
           ? emptyState({
               iconName: 'clips',
               title: clips.length === 0 ? 'No video clips indexed yet' : 'No clips match your filters',
-              desc: 'Click Rescan Folders to index .mp4/.mkv/.mov files from your Rewind folder (and any extra folders configured in Settings).',
-              actionHtml: `<button class="btn btn-primary btn-sm" id="cl-empty-scan" type="button">${icon('refresh', 14)}<span>Scan Rewind Folder</span></button>`
+              desc: 'Choose a clips folder in Settings, then rescan to index .mp4/.mkv/.mov files from your folders.',
+              actionHtml: `<button class="btn btn-primary btn-sm" id="cl-empty-scan" type="button">${icon('refresh', 14)}<span>Rescan Folders</span></button><button class="btn btn-sm" id="cl-empty-settings" type="button">${icon('settings', 14)}<span>Clips Settings</span></button>`
             })
           : `<div class="clips-grid">
               ${filtered.map((c) => `
@@ -117,6 +117,7 @@ export async function renderClips(root, ctx) {
     };
     root.querySelector('#cl-rescan')?.addEventListener('click', doScan);
     root.querySelector('#cl-empty-scan')?.addEventListener('click', doScan);
+    root.querySelector('#cl-empty-settings')?.addEventListener('click', () => ctx.navigate('settings'));
 
     root.querySelector('#cl-autolink')?.addEventListener('click', async () => {
       const r = await invoke('clips:autoLink');
@@ -192,12 +193,10 @@ export function openClipPlayerModal(clip, matches, onUpdated) {
           <input class="input" id="cp-tags" value="${esc(clip.tags || '')}" placeholder="1v2, headshot, endgame" />
         </div>
       </div>
-      <div class="row-between">
-        <label class="row" style="cursor:pointer;font-size:12.5px">
-          <input type="checkbox" id="cp-fav" ${clip.isFavorite ? 'checked' : ''} />
-          <span>Mark as Favorite</span>
-        </label>
-      </div>
+      <label class="row-between cp-fav-row">
+        <span style="font-size:12.5px;color:var(--text-secondary)">Mark as Favorite</span>
+        <span class="switch"><input type="checkbox" id="cp-fav" ${clip.isFavorite ? 'checked' : ''} /><span class="switch-track"></span></span>
+      </label>
       <div class="field">
         <label class="field-label">Notes</label>
         <textarea class="textarea" id="cp-notes" style="min-height:54px">${esc(clip.notes || '')}</textarea>

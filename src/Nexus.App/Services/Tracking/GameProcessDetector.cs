@@ -30,7 +30,7 @@ public static class StartupService
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string ValueName = "NEXUS";
 
-    public static void Apply(bool enabled, bool startHidden = false)
+    public static void Apply(bool enabled)
     {
         try
         {
@@ -40,7 +40,7 @@ public static class StartupService
             {
                 var exe = Environment.ProcessPath;
                 if (!string.IsNullOrWhiteSpace(exe))
-                    key.SetValue(ValueName, startHidden ? $"\"{exe}\" --hidden" : $"\"{exe}\"");
+                    key.SetValue(ValueName, $"\"{exe}\"");
             }
             else
             {
@@ -48,21 +48,6 @@ public static class StartupService
             }
         }
         catch { }
-    }
-
-    /// <summary>True when the Run entry passes --hidden (start in the tray without a window).</summary>
-    public static bool IsStartHidden()
-    {
-        try
-        {
-            using var key = Registry.CurrentUser.OpenSubKey(RunKey, writable: false);
-            var value = key?.GetValue(ValueName) as string;
-            return value != null && value.Contains("--hidden", StringComparison.OrdinalIgnoreCase);
-        }
-        catch
-        {
-            return false;
-        }
     }
 
     public static bool IsEnabled()

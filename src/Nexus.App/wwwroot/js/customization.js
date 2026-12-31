@@ -99,9 +99,6 @@ export const DEFAULT_CUSTOMIZATION = {
   backgroundDim: 55,
   backgroundBlur: 0,
   adaptiveBackground: true,
-  sidebarCollapsed: false,
-  sidebarOrder: ['dashboard', 'tracker', 'sessions', 'compare', 'tournaments', 'matches', 'customization', 'monitor', 'clips', 'data', 'settings'],
-  hiddenNav: [],
   dashboardWidgets: [
     { id: 'hero', visible: true, span: 2, order: 0 },
     { id: 'games', visible: true, span: 2, order: 1 },
@@ -124,7 +121,7 @@ export const WIDGET_META = {
   recentSessions: { label: 'Fortnite Sessions', desc: 'Archived Fortnite replay sessions (optional)', icon: 'sessions' },
   tournaments: { label: 'Tournament Snapshot', desc: 'Fortnite event points, elims and games (optional)', icon: 'trophy' },
   insights: { label: 'Fortnite Match Insights', desc: 'Placement, eliminations and drop spots from archived Fortnite matches (optional)', icon: 'sparkles' },
-  recentClips: { label: 'Recent Clips', desc: 'Opt-in Rewind clip cards', icon: 'clips' }
+  recentClips: { label: 'Recent Clips', desc: 'Latest indexed clips from your clip folders', icon: 'clips' }
 };
 
 export function hexToRgb(hex) {
@@ -178,33 +175,11 @@ function ensureAccentContrast(accent, backdrop, lightTheme) {
 
 export function sanitizeCustomization(input = {}) {
   const d = DEFAULT_CUSTOMIZATION;
-  const knownIds = new Set(d.sidebarOrder);
   const clamp = (v, lo, hi, fallback) => {
     const n = Number(v);
     return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : fallback;
   };
   const hex = (v, fb) => (/^#[0-9a-fA-F]{6}$/.test(v || '') ? v.toUpperCase() : fb);
-
-  // Legacy orders (from before Info moved to the pinned footer and Compare existed) are
-  // replaced by the new default order so every view sits in a sensible place.
-  const legacyOrder = !Array.isArray(input.sidebarOrder) || input.sidebarOrder.includes('info') || !input.sidebarOrder.includes('compare');
-  const order = [];
-  for (const id of legacyOrder ? d.sidebarOrder : input.sidebarOrder) {
-    if (knownIds.has(id) && !order.includes(id)) order.push(id);
-  }
-  // Any missing entry slots into its natural place instead of the end.
-  d.sidebarOrder.forEach((id, idx) => {
-    if (order.includes(id)) return;
-    let insertAt = order.length;
-    for (let j = idx + 1; j < d.sidebarOrder.length; j++) {
-      const pos = order.indexOf(d.sidebarOrder[j]);
-      if (pos !== -1) { insertAt = pos; break; }
-    }
-    order.splice(insertAt, 0, id);
-  });
-
-  const hidden = (Array.isArray(input.hiddenNav) ? input.hiddenNav : [])
-    .filter((id) => knownIds.has(id) && id !== 'settings');
 
   // Layouts saved before dashboard version 2 reset once to the new multi-game defaults.
   const useSavedLayout = (Number(input.dashboardVersion) || 0) >= 2;
@@ -252,9 +227,6 @@ export function sanitizeCustomization(input = {}) {
     backgroundDim: hasImage ? Math.max(25, dim) : dim,
     backgroundBlur: clamp(input.backgroundBlur, 0, 24, 0),
     adaptiveBackground: input.adaptiveBackground !== false,
-    sidebarCollapsed: Boolean(input.sidebarCollapsed),
-    sidebarOrder: order,
-    hiddenNav: [...new Set(hidden)],
     dashboardVersion: 2,
     dashboardWidgets: widgets
   };
@@ -483,7 +455,6 @@ export function applyCustomization(raw) {
   root.style.setProperty('--density-gap', `${densityGap}px`);
   root.style.setProperty('--nav-pad', `${navPad}px`);
   root.style.setProperty('--anim', c.animations && c.animTransitions ? '0.14s' : '0.001s');
-  root.style.setProperty('--sidebar-w', c.sidebarCollapsed ? '68px' : '232px');
 
   root.dataset.themeLight = lightTheme ? '1' : '0';
   root.dataset.pattern = c.backgroundPattern;
@@ -493,7 +464,6 @@ export function applyCustomization(raw) {
   body.classList.toggle('fx-no-pulse', !c.animPulse || !c.animations);
   body.classList.toggle('fx-no-bg', !c.animBackground || !c.animations);
   body.classList.toggle('fx-unfocused', Boolean(c.pauseWhenUnfocused && typeof document.hasFocus === 'function' && !document.hasFocus()));
-  body.classList.toggle('sidebar-collapsed', c.sidebarCollapsed);
   body.classList.toggle('has-bg-image', hasImage);
   body.classList.toggle('adaptive-bg', adaptiveOn);
   body.classList.toggle('glow-on', c.glow);

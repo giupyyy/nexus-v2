@@ -39,7 +39,7 @@ public sealed class SettingsService
             ReplaySourceFolder = defaultDemos,
             ArchiveFolder = defaultArchive,
             ClipFolders = new List<string>(),
-            ClipsEnabled = false,
+            ClipsEnabled = true,
             ClipAutoMatchWindowMinutes = 15,
             ConfirmStopSession = true,
             DefaultGameMode = "Ranked Solo"
@@ -60,8 +60,8 @@ public sealed class SettingsService
         {
             var loaded = JsonSerializer.Deserialize<AppSettings>(raw, _jsonOpts) ?? BuildDefaults();
             loaded.ClipFolders ??= new List<string>();
-            // Clips are strictly opt-in: never enabled automatically from legacy settings.
-            loaded.ClipsEnabled = false;
+            // Clips are always available; a folder must still be chosen before anything is scanned.
+            loaded.ClipsEnabled = true;
             if (string.IsNullOrWhiteSpace(loaded.ArchiveFolder))
                 loaded.ArchiveFolder = Path.Combine(_db.DataDirectory, "Replays");
             Directory.CreateDirectory(loaded.ArchiveFolder);
@@ -83,11 +83,8 @@ public sealed class SettingsService
             .ToList();
         settings.ClipAutoMatchWindowMinutes = Math.Clamp(settings.ClipAutoMatchWindowMinutes, 1, 180);
 
-        // Clips can only be enabled when at least one valid folder has been chosen by the user.
-        if (!settings.ClipsEnabled || !settings.ClipFolders.Any(Directory.Exists))
-        {
-            settings.ClipsEnabled = false;
-        }
+        // Clips are always on. Without a valid folder the clip library stays empty.
+        settings.ClipsEnabled = true;
 
         if (!string.IsNullOrWhiteSpace(settings.ArchiveFolder))
         {

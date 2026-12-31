@@ -482,7 +482,7 @@ export async function renderDashboard(root, ctx) {
   const ordered = (cust.dashboardWidgets || [])
     .slice()
     .sort((a, b) => a.order - b.order)
-    .filter((w) => widgets[w.id] && w.visible !== false && (w.id !== 'recentClips' || dash.clipsEnabled));
+    .filter((w) => widgets[w.id] && w.visible !== false);
 
   root.innerHTML = ordered.length === 0
     ? `<div class="card">${emptyState({

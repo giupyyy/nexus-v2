@@ -24,9 +24,6 @@ public partial class App : Application
             return;
         }
 
-        // --hidden is used by the optional "Start with Windows, hidden in the tray" setting.
-        var startHidden = e.Args.Any(a => string.Equals(a, "--hidden", StringComparison.OrdinalIgnoreCase));
-
         // One NEXUS per user. Starting NEXUS again (for example from a desktop shortcut) asks the
         // running tray instance to recreate its window instead of starting a second copy.
         _instanceMutex = new Mutex(true, MutexName, out var createdNew);
@@ -34,15 +31,12 @@ public partial class App : Application
         {
             try { _instanceMutex.Dispose(); } catch { }
             _instanceMutex = null;
-            if (!startHidden)
+            try
             {
-                try
-                {
-                    using var signal = EventWaitHandle.OpenExisting(ShowEventName);
-                    signal.Set();
-                }
-                catch { }
+                using var signal = EventWaitHandle.OpenExisting(ShowEventName);
+                signal.Set();
             }
+            catch { }
             Shutdown(0);
             return;
         }
@@ -89,7 +83,7 @@ public partial class App : Application
         try
         {
             _host = new AppHost();
-            _host.Start(startHidden);
+            _host.Start();
         }
         catch (Exception ex)
         {

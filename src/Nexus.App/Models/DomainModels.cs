@@ -14,7 +14,6 @@ public sealed class AppSettings
     // Show the themed "Minimize to tray / Quit NEXUS" dialog when the window is closed.
     public bool ClosePromptEnabled { get; set; } = true;
     public bool StartWithWindows { get; set; }
-    public bool StartHidden { get; set; }
     public bool NotifyOnMatchSaved { get; set; } = true;
     public bool ConfirmStopSession { get; set; } = true;
     public string DefaultGameMode { get; set; } = "Ranked Solo";
@@ -67,18 +66,9 @@ public sealed class CustomizationSettings
     public int BackgroundDim { get; set; } = 55; // 0..90 percent
     public int BackgroundBlur { get; set; } = 0; // 0..24 px
     public bool AdaptiveBackground { get; set; } = true; // accent + surface colors follow the background image
-    public bool SidebarCollapsed { get; set; }
-    public List<string> SidebarOrder { get; set; } = new();
-    public List<string> HiddenNav { get; set; } = new();
     public List<WidgetLayout> DashboardWidgets { get; set; } = new();
     [JsonIgnore]
     public string BackgroundImageUrl { get; set; } = string.Empty;
-
-    // "settings" is always visible. "info" is pinned at the very bottom of the sidebar and is not part of this list.
-    public static readonly string[] DefaultSidebarOrder =
-    {
-        "dashboard", "tracker", "sessions", "compare", "tournaments", "matches", "customization", "monitor", "clips", "settings"
-    };
 
     // Default dashboard: multi-game tracker first. Fortnite archive widgets stay available
     // in Customization but are hidden by default.
@@ -116,9 +106,6 @@ public sealed class CustomizationSettings
             BackgroundDim = 55,
             BackgroundBlur = 0,
             AdaptiveBackground = true,
-            SidebarCollapsed = false,
-            SidebarOrder = DefaultSidebarOrder.ToList(),
-            HiddenNav = new List<string>(),
             DashboardWidgets = DefaultWidgets.Select((w, i) => new WidgetLayout
             {
                 Id = w.Id,
@@ -337,6 +324,6 @@ public sealed class DashboardSummary
     public TournamentRecord? ActiveTournament { get; set; }
     public bool ClipsEnabled { get; set; }
     public bool DemosFolderFound { get; set; }
-    public bool RewindFolderFound { get; set; }
+    public bool ClipsFolderFound { get; set; }
     public TrackingOverview? Tracking { get; set; }
 }

@@ -164,50 +164,6 @@ public sealed class CustomizationService
         }
         result.BackgroundImageUrl = HasValidBackgroundImage(result) ? BackgroundImageUrl : string.Empty;
 
-        result.SidebarCollapsed = input.SidebarCollapsed;
-
-        // Legacy orders (before Info moved to the pinned footer and Compare existed) reset to the
-        // default order. Otherwise keep the user's order and slot missing entries in at their natural place.
-        var incomingOrder = input.SidebarOrder ?? new List<string>();
-        var legacyOrder = incomingOrder.Count == 0
-            || incomingOrder.Contains("info", StringComparer.OrdinalIgnoreCase)
-            || !incomingOrder.Contains("compare", StringComparer.OrdinalIgnoreCase);
-        var known = new HashSet<string>(CustomizationSettings.DefaultSidebarOrder, StringComparer.OrdinalIgnoreCase);
-        var ordered = new List<string>();
-        if (!legacyOrder)
-        {
-            foreach (var id in incomingOrder)
-            {
-                if (!string.IsNullOrWhiteSpace(id) && known.Contains(id) &&
-                    !ordered.Contains(id, StringComparer.OrdinalIgnoreCase))
-                {
-                    ordered.Add(id.ToLowerInvariant());
-                }
-            }
-        }
-        var defaults = CustomizationSettings.DefaultSidebarOrder;
-        for (var idx = 0; idx < defaults.Length; idx++)
-        {
-            var id = defaults[idx];
-            if (ordered.Contains(id, StringComparer.OrdinalIgnoreCase)) continue;
-            var insertAt = ordered.Count;
-            for (var j = idx + 1; j < defaults.Length; j++)
-            {
-                var pos = ordered.FindIndex(x => string.Equals(x, defaults[j], StringComparison.OrdinalIgnoreCase));
-                if (pos >= 0) { insertAt = pos; break; }
-            }
-            ordered.Insert(insertAt, id);
-        }
-        result.SidebarOrder = ordered;
-
-        // Settings can NEVER be hidden.
-        result.HiddenNav = (input.HiddenNav ?? new List<string>())
-            .Where(id => known.Contains(id ?? ""))
-            .Select(id => id!.ToLowerInvariant())
-            .Where(id => id != "settings")
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
         // Dashboard widgets: keep canonical set, apply user order/span/visibility.
         // Layouts saved before dashboard version 2 reset once to the multi-game defaults.
         result.DashboardVersion = 2;

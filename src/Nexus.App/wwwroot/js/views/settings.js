@@ -89,14 +89,13 @@ export async function renderSettings(root, ctx) {
       closeToTray: root.querySelector('#set-close-tray')?.checked ?? true,
       closePromptEnabled: root.querySelector('#set-close-prompt')?.checked ?? true,
       startWithWindows: root.querySelector('#set-startup')?.checked ?? false,
-      startHidden: root.querySelector('#set-start-hidden')?.checked ?? false,
       notifyOnMatchSaved: root.querySelector('#set-notify')?.checked ?? true,
       confirmStopSession: root.querySelector('#set-confirm')?.checked ?? true,
-      clipsEnabled: root.querySelector('#set-clips-enabled')?.checked ?? false,
+      clipsEnabled: true,
       clipFolders
     };
     const res = await invoke('settings:save', payload);
-    s.clipsEnabled = Boolean(res.settings?.clipsEnabled);
+    s.clipsEnabled = true;
     ctx.appState.clipsEnabled = Boolean(res.clipsEnabled);
     dirty = false;
     lastSavedAt = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
@@ -158,7 +157,6 @@ export async function renderSettings(root, ctx) {
                 ${toggleRow({ id: 'set-close-prompt', title: 'Ask before closing', desc: 'Minimize to tray or quit NEXUS', checked: s.closePromptEnabled !== false })}
                 ${toggleRow({ id: 'set-close-tray', title: 'Close button minimizes to tray when not asking', checked: s.closeToTray !== false })}
                 ${toggleRow({ id: 'set-startup', title: 'Start with Windows', checked: s.startWithWindows })}
-                ${toggleRow({ id: 'set-start-hidden', title: 'Start hidden in the tray', checked: s.startHidden })}
               </div>
             </section>
 
@@ -195,13 +193,10 @@ export async function renderSettings(root, ctx) {
 
             <section class="card set-card">
               <div class="set-card-head">
-                <div class="set-card-title">${icon('clips', 15)}<span>Clips</span><span class="badge">Optional</span></div>
-                <label class="switch" title="Enable clips">
-                  <input type="checkbox" id="set-clips-enabled" ${s.clipsEnabled ? 'checked' : ''} />
-                  <span class="switch-track"></span>
-                </label>
+                <div class="set-card-title">${icon('clips', 15)}<span>Clips</span></div>
+                ${clipFolders.length > 0 ? `<span class="badge badge-ok">${clipFolders.length} folder(s)</span>` : ''}
               </div>
-              <div class="set-note">${icon('shield', 13)}<span>Read-only clip indexing. Off by default. Nothing is scanned until you choose a folder and turn this on.</span></div>
+              <div class="set-note">${icon('shield', 13)}<span>Read-only clip indexing. Choose a folder to scan your clips; files are never moved or changed.</span></div>
               <div class="stack-8" id="clip-folders-list">
                 ${clipFolders.length === 0
                   ? `<div class="mini-empty">${icon('folder', 15)}<span>No clips folder chosen.</span></div>`
@@ -214,13 +209,11 @@ export async function renderSettings(root, ctx) {
               </div>
               <div class="row-wrap">
                 <button class="btn btn-sm" id="add-clip-folder" type="button">${icon('plus', 14)}<span>Choose Clips Folder</span></button>
-                ${s.clipsEnabled ? `<span class="badge badge-ok">${clipFolders.length} folder(s)</span>` : ''}
               </div>
-              ${s.clipsEnabled ? `
-                <div class="field">
-                  <label class="field-label" for="set-window">Auto-match clip window (minutes)</label>
-                  <input class="input mono" type="number" min="1" max="180" id="set-window" value="${s.clipAutoMatchWindowMinutes ?? 15}" style="max-width:180px" />
-                </div>` : ''}
+              <div class="field">
+                <label class="field-label" for="set-window">Auto-match clip window (minutes)</label>
+                <input class="input mono" type="number" min="1" max="180" id="set-window" value="${s.clipAutoMatchWindowMinutes ?? 15}" style="max-width:180px" />
+              </div>
             </section>
           </div>
 
@@ -271,7 +264,7 @@ export async function renderSettings(root, ctx) {
       </div>
     `;
 
-    root.querySelectorAll('#set-demos, #set-archive, #set-mode, #set-window, #set-confirm, #set-tray, #set-close-prompt, #set-close-tray, #set-startup, #set-start-hidden, #set-notify').forEach((el) => {
+    root.querySelectorAll('#set-demos, #set-archive, #set-mode, #set-window, #set-confirm, #set-tray, #set-close-prompt, #set-close-tray, #set-startup, #set-notify').forEach((el) => {
       el.addEventListener('input', () => { dirty = true; paintStatus(); });
       el.addEventListener('change', () => { dirty = true; paintStatus(); });
     });
@@ -335,21 +328,6 @@ export async function renderSettings(root, ctx) {
         dirty = true;
         render();
       });
-    });
-    root.querySelector('#set-clips-enabled').addEventListener('change', async (e) => {
-      if (e.target.checked && clipFolders.length === 0) {
-        e.target.checked = false;
-        toast('Choose a clips folder first before enabling Clips.', 'error');
-        return;
-      }
-      try {
-        await persist(false);
-        toast(e.target.checked ? 'Clips enabled and scanned read-only.' : 'Clips disabled and hidden.', 'ok');
-        render();
-      } catch (err) {
-        toast(err.message, 'error');
-        render();
-      }
     });
     root.querySelector('#btn-backup').addEventListener('click', async () => {
       const r = await invoke('settings:backupDb');

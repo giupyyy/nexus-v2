@@ -176,17 +176,13 @@ public sealed class NexusBridge : IDisposable
                 "tournaments:save" => SaveTournament(p),
                 "tournaments:delete" => DeleteTournament(GetString(p, "id")),
 
-                // Clips (strictly opt-in, read-only)
-                "clips:list" => ClipsEnabled() ? _clips.GetAllWithSuggestions() : new List<ClipRecord>(),
+                // Clips (read-only; needs at least one folder in Settings)
+                "clips:list" => _clips.GetAllWithSuggestions(),
                 "clips:scan" => ClipsEnabled()
                     ? _clips.ScanAndRefresh()
-                    : throw new InvalidOperationException("Clips are disabled. Enable them in Settings by choosing a clips folder."),
-                "clips:update" => ClipsEnabled()
-                    ? UpdateClip(p)
-                    : throw new InvalidOperationException("Clips are disabled."),
-                "clips:autoLink" => ClipsEnabled()
-                    ? new { linkedCount = _clips.AutoLinkSuggestedClips() }
-                    : throw new InvalidOperationException("Clips are disabled."),
+                    : throw new InvalidOperationException("Choose a clips folder in Settings first."),
+                "clips:update" => UpdateClip(p),
+                "clips:autoLink" => new { linkedCount = _clips.AutoLinkSuggestedClips() },
 
                 // System Monitor
                 "system:history" => _monitor.GetHistory(),
@@ -592,7 +588,7 @@ public sealed class NexusBridge : IDisposable
         return new { ok = true, undoId };
     }
 
-    private bool ClipsEnabled() => _settings.Current.ClipsEnabled && _settings.HasValidClipFolders();
+    private bool ClipsEnabled() => _settings.HasValidClipFolders();
 
     private object GetSettingsBundle() => new
     {
@@ -681,7 +677,7 @@ public sealed class NexusBridge : IDisposable
             ActiveTournament = activeTournament,
             ClipsEnabled = clipsOn,
             DemosFolderFound = Directory.Exists(_settings.Current.ReplaySourceFolder),
-            RewindFolderFound = clipsOn,
+            ClipsFolderFound = clipsOn,
             Tracking = _tracking.CurrentOverview
         };
     }
@@ -1011,9 +1007,9 @@ public sealed class NexusBridge : IDisposable
         if (p["tourCompleted"] == null) updated.TourCompleted = _settings.Current.TourCompleted;
         var saved = _settings.Save(updated);
         _watcher.Reconfigure();
-        StartupService.Apply(saved.StartWithWindows, saved.StartHidden);
+        StartupService.Apply(saved.StartWithWindows);
         _tracking.RefreshOverview();
-        if (saved.ClipsEnabled)
+        if (_settings.HasValidClipFolders())
         {
             _ = Task.Run(() => _clips.ScanAndRefresh());
         }

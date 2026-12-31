@@ -23,12 +23,12 @@ export const NAV_ITEMS = [
   { id: 'compare', label: 'Compare', icon: 'compare', subtitle: 'Whole sessions, single matches and time ranges, per game' },
   { id: 'tournaments', label: 'Tournaments', icon: 'trophy', subtitle: 'Configurable scoring and event tracking' },
   { id: 'matches', label: 'Matches & Stats', icon: 'matches', subtitle: 'Replay archive, manual stats and charts' },
-  { id: 'clips', label: 'Clips', icon: 'clips', subtitle: 'Optional read-only Rewind clip library' },
+  { id: 'clips', label: 'Clips', icon: 'clips', subtitle: 'Read-only clip library' },
   { id: 'monitor', label: 'System Monitor', icon: 'monitor', subtitle: 'Real-time Windows hardware telemetry' },
   { id: 'customization', label: 'Customization', icon: 'palette', subtitle: 'Themes, colors, layout and widget studio' },
   { id: 'data', label: 'Data & Repair', icon: 'shield', subtitle: 'Backups, import/export, undo delete, repair and crash log' },
   { id: 'info', label: 'Info', icon: 'info', subtitle: 'About NEXUS and its creator', pinned: true },
-  { id: 'settings', label: 'Settings', icon: 'settings', subtitle: 'Profile, paths, optional clips, backups and preferences', locked: true }
+  { id: 'settings', label: 'Settings', icon: 'settings', subtitle: 'Profile, paths, clips, backups and preferences', locked: true }
 ];
 
 const PAGE_MAP = Object.fromEntries(NAV_ITEMS.map((p) => [p.id, p]));
@@ -48,19 +48,13 @@ export const appState = {
 let saveTimer = null;
 let saveSeq = 0;
 
-export function isNavVisible(id) {
-  if (id === 'settings' || id === 'info' || id === 'data') return true;
-  if (id === 'clips' && !appState.clipsEnabled) return false;
-  return !appState.customization.hiddenNav.includes(id);
+export function isNavVisible() {
+  return true;
 }
 
 export function getVisibleNavItems() {
-  const main = appState.customization.sidebarOrder
-    .filter((id) => id !== 'info')
-    .filter(isNavVisible)
-    .map((id) => PAGE_MAP[id])
-    .filter(Boolean);
-  return [...main, PAGE_MAP.info];
+  // Fixed sidebar: every view is always visible. Info stays pinned at the bottom.
+  return [...NAV_ITEMS.filter((item) => item.id !== 'info'), PAGE_MAP.info];
 }
 
 async function emitCustomizationStatus(text, state = 'ok') {
@@ -99,8 +93,7 @@ export async function saveCustomization(next, options = {}) {
 }
 
 export function navigate(route, options = {}) {
-  let page = PAGE_MAP[route] || PAGE_MAP.dashboard;
-  if (!isNavVisible(page.id)) page = PAGE_MAP.dashboard;
+  const page = PAGE_MAP[route] || PAGE_MAP.dashboard;
   appState.route = page.id;
 
   document.getElementById('page-title').textContent = page.label;
@@ -186,17 +179,6 @@ export function buildSidebar() {
     infoBtn.onclick = () => navigate('info');
   }
 
-  const collapseBtn = document.getElementById('sidebar-collapse-btn');
-  if (collapseBtn) {
-    const collapsed = appState.customization.sidebarCollapsed;
-    collapseBtn.innerHTML = icon(collapsed ? 'expand' : 'collapse', 15);
-    collapseBtn.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
-    collapseBtn.onclick = () => saveCustomization({
-      ...appState.customization,
-      sidebarCollapsed: !appState.customization.sidebarCollapsed
-    });
-  }
-
   document.getElementById('cmd-trigger-label').innerHTML = `${icon('search', 13)}<span>Quick jump…</span>`;
   document.getElementById('cmd-palette-trigger').onclick = openCommandPalette;
   const themeBtn = document.getElementById('topbar-theme-btn');
@@ -223,13 +205,11 @@ export function buildSidebar() {
 export async function refreshShellStatus() {
   try {
     const dash = await invoke('dashboard:get');
-    const clipsChanged = appState.clipsEnabled !== Boolean(dash.clipsEnabled);
     appState.clipsEnabled = Boolean(dash.clipsEnabled);
     appState.activeSession = dash.activeSession || null;
     appState.dashboardCounts = { matches: dash.totalMatches ?? 0, clips: dash.totalClips ?? 0 };
     updateSessionChrome();
     updateNavBadges(dash);
-    if (clipsChanged) buildSidebar();
   } catch { }
 }
 
@@ -260,21 +240,13 @@ function updateNavBadges(dash) {
 }
 
 function updateSessionChrome() {
-  const dot = document.getElementById('sb-session-dot');
-  const lbl = document.getElementById('sb-session-label');
-  const meta = document.getElementById('sb-session-meta');
   const btn = document.getElementById('topbar-session-btn');
+  if (!btn) return;
 
   if (appState.activeSession) {
-    dot.className = 'status-dot live';
-    lbl.textContent = appState.activeSession.name;
-    meta.textContent = `${appState.activeSession.matchCount} game(s) · ${fmtElapsed(appState.activeSession.startedAtUtc)}`;
     btn.className = 'btn btn-danger btn-sm';
     btn.innerHTML = `${icon('stop', 13)}<span>Stop Session</span>`;
   } else {
-    dot.className = 'status-dot idle';
-    lbl.textContent = 'No Active Session';
-    meta.textContent = 'Ready to archive replays';
     btn.className = 'btn btn-primary btn-sm';
     btn.innerHTML = `${icon('play', 13)}<span>Start Session</span>`;
   }

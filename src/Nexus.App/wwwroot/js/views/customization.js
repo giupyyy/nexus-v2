@@ -1,10 +1,16 @@
 import { invoke } from '../bridge.js';
 import { icon } from '../icons.js';
 import { esc, toast, openModal } from '../ui.js';
-import { appState, saveCustomization, NAV_ITEMS } from '../app.js';
-import { PRESETS, FONT_PAIRINGS, PATTERNS, WIDGET_META, sanitizeCustomization, loadMyThemes, saveMyTheme, deleteMyTheme } from '../customization.js';
+import { appState, saveCustomization } from '../app.js';
+import { PRESETS, FONT_PAIRINGS, PATTERNS, WIDGET_META, DEFAULT_CUSTOMIZATION, sanitizeCustomization, loadMyThemes, saveMyTheme, deleteMyTheme } from '../customization.js';
 
 let activeTab = 'appearance';
+
+const rangePct = (value, min, max) => {
+  const n = Number(value);
+  if (!Number.isFinite(n) || max === min) return '50%';
+  return `${Math.max(0, Math.min(100, ((n - min) / (max - min)) * 100))}%`;
+};
 
 export async function renderCustomization(root, ctx) {
   let statusText = 'Saved automatically';
@@ -40,6 +46,73 @@ export async function renderCustomization(root, ctx) {
       <span class="status-dot" style="${statusState === 'error' ? 'background:var(--danger)' : statusState === 'saving' ? 'background:var(--warn)' : ''}"></span>
       <span>${esc(statusText)}</span>
     </span>`;
+
+  const rangeField = ({ field, label, min, max, value, unit = '' }) => `
+    <div class="range-field">
+      <div class="range-head">
+        <span class="range-label">${esc(label)}</span>
+        <span class="range-value mono" id="lbl-${field}">${value}${unit}</span>
+      </div>
+      <input class="cust-range" type="range" min="${min}" max="${max}" step="1" data-slider="${field}" value="${value}" style="--pct:${rangePct(value, min, max)}" />
+      <div class="range-ends"><span>${min}${unit}</span><span>${max}${unit}</span></div>
+    </div>`;
+
+  const previewHtml = () => `
+    <div class="np-app">
+      <div class="np-side">
+        <div class="np-brand"><span class="np-logo"></span><span>NEXUS</span></div>
+        <div class="np-nav active"><span class="np-nav-dot"></span><span class="np-nav-bar"></span></div>
+        <div class="np-nav"><span class="np-nav-dot"></span><span class="np-nav-bar"></span></div>
+        <div class="np-nav"><span class="np-nav-dot"></span><span class="np-nav-bar"></span></div>
+        <div class="np-nav"><span class="np-nav-dot"></span><span class="np-nav-bar"></span></div>
+        <div class="np-side-foot"></div>
+      </div>
+      <div class="np-main">
+        <div class="np-top">
+          <div class="np-top-text"><strong>Dashboard</strong><span>Your games at a glance</span></div>
+          <span class="badge badge-volt">LIVE</span>
+        </div>
+        <div class="np-hero">
+          <div>
+            <div class="np-hero-title">Good evening</div>
+            <div class="np-hero-sub">NEXUS tracks your games automatically. Set up a game once, then just play.</div>
+          </div>
+          <span class="np-btn np-btn-primary">Set up Auto Tracking</span>
+        </div>
+        <div class="np-grid">
+          <div class="np-widget np-span-2">
+            <div class="np-w-head"><span>Your Games</span><span class="np-chip">3 tracked</span></div>
+            <div class="np-games">
+              <div class="np-game"><span class="np-game-ic"></span><div><strong>Valorant</strong><small>67% win rate · 1.50 K/D</small></div></div>
+              <div class="np-game"><span class="np-game-ic cyan"></span><div><strong>Counter-Strike 2</strong><small>50% win rate · 1.38 K/D</small></div></div>
+              <div class="np-game"><span class="np-game-ic soft"></span><div><strong>Rocket League</strong><small>100% win rate · 2 goals</small></div></div>
+            </div>
+          </div>
+          <div class="np-widget">
+            <div class="np-w-head"><span>Recent Matches</span><span class="np-chip">Live</span></div>
+            <div class="np-rows">
+              <div class="np-row"><span class="np-dot ok"></span><span class="np-bar wide"></span><span class="np-tag win">Win</span></div>
+              <div class="np-row"><span class="np-dot ok"></span><span class="np-bar"></span><span class="np-tag win">Win</span></div>
+              <div class="np-row"><span class="np-dot bad"></span><span class="np-bar wide"></span><span class="np-tag loss">Loss</span></div>
+              <div class="np-row"><span class="np-dot ok"></span><span class="np-bar"></span><span class="np-tag win">Win</span></div>
+            </div>
+          </div>
+          <div class="np-widget">
+            <div class="np-w-head"><span>Tracking Status</span></div>
+            <div class="np-rows">
+              <div class="np-row"><span class="np-dot ok"></span><span class="np-bar"></span><span class="np-tag">Armed</span></div>
+              <div class="np-row"><span class="np-dot"></span><span class="np-bar wide"></span><span class="np-tag">Off</span></div>
+              <div class="np-row"><span class="np-dot ok"></span><span class="np-bar"></span><span class="np-tag">Armed</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="np-actions">
+          <span class="np-btn np-btn-primary">Open Auto Tracking</span>
+          <span class="np-btn">Compare</span>
+          <span class="np-tag cyan">Cyan accent</span>
+        </div>
+      </div>
+    </div>`;
 
   const renderAppearance = (c) => {
     const myThemes = loadMyThemes();
@@ -99,7 +172,7 @@ export async function renderCustomization(root, ctx) {
         <div class="card-header" style="margin-bottom:2px">
           <div>
             <div class="card-title">${icon('palette', 15)}<span>Custom Colors</span></div>
-            <div class="card-sub">Accent, secondary accent, background and card colors — text contrast and accent readability are adjusted automatically.</div>
+            <div class="card-sub">Accent, secondary accent, background and card colors — contrast is adjusted automatically.</div>
           </div>
           ${c.backgroundImagePath && c.adaptiveBackground ? `<span class="badge badge-cyan" title="Turn off Match colors to background image to use your own colors">ADAPTIVE FROM IMAGE</span>` : ''}
         </div>
@@ -129,18 +202,9 @@ export async function renderCustomization(root, ctx) {
           </div>
         </div>
         <div class="form-grid-2">
-          <div class="slider-field">
-            <div class="slider-head"><span>Font Size</span><span class="mono" id="lbl-fontScale">${Math.round(c.fontScale * 100)}%</span></div>
-            <input class="cust-range" type="range" min="85" max="130" step="1" data-slider="fontScale" value="${Math.round(c.fontScale * 100)}" />
-          </div>
-          <div class="slider-field">
-            <div class="slider-head"><span>Corner Radius</span><span class="mono" id="lbl-cornerRadius">${c.cornerRadius}px</span></div>
-            <input class="cust-range" type="range" min="0" max="22" step="1" data-slider="cornerRadius" value="${c.cornerRadius}" />
-          </div>
-          <div class="slider-field">
-            <div class="slider-head"><span>Card Transparency</span><span class="mono" id="lbl-transparency">${c.transparency}%</span></div>
-            <input class="cust-range" type="range" min="0" max="35" step="1" data-slider="transparency" value="${c.transparency}" />
-          </div>
+          ${rangeField({ field: 'fontScale', label: 'Font Size', min: 85, max: 130, value: Math.round(c.fontScale * 100), unit: '%' })}
+          ${rangeField({ field: 'cornerRadius', label: 'Corner Radius', min: 0, max: 22, value: c.cornerRadius, unit: 'px' })}
+          ${rangeField({ field: 'transparency', label: 'Card Transparency', min: 0, max: 35, value: c.transparency, unit: '%' })}
           <div class="field">
             <label class="field-label">Interface Density</label>
             <div class="segmented">
@@ -170,19 +234,21 @@ export async function renderCustomization(root, ctx) {
             <div class="field-hint">${esc((PATTERNS[c.backgroundPattern] || PATTERNS.aurora).desc)}</div>
           </div>
         </div>
-        <div class="toggle-row">
-          <div>
-            <div style="font-weight:600">Accent Glow</div>
-            <div style="font-size:11.5px;color:var(--text-muted)">Adds a soft glow to primary buttons, active nav items and cards.</div>
-          </div>
-          <label class="switch"><input type="checkbox" id="cust-glow" ${c.glow ? 'checked' : ''} /><span class="switch-track"></span></label>
-        </div>
-        <div class="toggle-row">
-          <div>
-            <div style="font-weight:600">Animations</div>
-            <div style="font-size:11.5px;color:var(--text-muted)">Smooth view transitions, pulsing live indicators and hover motion.</div>
-          </div>
-          <label class="switch"><input type="checkbox" id="cust-animations" ${c.animations ? 'checked' : ''} /><span class="switch-track"></span></label>
+        <div class="set-rows">
+          <label class="set-row set-row-toggle">
+            <span class="set-row-text">
+              <span class="set-row-title">Accent Glow</span>
+              <span class="set-row-desc">Adds a soft glow to primary buttons, active nav items and cards.</span>
+            </span>
+            <span class="switch"><input type="checkbox" id="cust-glow" ${c.glow ? 'checked' : ''} /><span class="switch-track"></span></span>
+          </label>
+          <label class="set-row set-row-toggle">
+            <span class="set-row-text">
+              <span class="set-row-title">Animations</span>
+              <span class="set-row-desc">Smooth view transitions, pulsing live indicators and hover motion.</span>
+            </span>
+            <span class="switch"><input type="checkbox" id="cust-animations" ${c.animations ? 'checked' : ''} /><span class="switch-track"></span></span>
+          </label>
         </div>
         <div class="anim-options ${c.animations ? '' : 'anim-options-off'}">
           <label class="anim-opt"><input type="checkbox" data-anim="animTransitions" ${c.animTransitions ? 'checked' : ''} /><span>View &amp; panel transitions</span></label>
@@ -197,33 +263,10 @@ export async function renderCustomization(root, ctx) {
         <div class="card-header" style="margin-bottom:2px">
           <div>
             <div class="card-title">${icon('eye', 15)}<span>Live Preview</span></div>
-            <div class="card-sub">Sample interface using your current colors, fonts, radius and pattern.</div>
+            <div class="card-sub">Sample dashboard using your current colors, fonts, radius and pattern.</div>
           </div>
         </div>
-        <div class="theme-preview">
-          <div class="tp-side">
-            <div class="tp-brand"><img src="assets/nexus-icon-64.png" alt="" width="18" height="18" /><span>NEXUS</span></div>
-            <div class="tp-nav active"></div>
-            <div class="tp-nav"></div>
-            <div class="tp-nav"></div>
-          </div>
-          <div class="tp-main">
-            <div class="row-between" style="margin-bottom:10px">
-              <strong style="font-family:var(--font-display);font-size:15px">Dashboard</strong>
-              <span class="badge badge-volt">LIVE</span>
-            </div>
-            <div class="tp-card">
-              <div class="tp-label">Weekly Goals</div>
-              <div class="row-between" style="margin-bottom:6px"><span style="font-size:11px;color:var(--text-secondary)">Eliminations</span><span class="mono" style="font-size:11px;color:var(--accent)">38 / 50</span></div>
-              <div class="bar-track"><div class="bar-fill volt" style="width:76%"></div></div>
-            </div>
-            <div class="row-wrap" style="margin-top:10px">
-              <button class="btn btn-primary btn-sm tp-preview-btn" type="button" tabindex="-1">Primary Action</button>
-              <button class="btn btn-sm tp-preview-btn" type="button" tabindex="-1">Secondary</button>
-              <span class="badge badge-cyan">Cyan</span>
-            </div>
-          </div>
-        </div>
+        ${previewHtml()}
       </section>
 
       <section class="card stack-12">
@@ -242,125 +285,176 @@ export async function renderCustomization(root, ctx) {
           <div class="wallpaper-grid" id="cust-wallpapers"><div class="field-hint">Loading wallpapers…</div></div>
         </div>
         ${c.backgroundImagePath
-          ? `<div class="mono" style="font-size:11.5px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.backgroundImagePath)}</div>`
-          : `<div style="font-size:12px;color:var(--text-muted)">No background image selected.</div>`}
+          ? `<div class="set-path mono" title="${esc(c.backgroundImagePath)}">${esc(c.backgroundImagePath)}</div>`
+          : `<div class="set-hint">No background image selected.</div>`}
         <div class="form-grid-2">
-          <div class="slider-field">
-            <div class="slider-head"><span>Image Dim</span><span class="mono" id="lbl-backgroundDim">${c.backgroundDim}%</span></div>
-            <input class="cust-range" type="range" min="0" max="90" step="1" data-slider="backgroundDim" value="${c.backgroundDim}" />
-          </div>
-          <div class="slider-field">
-            <div class="slider-head"><span>Image Blur</span><span class="mono" id="lbl-backgroundBlur">${c.backgroundBlur}px</span></div>
-            <input class="cust-range" type="range" min="0" max="24" step="1" data-slider="backgroundBlur" value="${c.backgroundBlur}" />
-          </div>
+          ${rangeField({ field: 'backgroundDim', label: 'Image Dim', min: 0, max: 90, value: c.backgroundDim, unit: '%' })}
+          ${rangeField({ field: 'backgroundBlur', label: 'Image Blur', min: 0, max: 24, value: c.backgroundBlur, unit: 'px' })}
         </div>
-        <div class="toggle-row">
-          <div>
-            <div style="font-weight:600">Match colors to background image</div>
-            <div style="font-size:11.5px;color:var(--text-muted)">Picks the main colors of your image for accents and glass surfaces, and keeps the image clear (at most 24% dim) so it stays visible behind the interface.</div>
-          </div>
-          <label class="switch" title="Match colors to background image"><input type="checkbox" id="cust-adaptive" ${c.adaptiveBackground ? 'checked' : ''} ${c.backgroundImagePath ? '' : 'disabled'} /><span class="switch-track"></span></label>
+        <div class="set-rows">
+          <label class="set-row set-row-toggle">
+            <span class="set-row-text">
+              <span class="set-row-title">Match colors to background image</span>
+              <span class="set-row-desc">Picks the main colors of your image for accents and glass surfaces, and keeps the image clear (at most 24% dim).</span>
+            </span>
+            <span class="switch" title="Match colors to background image"><input type="checkbox" id="cust-adaptive" ${c.adaptiveBackground ? 'checked' : ''} ${c.backgroundImagePath ? '' : 'disabled'} /><span class="switch-track"></span></span>
+          </label>
         </div>
-        ${!c.backgroundImagePath ? '<div class="field-hint">Choose a background image first to turn on adaptive colors.</div>' : ''}
+        ${!c.backgroundImagePath ? '<div class="set-hint">Choose a background image first to turn on adaptive colors.</div>' : ''}
       </section>
     </div>`;
   };
 
-  const renderLayout = (c) => {
-    const widgets = c.dashboardWidgets.slice().sort((a, b) => a.order - b.order);
-    return `
-      <div class="stack-16">
-        <section class="card stack-12">
-          <div class="card-header" style="margin-bottom:2px">
-            <div>
-              <div class="card-title">${icon('layout', 15)}<span>Dashboard Widgets</span></div>
-              <div class="card-sub">Drag to reorder, toggle full/half width, or hide widgets you don't need. Changes apply live on your Dashboard.</div>
-            </div>
-            <button class="btn btn-sm btn-ghost" type="button" id="cust-open-dashboard">${icon('dashboard', 14)}<span>View Dashboard</span></button>
+  const mockWidget = (w) => {
+    switch (w.id) {
+      case 'hero':
+        return `<div class="dw-hero"><div><div class="dw-hero-title">Good evening</div><div class="dw-hero-sub">NEXUS tracks your games automatically.</div></div><span class="dw-btn-primary">Auto Tracking</span></div>`;
+      case 'games':
+        return `<div class="dw-widget">
+          <div class="dw-w-head"><span>Your Games</span><span class="dw-chip">3 tracked</span></div>
+          <div class="dw-games">
+            <div class="dw-game"><span class="dw-game-dot"></span><div><strong>Valorant</strong><small>67% WR · 1.50 K/D</small></div></div>
+            <div class="dw-game"><span class="dw-game-dot cyan"></span><div><strong>Counter-Strike 2</strong><small>50% WR · 1.38 K/D</small></div></div>
+            <div class="dw-game"><span class="dw-game-dot soft"></span><div><strong>Rocket League</strong><small>100% WR · 2 goals</small></div></div>
           </div>
-          <div class="stack-8" id="widget-list">
-            ${widgets.map((w, i) => {
-              const meta = WIDGET_META[w.id] || { label: w.id, desc: '' };
-              const disabledClips = w.id === 'recentClips' && !appState.clipsEnabled;
-              return `
-                <div class="layout-row" draggable="true" data-widget-row="${w.id}" data-idx="${i}">
-                  <span class="drag-handle" title="Drag to reorder">${icon('grip', 15)}</span>
-                  <div style="min-width:0;flex:1">
-                    <div class="layout-name">${esc(meta.label)} ${disabledClips ? '<span class="badge" style="margin-left:6px">Clips off</span>' : ''}</div>
-                    <div class="layout-hint">${esc(meta.desc)}</div>
-                  </div>
-                  <div class="layout-actions">
-                    <button class="icon-btn" data-w-up="${i}" type="button" title="Move up" ${i === 0 ? 'disabled' : ''}>${icon('arrowUp', 14)}</button>
-                    <button class="icon-btn" data-w-down="${i}" type="button" title="Move down" ${i === widgets.length - 1 ? 'disabled' : ''}>${icon('arrowDown', 14)}</button>
-                    <button class="btn btn-xs" data-w-span="${w.id}" type="button" title="Toggle widget width">${w.span === 2 ? 'Full' : 'Half'}</button>
-                    <button class="btn btn-xs ${w.visible ? '' : 'btn-ghost'}" data-w-vis="${w.id}" type="button" title="Show / hide widget">${icon(w.visible ? 'eye' : 'eyeOff', 13)}</button>
-                  </div>
-                </div>`;
-            }).join('')}
+        </div>`;
+      case 'recentMatches':
+        return `<div class="dw-widget">
+          <div class="dw-w-head"><span>Recent Matches</span><span class="dw-chip">All games</span></div>
+          <div class="dw-rows">
+            <div class="dw-row"><span class="dw-dot ok"></span><span class="dw-row-main">Valorant · Ascent</span><span class="dw-badge win">Win</span></div>
+            <div class="dw-row"><span class="dw-dot ok"></span><span class="dw-row-main">CS2 · Mirage</span><span class="dw-badge win">Win</span></div>
+            <div class="dw-row"><span class="dw-dot bad"></span><span class="dw-row-main">Valorant · Haven</span><span class="dw-badge loss">Loss</span></div>
           </div>
-        </section>
-
-        <section class="card stack-12">
-          <div class="card-title">${icon('sparkles', 15)}<span>Live Layout Preview</span></div>
-          <div class="mini-preview">
-            ${widgets.filter((w) => w.visible).map((w) => `
-              <div class="mini-widget span-${w.span}" style="opacity:${w.id === 'recentClips' && !appState.clipsEnabled ? 0.45 : 1}">
-                ${icon((WIDGET_META[w.id] && WIDGET_META[w.id].icon) || 'layout', 13)}
-                <span>${esc((WIDGET_META[w.id] || {}).label || w.id)}</span>
-              </div>
-            `).join('')}
+        </div>`;
+      case 'telemetry':
+        return `<div class="dw-widget">
+          <div class="dw-w-head"><span>System</span><span class="dw-chip">Live</span></div>
+          <div class="dw-telemetry">
+            <div class="dw-stat"><small>CPU</small><strong>12%</strong><span class="dw-track"><span style="width:34%"></span></span></div>
+            <div class="dw-stat"><small>RAM</small><strong>43%</strong><span class="dw-track accent"><span style="width:43%"></span></span></div>
+            <div class="dw-stat"><small>NET</small><strong>3 KB/s</strong><span class="dw-track cyan"><span style="width:22%"></span></span></div>
+            <div class="dw-stat"><small>GPU</small><strong>4%</strong><span class="dw-track violet"><span style="width:12%"></span></span></div>
           </div>
-        </section>
-      </div>`;
+        </div>`;
+      case 'trackingStatus':
+        return `<div class="dw-widget">
+          <div class="dw-w-head"><span>Tracking Status</span></div>
+          <div class="dw-rows">
+            <div class="dw-row"><span class="dw-dot ok"></span><span class="dw-row-main">Valorant</span><span class="dw-badge win">Armed</span></div>
+            <div class="dw-row"><span class="dw-dot"></span><span class="dw-row-main">Counter-Strike 2</span><span class="dw-badge">Off</span></div>
+            <div class="dw-row"><span class="dw-dot"></span><span class="dw-row-main">Rocket League</span><span class="dw-badge">Off</span></div>
+          </div>
+        </div>`;
+      case 'tournaments':
+        return `<div class="dw-widget">
+          <div class="dw-w-head"><span>Tournament Snapshot</span></div>
+          <div class="dw-tourney"><div><strong>Solo Cash Cup</strong><small>6 games · EU</small></div><span class="dw-points">128</span></div>
+        </div>`;
+      case 'insights':
+        return `<div class="dw-widget">
+          <div class="dw-w-head"><span>Fortnite Match Insights</span></div>
+          <div class="dw-telemetry three">
+            <div class="dw-stat"><small>Avg place</small><strong>#6.2</strong></div>
+            <div class="dw-stat"><small>Avg elims</small><strong>7.4</strong></div>
+            <div class="dw-stat"><small>Best spot</small><strong>Lazy Lake</strong></div>
+          </div>
+        </div>`;
+      case 'recentSessions':
+        return `<div class="dw-widget">
+          <div class="dw-w-head"><span>Fortnite Sessions</span></div>
+          <div class="dw-rows">
+            <div class="dw-row"><span class="dw-dot ok"></span><span class="dw-row-main">Ranked grind</span><span class="dw-chip">6 games</span></div>
+            <div class="dw-row"><span class="dw-dot ok"></span><span class="dw-row-main">Cash cup</span><span class="dw-chip">4 games</span></div>
+          </div>
+        </div>`;
+      case 'recentClips':
+        return `<div class="dw-widget">
+          <div class="dw-w-head"><span>Recent Clips</span></div>
+          <div class="dw-clips"><span class="dw-clip"></span><span class="dw-clip b"></span></div>
+        </div>`;
+      default:
+        return `<div class="dw-widget"><div class="dw-w-head"><span>${esc((WIDGET_META[w.id] || {}).label || w.id)}</span></div></div>`;
+    }
   };
 
-  const renderSidebar = (c) => {
-    const items = c.sidebarOrder.filter((id) => id !== 'info').map((id) => NAV_ITEMS.find((n) => n.id === id)).filter(Boolean);
+  const renderLayout = (c) => {
+    const widgets = c.dashboardWidgets.slice().sort((a, b) => a.order - b.order);
+    const visible = widgets.filter((w) => w.visible);
     return `
-      <div class="stack-16">
-        <section class="card stack-12">
-          <div class="card-header" style="margin-bottom:2px">
+      <div class="layout-studio">
+        <section class="card layout-editor-card">
+          <div class="layout-editor-head">
             <div>
-              <div class="card-title">${icon('layout', 15)}<span>Sidebar Order &amp; Visibility</span></div>
-              <div class="card-sub">Reorder or hide navigation entries. Settings is always visible, and Info is pinned at the very bottom of the sidebar.</div>
+              <div class="card-title">${icon('layout', 15)}<span>Dashboard widgets</span></div>
+              <div class="card-sub">Drag to reorder. Pick half or full width, or hide a widget. Changes save and apply live.</div>
+            </div>
+            <div class="row-wrap">
+              <span class="layout-count"><strong>${visible.length}</strong> shown · ${widgets.length - visible.length} hidden</span>
+              <button class="btn btn-xs btn-ghost" id="cust-reset-layout" type="button">${icon('rotate', 12)}<span>Reset layout</span></button>
+              <button class="btn btn-sm btn-ghost" id="cust-open-dashboard" type="button">${icon('dashboard', 14)}<span>View Dashboard</span></button>
             </div>
           </div>
-          <div class="stack-8">
-            ${items.map((item, i) => {
-              const hidden = c.hiddenNav.includes(item.id);
-              const clipsOff = item.id === 'clips' && !appState.clipsEnabled;
+          <div class="widget-cards" id="widget-list">
+            ${widgets.map((w, i) => {
+              const meta = WIDGET_META[w.id] || { label: w.id, desc: '', icon: 'layout' };
+              const optional = ['recentSessions', 'tournaments', 'insights'].includes(w.id);
               return `
-                <div class="layout-row" draggable="true" data-nav-row="${item.id}" data-idx="${i}">
-                  <span class="drag-handle" title="Drag to reorder">${icon('grip', 15)}</span>
-                  <span style="color:var(--text-secondary)">${icon(item.icon, 15)}</span>
-                  <div style="min-width:0;flex:1">
-                    <div class="layout-name">${esc(item.label)}
-                      ${item.locked ? '<span class="badge badge-ok" style="margin-left:6px">Always visible</span>' : ''}
-                      ${clipsOff ? '<span class="badge" style="margin-left:6px">Enable clips in Settings</span>' : ''}
-                    </div>
-                    <div class="layout-hint">${esc(item.subtitle)}</div>
+                <div class="widget-card ${w.visible ? '' : 'is-hidden'}" draggable="true" data-widget-row="${w.id}" data-idx="${i}">
+                  <span class="widget-drag" title="Drag to reorder">${icon('grip', 15)}</span>
+                  <span class="widget-ic">${icon(meta.icon || 'layout', 16)}</span>
+                  <div class="widget-info">
+                    <div class="widget-title">${esc(meta.label)} ${optional ? '<span class="widget-tag">Optional</span>' : ''}</div>
+                    <div class="widget-desc">${esc(meta.desc)}</div>
                   </div>
-                  <div class="layout-actions">
-                    <button class="icon-btn" data-n-up="${i}" type="button" title="Move up" ${i === 0 ? 'disabled' : ''}>${icon('arrowUp', 14)}</button>
-                    <button class="icon-btn" data-n-down="${i}" type="button" title="Move down" ${i === items.length - 1 ? 'disabled' : ''}>${icon('arrowDown', 14)}</button>
-                    ${item.locked
-                      ? `<span class="icon-btn" style="opacity:0.4;cursor:not-allowed" title="Settings cannot be hidden">${icon('lock', 14)}</span>`
-                      : `<button class="btn btn-xs ${hidden ? '' : 'btn-ghost'}" data-n-vis="${item.id}" type="button" title="Show / hide">${icon(hidden ? 'eyeOff' : 'eye', 13)}</button>`}
+                  <div class="widget-controls">
+                    <div class="segmented seg-sm" role="group" aria-label="Widget width">
+                      <button type="button" class="${w.span === 1 ? 'active' : ''}" data-w-span="${w.id}" data-span="1" title="Half width">Half</button>
+                      <button type="button" class="${w.span === 2 ? 'active' : ''}" data-w-span="${w.id}" data-span="2" title="Full width">Full</button>
+                    </div>
+                    <label class="switch widget-switch" title="${w.visible ? 'Hide widget' : 'Show widget'}">
+                      <input type="checkbox" data-w-vis="${w.id}" ${w.visible ? 'checked' : ''} />
+                      <span class="switch-track"></span>
+                    </label>
+                  </div>
+                  <div class="widget-move">
+                    <button class="icon-btn" data-w-up="${i}" type="button" title="Move up" ${i === 0 ? 'disabled' : ''}>${icon('arrowUp', 13)}</button>
+                    <button class="icon-btn" data-w-down="${i}" type="button" title="Move down" ${i === widgets.length - 1 ? 'disabled' : ''}>${icon('arrowDown', 13)}</button>
                   </div>
                 </div>`;
             }).join('')}
           </div>
         </section>
 
-        <section class="card stack-12">
-          <div class="toggle-row">
-            <div>
-              <div style="font-weight:600">Collapse sidebar by default</div>
-              <div style="font-size:11.5px;color:var(--text-muted)">Compact icon rail with tooltips. You can also toggle this from the sidebar header at any time.</div>
-            </div>
-            <label class="switch"><input type="checkbox" id="cust-collapse" ${c.sidebarCollapsed ? 'checked' : ''} /><span class="switch-track"></span></label>
+        <aside class="layout-preview-col">
+          <div class="layout-preview-head">
+            <div class="card-title">${icon('eye', 15)}<span>Live preview</span></div>
+            <span class="badge badge-volt">LIVE</span>
           </div>
-        </section>
+          <div class="dash-mock">
+            <div class="dash-mock-side">
+              <div class="dash-mock-brand"><span class="dash-mock-logo"></span><span>NEXUS</span></div>
+              <div class="dash-mock-nav active"></div>
+              <div class="dash-mock-nav"></div>
+              <div class="dash-mock-nav"></div>
+              <div class="dash-mock-nav short"></div>
+              <div class="dash-mock-side-foot"></div>
+            </div>
+            <div class="dash-mock-main">
+              <div class="dash-mock-top">
+                <span class="dash-mock-title">Dashboard</span>
+                <span class="dash-mock-pill"></span>
+                <span class="dash-mock-pill accent"></span>
+              </div>
+              <div class="dash-mock-grid">
+                ${visible.length
+                  ? visible.map((w) => `<div class="dash-mock-w span-${w.span === 2 ? 2 : 1}">${mockWidget(w)}</div>`).join('')
+                  : `<div class="dash-mock-empty">${icon('layout', 16)}<span>No widgets visible</span></div>`}
+              </div>
+            </div>
+          </div>
+          <div class="layout-preview-hint">${icon('info', 12)}<span>Preview uses your current theme. Hidden widgets do not appear on the Dashboard.</span></div>
+        </aside>
       </div>`;
   };
 
@@ -419,8 +513,8 @@ export async function renderCustomization(root, ctx) {
       <div class="stack-16">
         <div class="cust-header">
           <div>
-            <h2 style="font-family:var(--font-display);font-size:20px;font-weight:700">Customization Studio</h2>
-            <div style="font-size:12.5px;color:var(--text-muted)">Make NEXUS yours — every change previews live and saves automatically.</div>
+            <h2 style="font-family:var(--font-display);font-size:20px;font-weight:700">Customization</h2>
+            <div style="font-size:12.5px;color:var(--text-muted)">Themes, dashboard layout and background.</div>
           </div>
           ${statusHtml()}
         </div>
@@ -429,7 +523,6 @@ export async function renderCustomization(root, ctx) {
           ${[
             ['appearance', 'palette', 'Appearance'],
             ['layout', 'layout', 'Dashboard Layout'],
-            ['sidebar', 'sessions', 'Sidebar'],
             ['data', 'download', 'Export & Reset']
           ].map(([id, ic, label]) => `
             <button class="cust-tab ${activeTab === id ? 'active' : ''}" type="button" data-tab="${id}">${icon(ic, 15)}<span>${label}</span></button>
@@ -438,7 +531,6 @@ export async function renderCustomization(root, ctx) {
 
         ${activeTab === 'appearance' ? renderAppearance(c) : ''}
         ${activeTab === 'layout' ? renderLayout(c) : ''}
-        ${activeTab === 'sidebar' ? renderSidebar(c) : ''}
         ${activeTab === 'data' ? renderData() : ''}
       </div>`;
 
@@ -468,9 +560,7 @@ export async function renderCustomization(root, ctx) {
     });
 
     // --- My saved themes ---
-    root.querySelector('#cust-save-theme')?.addEventListener('click', () => {
-      openSaveThemeModal();
-    });
+    root.querySelector('#cust-save-theme')?.addEventListener('click', () => openSaveThemeModal());
     root.querySelectorAll('[data-my-theme]').forEach((card) => {
       card.addEventListener('click', (e) => {
         if (e.target.closest('[data-del-theme]')) return;
@@ -502,7 +592,7 @@ export async function renderCustomization(root, ctx) {
             <label class="field-label" for="theme-name">Theme Name</label>
             <input class="input" id="theme-name" maxlength="40" placeholder="e.g. My Tournament Look" value="" />
           </div>
-          <div class="field-hint">Saves colors, fonts, pattern, glow, radius, density, transparency and sidebar layout on this PC. Saving with an existing name replaces it.</div>
+          <div class="field-hint">Saves colors, fonts, pattern, glow, radius, density and transparency on this PC. Saving with an existing name replaces it.</div>
         `,
         footerHtml: `<button class="btn btn-ghost" id="theme-cancel" type="button">Cancel</button><button class="btn btn-primary" id="theme-save" type="button">${icon('check', 14)}<span>Save Theme</span></button>`,
         onMount: (el, close) => {
@@ -552,11 +642,15 @@ export async function renderCustomization(root, ctx) {
         const label = root.querySelector(`#lbl-${field}`);
         const suffix = field === 'fontScale' ? '%' : field === 'cornerRadius' || field === 'backgroundBlur' ? 'px' : '%';
         if (label) label.textContent = `${val}${suffix}`;
+        el.style.setProperty('--pct', rangePct(val, Number(el.min), Number(el.max)));
         live((d) => { d[field] = field === 'fontScale' ? val / 100 : val; }, (applied) => {
           if (label) label.textContent = `${field === 'fontScale' ? Math.round(applied.fontScale * 100) : applied[field]}${suffix}`;
           if (field === 'backgroundDim') {
             const slider = root.querySelector('[data-slider="backgroundDim"]');
-            if (slider && Number(slider.value) !== applied.backgroundDim) slider.value = String(applied.backgroundDim);
+            if (slider && Number(slider.value) !== applied.backgroundDim) {
+              slider.value = String(applied.backgroundDim);
+              slider.style.setProperty('--pct', rangePct(applied.backgroundDim, 0, 90));
+            }
           }
         });
       });
@@ -598,7 +692,6 @@ export async function renderCustomization(root, ctx) {
           d.backgroundImagePath = p;
           d.backgroundImageUrl = 'https://nexus-media.local/bg';
           d.backgroundDim = Math.max(25, d.backgroundDim);
-          d.preset = d.preset === 'custom' ? 'custom' : d.preset;
         });
         toast('Background image applied.', 'ok');
       }
@@ -624,40 +717,26 @@ export async function renderCustomization(root, ctx) {
     root.querySelectorAll('[data-w-span]').forEach((b) => b.addEventListener('click', () => {
       commit((d) => {
         const w = d.dashboardWidgets.find((x) => x.id === b.dataset.wSpan);
-        if (w) w.span = w.span === 2 ? 1 : 2;
+        if (w) w.span = Number(b.dataset.span) === 2 ? 2 : 1;
       });
     }));
-    root.querySelectorAll('[data-w-vis]').forEach((b) => b.addEventListener('click', () => {
+    root.querySelectorAll('[data-w-vis]').forEach((cb) => cb.addEventListener('change', () => {
       commit((d) => {
-        const w = d.dashboardWidgets.find((x) => x.id === b.dataset.wVis);
-        if (w) w.visible = !w.visible;
+        const w = d.dashboardWidgets.find((x) => x.id === cb.dataset.wVis);
+        if (w) w.visible = cb.checked;
       });
     }));
+    root.querySelector('#cust-reset-layout')?.addEventListener('click', () => {
+      commit((d) => {
+        d.dashboardWidgets = DEFAULT_CUSTOMIZATION.dashboardWidgets.map((w) => ({ ...w }));
+      });
+      toast('Dashboard layout reset.', 'ok');
+    });
     root.querySelector('#cust-open-dashboard')?.addEventListener('click', () => ctx.navigate('dashboard'));
 
-    // --- Sidebar events ---
-    const moveNav = (idx, delta) => commit((d) => {
-      const target = idx + delta;
-      if (target < 0 || target >= d.sidebarOrder.length) return;
-      [d.sidebarOrder[idx], d.sidebarOrder[target]] = [d.sidebarOrder[target], d.sidebarOrder[idx]];
-    });
-
-    root.querySelectorAll('[data-n-up]').forEach((b) => b.addEventListener('click', () => moveNav(Number(b.dataset.nUp), -1)));
-    root.querySelectorAll('[data-n-down]').forEach((b) => b.addEventListener('click', () => moveNav(Number(b.dataset.nDown), 1)));
-    root.querySelectorAll('[data-n-vis]').forEach((b) => b.addEventListener('click', () => {
-      const id = b.dataset.nVis;
-      if (id === 'settings') return;
-      commit((d) => {
-        d.hiddenNav = d.hiddenNav.includes(id) ? d.hiddenNav.filter((x) => x !== id) : [...d.hiddenNav, id];
-      });
-    }));
-    root.querySelector('#cust-collapse')?.addEventListener('change', (e) => {
-      commit((d) => { d.sidebarCollapsed = e.target.checked; });
-    });
-
-    // --- Drag & drop (widgets + sidebar) ---
+    // --- Drag & drop (widget cards) ---
     let dragSource = null;
-    root.querySelectorAll('[draggable="true"]').forEach((row) => {
+    root.querySelectorAll('.widget-card[draggable="true"]').forEach((row) => {
       row.addEventListener('dragstart', (e) => {
         dragSource = row;
         row.classList.add('dragging');
@@ -688,11 +767,6 @@ export async function renderCustomization(root, ctx) {
             list.splice(to, 0, moved);
             list.forEach((w, i) => { w.order = i; });
             d.dashboardWidgets = list;
-          });
-        } else if (row.dataset.navRow) {
-          commit((d) => {
-            const [moved] = d.sidebarOrder.splice(from, 1);
-            d.sidebarOrder.splice(to, 0, moved);
           });
         }
       });

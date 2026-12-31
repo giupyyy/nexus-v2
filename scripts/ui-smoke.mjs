@@ -137,6 +137,14 @@ async function main() {
     JSON.stringify(dashState.widgets) === JSON.stringify(['hero', 'games', 'recentMatches', 'telemetry', 'trackingStatus']) && !dashState.hasGoals && !dashState.heroHasFortnite && dashState.hasTrackerBtn,
     JSON.stringify(dashState));
 
+  // 2c. Maximized window stays inside the desktop work area (taskbar not covered).
+  await click('#win-max');
+  await sleep(800);
+  const maxState = await evaluate(`({ outer: window.outerHeight, inner: window.innerHeight, avail: screen.availHeight, screenH: screen.height })`);
+  check('Maximized window fits inside the desktop work area', maxState.outer > 0 && maxState.outer <= maxState.avail + 2, JSON.stringify(maxState));
+  await click('#win-max');
+  await sleep(700);
+
   // 3. Light theme quick toggle.
   await click('#topbar-theme-btn');
   await sleep(500);
@@ -168,6 +176,35 @@ async function main() {
   const wallPreview = await evaluate(`(() => { const img = document.querySelector('#cust-wallpapers .wallpaper-card img'); return img ? img.complete && img.naturalWidth > 0 : false; })()`);
   check('Wallpaper previews load', wallPreview);
 
+  const custAppearance = await evaluate(`({
+    sidebarTab: !!document.querySelector('[data-tab="sidebar"]'),
+    goals: (document.querySelector('.np-app')?.innerText || '').includes('Weekly Goals'),
+    previewGames: (document.querySelector('.np-app')?.innerText || '').includes('Your Games'),
+    ranges: document.querySelectorAll('.cust-range').length,
+    rangeHeight: Math.round(parseFloat(getComputedStyle(document.querySelector('.cust-range') || document.body).height))
+  })`);
+  check('Customization preview is game-neutral and sliders are styled', !custAppearance.sidebarTab && !custAppearance.goals && custAppearance.previewGames && custAppearance.ranges === 5 && custAppearance.rangeHeight >= 20, JSON.stringify(custAppearance));
+
+  await click('[data-tab="layout"]');
+  await sleep(500);
+  const studio = await evaluate(`({
+    cards: document.querySelectorAll('.widget-card').length,
+    mockWidgets: document.querySelectorAll('.dash-mock-w').length,
+    hasGoalCard: !!document.querySelector('[data-widget-row="goals"]'),
+    mock: !!document.querySelector('.dash-mock'),
+    sidebarTab: !!document.querySelector('[data-tab="sidebar"]')
+  })`);
+  check('Dashboard layout studio has widget cards and a live preview', studio.cards === 9 && studio.mockWidgets === 5 && !studio.hasGoalCard && studio.mock && !studio.sidebarTab, JSON.stringify(studio));
+  await evaluate(`document.querySelector('[data-w-vis="hero"]')?.click()`);
+  await sleep(600);
+  const hiddenMock = await evaluate(`document.querySelectorAll('.dash-mock-w').length`);
+  await evaluate(`document.querySelector('[data-w-vis="hero"]')?.click()`);
+  await sleep(600);
+  const shownMock = await evaluate(`document.querySelectorAll('.dash-mock-w').length`);
+  check('Layout studio visibility updates the live preview', hiddenMock === 4 && shownMock === 5, `${hiddenMock} -> ${shownMock}`);
+  await click('[data-tab="appearance"]');
+  await sleep(400);
+
   // 5. Seed temp DB with tracked matches (never the real DB).
   const db = new Database(join(dataDir, 'nexus.db'));
   db.exec('PRAGMA busy_timeout = 4000;');
@@ -191,6 +228,14 @@ async function main() {
 
   // 6. Tracker stats table + sorting.
   await nav('tracker');
+  await waitFor(`!!document.querySelector('.tracker-hero')`, 4000);
+  const trackerShell = await evaluate(`({
+    tabs: [...document.querySelectorAll('.tracker-pane-tabs [data-pane]')].map((b) => b.dataset.pane),
+    hero: !!document.querySelector('.tracker-hero'),
+    statusPane: !!document.getElementById('tracker-pane-status'),
+    testBtns: document.querySelectorAll('[data-test]').length
+  })`);
+  check('Tracker has no Status tab or dead test buttons', JSON.stringify(trackerShell.tabs) === JSON.stringify(['games', 'stats']) && trackerShell.hero && !trackerShell.statusPane && trackerShell.testBtns === 0, JSON.stringify(trackerShell));
   await click('[data-pane="stats"]');
   await sleep(800);
   const statRows = await evaluate(`document.querySelectorAll('#tracker-stats-table tbody tr[data-match-row]').length`);
@@ -229,6 +274,15 @@ async function main() {
     statuses: document.querySelectorAll('.dash-status-row').length
   })`);
   check('Dashboard shows game tiles, recent tracked matches and tracking status', dashData.tiles >= 3 && dashData.rows >= 5 && dashData.statuses >= 5, JSON.stringify(dashData));
+
+  // 6d. Clips page is always available and free of Rewind branding.
+  await nav('clips');
+  await sleep(500);
+  const clipsState = await evaluate(`({
+    visible: !!document.querySelector('.nav-item[data-nav="clips"]'),
+    rewind: /Rewind/i.test(document.getElementById('view-root')?.innerText || '') || /Rewind/i.test(document.getElementById('page-subtitle')?.textContent || '')
+  })`);
+  check('Clips page is always visible and has no Rewind branding', clipsState.visible && !clipsState.rewind, JSON.stringify(clipsState));
 
   // 7. Compare + comparison share image modal.
   await nav('compare');
@@ -269,6 +323,22 @@ async function main() {
   const matchState = await evaluate(`({ title: document.querySelector('.empty-title')?.textContent || '', hasImport: !!document.getElementById('m-empty-import'), table: !!document.getElementById('matches-table') })`);
   check('Matches view shows a useful empty state (or table)', matchState.hasImport || matchState.table, JSON.stringify(matchState));
 
+  // 11b. Tournament editor uses clean scoring rows and custom dropdowns.
+  await nav('tournaments');
+  await sleep(600);
+  await click('#t-new-btn');
+  await waitFor(`!!document.getElementById('tm-name')`, 3000);
+  await sleep(350);
+  const tModal = await evaluate(`({
+    rows: document.querySelectorAll('#tm-rules .t-rule-row').length,
+    select: !!document.querySelector('#modal-container .nx-select-btn'),
+    rulesPanel: !!document.querySelector('.t-rules-panel'),
+    presetChips: document.querySelectorAll('.t-preset-chip').length
+  })`);
+  check('Tournament editor uses clean scoring rows and custom dropdown', tModal.rows >= 8 && tModal.select && tModal.rulesPanel && tModal.presetChips >= 4, JSON.stringify(tModal));
+  await click('#tm-cancel');
+  await sleep(300);
+
   // 12. Settings: clean layout, switches, tour redo, shortcuts, update check.
   await nav('settings');
   await waitFor(`!!document.getElementById('btn-tour')`, 3000);
@@ -278,7 +348,27 @@ async function main() {
     themeBtn: !!document.getElementById('btn-theme-quick'),
     save: !!document.getElementById('save-settings')
   })`);
-  check('Settings uses compact card layout with switches', setState.cards >= 5 && setState.switches >= 7 && setState.themeBtn && setState.save, JSON.stringify(setState));
+  check('Settings uses compact card layout with switches', setState.cards >= 5 && setState.switches >= 5 && setState.themeBtn && setState.save, JSON.stringify(setState));
+
+  const setClean = await evaluate(`({
+    startHidden: !!document.getElementById('set-start-hidden'),
+    clipsToggle: !!document.getElementById('set-clips-enabled'),
+    clipOptional: /Optional/.test(document.getElementById('view-root')?.innerText || ''),
+    collapseBtn: !!document.getElementById('sidebar-collapse-btn'),
+    statusCard: !!document.getElementById('sidebar-status-card'),
+    rewind: /Rewind/i.test(document.getElementById('view-root')?.innerText || '')
+  })`);
+  check('Removed tray-start, optional Clips and sidebar hiding controls', !setClean.startHidden && !setClean.clipsToggle && !setClean.clipOptional && !setClean.collapseBtn && !setClean.statusCard && !setClean.rewind, JSON.stringify(setClean));
+
+  const modeBefore = await evaluate(`document.getElementById('set-mode').value`);
+  await evaluate(`document.getElementById('set-mode').closest('.nx-select').querySelector('.nx-select-btn').click()`);
+  await sleep(300);
+  const menuState = await evaluate(`({ open: !!document.querySelector('.nx-menu'), opts: document.querySelectorAll('.nx-menu .nx-option').length, pos: document.querySelector('.nx-menu') ? getComputedStyle(document.querySelector('.nx-menu')).position : '' })`);
+  await evaluate(`document.querySelectorAll('.nx-menu .nx-option')[1]?.click()`);
+  await sleep(300);
+  const modeAfter = await evaluate(`document.getElementById('set-mode').value`);
+  const labelAfter = await evaluate(`document.getElementById('set-mode').closest('.nx-select').querySelector('.nx-select-label').textContent`);
+  check('Custom dropdown replaces native select and updates value', menuState.open && menuState.opts >= 8 && modeAfter !== modeBefore && labelAfter.length > 0, JSON.stringify({ ...menuState, modeBefore, modeAfter }));
   await click('#btn-tour');
   await sleep(400);
   const redoOpen = await evaluate(`!!document.getElementById('tour-layer')`);

@@ -298,7 +298,7 @@ async function openImportReplaysModal(sessions, defaultSessionId, onDone) {
         <span>Originals stay completely untouched in your Fortnite Demos folder. Selected replays are copied as <strong>Game 1, Game 2, …</strong></span>
       </div>
       <div class="field">
-        <label class="field-label">Target Session</label>
+        <label class="field-label" for="imp-session">Target Session</label>
         <select class="select" id="imp-session">
           <option value="">Create new imported session automatically</option>
           ${sessions.map((s) => `<option value="${esc(s.id)}" ${s.id === defaultSessionId ? 'selected' : ''}>${esc(s.name)} (${s.matchCount} games)</option>`).join('')}

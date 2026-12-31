@@ -75,18 +75,18 @@ public sealed class AppHost : IDisposable
         _tracking.StatusChanged += OnTrackingChanged;
     }
 
-    public void Start(bool startHidden)
+    public void Start()
     {
         SetupTray();
-        StartupService.Apply(_settings.Current.StartWithWindows, _settings.Current.StartHidden);
+        StartupService.Apply(_settings.Current.StartWithWindows);
         _tracking.Start();
         _activeGame = _tracking.CurrentOverview.ActiveGame;
 
         // Automatic data safety: one backup per day (first start of the day), newest 7 kept.
         _ = Task.Run(() => _dataSafety.EnsureAutoBackup());
 
-        // Clips are opt-in: only scan when the user has explicitly enabled them with a folder.
-        if (_settings.Current.ClipsEnabled && _settings.HasValidClipFolders())
+        // Clips are always on; scan only when at least one clip folder exists.
+        if (_settings.HasValidClipFolders())
         {
             _ = Task.Run(() =>
             {
@@ -94,7 +94,7 @@ public sealed class AppHost : IDisposable
             });
         }
 
-        if (!startHidden) ShowMainWindow();
+        ShowMainWindow();
     }
 
     // ---------- Tray ----------

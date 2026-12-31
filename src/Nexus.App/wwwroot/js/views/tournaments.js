@@ -230,55 +230,70 @@ function openTournamentModal(existing, onSaved) {
     size: 'wide',
     bodyHtml: `
       ${!existing ? `
-        <div class="field">
-          <label class="field-label">Quick Scoring Preset</label>
+        <div class="t-preset-bar">
+          <span class="field-label">Start from a preset</span>
           <div class="row-wrap">
-            ${Object.keys(PRESETS).map((pName) => `<button class="btn btn-xs t-preset" type="button" data-preset="${esc(pName)}">${esc(pName)}</button>`).join('')}
+            ${Object.keys(PRESETS).map((pName) => `<button class="t-preset-chip" type="button" data-preset="${esc(pName)}">${esc(pName)}</button>`).join('')}
           </div>
         </div>
       ` : ''}
-      <div class="form-grid-2">
-        <div class="field"><label class="field-label">Tournament Name</label><input class="input" id="tm-name" value="${esc(draft.name)}" placeholder="e.g. Solo Cash Cup · Week 4" /></div>
-        <div class="field"><label class="field-label">Status</label>
-          <select class="select" id="tm-status">
-            <option value="upcoming" ${draft.status === 'upcoming' ? 'selected' : ''}>Upcoming</option>
-            <option value="active" ${draft.status === 'active' ? 'selected' : ''}>Active</option>
-            <option value="completed" ${draft.status === 'completed' ? 'selected' : ''}>Completed</option>
-          </select>
+      <div class="t-form-section">
+        <div class="t-form-section-title">Event</div>
+        <div class="form-grid-2">
+          <div class="field"><label class="field-label" for="tm-name">Tournament Name</label><input class="input" id="tm-name" value="${esc(draft.name)}" placeholder="e.g. Solo Cash Cup · Week 4" /></div>
+          <div class="field"><label class="field-label" for="tm-status">Status</label>
+            <select class="select" id="tm-status">
+              <option value="upcoming" ${draft.status === 'upcoming' ? 'selected' : ''}>Upcoming</option>
+              <option value="active" ${draft.status === 'active' ? 'selected' : ''}>Active</option>
+              <option value="completed" ${draft.status === 'completed' ? 'selected' : ''}>Completed</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-grid-3">
+          <div class="field"><label class="field-label" for="tm-format">Format</label><input class="input" id="tm-format" value="${esc(draft.format)}" /></div>
+          <div class="field"><label class="field-label" for="tm-region">Region</label><input class="input" id="tm-region" value="${esc(draft.region)}" /></div>
+          <div class="field"><label class="field-label" for="tm-date">Date</label><input class="input" type="date" id="tm-date" value="${esc(draft.eventDate)}" /></div>
         </div>
       </div>
-      <div class="form-grid-3">
-        <div class="field"><label class="field-label">Format</label><input class="input" id="tm-format" value="${esc(draft.format)}" /></div>
-        <div class="field"><label class="field-label">Region</label><input class="input" id="tm-region" value="${esc(draft.region)}" /></div>
-        <div class="field"><label class="field-label">Date</label><input class="input" type="date" id="tm-date" value="${esc(draft.eventDate)}" /></div>
-      </div>
-      <div class="form-grid-3">
-        <div class="field"><label class="field-label">Points / Elimination</label><input class="input mono" type="number" step="0.5" min="0" id="tm-elim-pts" value="${draft.scoring?.pointsPerElimination ?? 2}" /></div>
-        <div class="field"><label class="field-label">Max Elim Pts (optional)</label><input class="input mono" type="number" step="1" min="0" id="tm-elim-cap" value="${draft.scoring?.maxEliminationPoints ?? ''}" placeholder="Unlimited" /></div>
-        <div class="field"><label class="field-label">Max Games</label><input class="input mono" type="number" min="1" max="50" id="tm-max-games" value="${draft.scoring?.maxGames ?? 10}" /></div>
-      </div>
-      <div class="field">
-        <div class="row-between">
-          <label class="field-label">Cumulative Placement Thresholds</label>
-          <button class="btn btn-xs" id="tm-add-rule" type="button">${icon('plus', 12)}<span>Add Threshold</span></button>
+      <div class="t-form-section">
+        <div class="t-form-section-title">Scoring</div>
+        <div class="form-grid-3">
+          <div class="field"><label class="field-label" for="tm-elim-pts">Points per elimination</label><input class="input mono" type="number" step="0.5" min="0" id="tm-elim-pts" value="${draft.scoring?.pointsPerElimination ?? 2}" /></div>
+          <div class="field"><label class="field-label" for="tm-elim-cap">Max elim points</label><input class="input mono" type="number" step="1" min="0" id="tm-elim-cap" value="${draft.scoring?.maxEliminationPoints ?? ''}" placeholder="Unlimited" /></div>
+          <div class="field"><label class="field-label" for="tm-max-games">Max games</label><input class="input mono" type="number" min="1" max="50" id="tm-max-games" value="${draft.scoring?.maxGames ?? 10}" /></div>
         </div>
-        <div class="field-hint">Each threshold adds points whenever your placement is equal to or better than Top N.</div>
-        <div id="tm-rules" class="stack-8" style="margin-top:6px;max-height:190px;overflow-y:auto"></div>
+        <div class="t-rules-panel">
+          <div class="t-rules-head">
+            <div>
+              <div class="t-rules-title">Placement points</div>
+              <div class="field-hint">Each row adds points when your placement is equal to or better than the listed top N.</div>
+            </div>
+            <button class="btn btn-xs" id="tm-add-rule" type="button">${icon('plus', 12)}<span>Add row</span></button>
+          </div>
+          <div class="t-rules-headrow"><span>Placement</span><span>Points</span><span></span></div>
+          <div id="tm-rules" class="t-rules-list"></div>
+        </div>
       </div>
-      <div class="field"><label class="field-label">Notes</label><textarea class="textarea" id="tm-notes" style="min-height:54px">${esc(draft.notes || '')}</textarea></div>
+      <div class="field"><label class="field-label" for="tm-notes">Notes</label><textarea class="textarea" id="tm-notes" placeholder="Optional notes for this event…" style="min-height:60px">${esc(draft.notes || '')}</textarea></div>
     `,
     footerHtml: `<button class="btn btn-ghost" id="tm-cancel" type="button">Cancel</button><button class="btn btn-primary" id="tm-save" type="button">${icon('check', 14)}<span>Save Tournament</span></button>`,
     onMount: (el, close) => {
       const rulesContainer = el.querySelector('#tm-rules');
       const renderRules = () => {
-        rulesContainer.innerHTML = rules.map((r, i) => `
-          <div class="row" style="gap:8px">
-            <span style="font-size:12px;color:var(--text-muted);width:36px">Top</span>
-            <input class="input mono rule-place" type="number" min="1" max="100" data-i="${i}" value="${r.placement}" style="width:90px" />
-            <span style="font-size:12px;color:var(--text-muted)">awards +</span>
-            <input class="input mono rule-pts" type="number" step="0.5" min="0" data-i="${i}" value="${r.points}" style="width:90px" />
-            <span style="font-size:12px;color:var(--text-muted)">pts</span>
-            <button class="icon-btn rule-del" data-i="${i}" type="button">${icon('trash', 13)}</button>
+        rulesContainer.innerHTML = rules.length === 0
+          ? `<div class="t-rules-empty">No placement points. Add a row to reward top placements.</div>`
+          : rules.map((r, i) => `
+          <div class="t-rule-row">
+            <div class="t-rule-pill">
+              <span class="t-rule-prefix">Top</span>
+              <input class="input mono rule-place" type="number" min="1" max="100" inputmode="numeric" data-i="${i}" value="${r.placement}" />
+              <span class="t-rule-suffix">place</span>
+            </div>
+            <div class="t-rule-pill">
+              <input class="input mono rule-pts" type="number" step="0.5" min="0" inputmode="decimal" data-i="${i}" value="${r.points}" />
+              <span class="t-rule-suffix">pts</span>
+            </div>
+            <button class="icon-btn rule-del" data-i="${i}" type="button" title="Remove row">${icon('trash', 13)}</button>
           </div>
         `).join('');
         rulesContainer.querySelectorAll('.rule-place').forEach((inp) => {
@@ -297,7 +312,10 @@ function openTournamentModal(existing, onSaved) {
         btn.addEventListener('click', () => {
           const p = PRESETS[btn.dataset.preset];
           if (!p) return;
-          el.querySelector('#tm-format').value = p.format;
+          el.querySelectorAll('.t-preset-chip').forEach((b) => b.classList.toggle('active', b === btn));
+          const formatSelect = el.querySelector('#tm-format');
+          formatSelect.value = p.format;
+          formatSelect.dispatchEvent(new Event('change', { bubbles: true }));
           el.querySelector('#tm-elim-pts').value = p.pointsPerElimination;
           el.querySelector('#tm-max-games').value = p.maxGames;
           rules = JSON.parse(JSON.stringify(p.placementThresholds));

@@ -64,7 +64,7 @@ export async function renderTracker(root, ctx) {
   let activeTab = 'all';
   let disposed = false;
   let renderTimer = null;
-  let activePane = 'status';
+  let activePane = 'games';
 
   const loadAll = async () => {
     const [ov, st] = await Promise.all([invoke('tracking:overview'), invoke('tracking:stats', {})]);
@@ -151,7 +151,6 @@ export async function renderTracker(root, ctx) {
             <span class="tracker-last">${g.lastMatchAtUtc ? `Last match ${esc(fmtRelative(g.lastMatchAtUtc))}` : 'No match saved yet'}</span>
             <div class="row-wrap" style="gap:6px">
               ${g.supportsHistorySync && g.configured ? `<button class="btn btn-sm" type="button" data-sync="${esc(g.game)}" title="Import recent matches from the API">${icon('refresh', 13)}<span>Sync history</span></button>` : ''}
-              <button class="btn btn-sm" type="button" data-test="${esc(g.game)}" ${g.enabled ? '' : 'disabled'}>${icon('zap', 13)}<span>Test</span></button>
               <button class="btn btn-sm btn-primary" type="button" data-setup="${esc(g.game)}">${icon('settings', 13)}<span>${g.configured ? 'Setup' : 'Set up'}</span></button>
             </div>
           </div>
@@ -159,7 +158,21 @@ export async function renderTracker(root, ctx) {
       `;
     }).join('');
 
-    return `<section class="tracker-grid">${cards}</section>`;
+    const unsupported = UNSUPPORTED.map((u) => `<div class="tracker-unsupported-row"><div class="tracker-unsupported-name">${esc(u.name)}</div><div class="tracker-unsupported-reason">${esc(u.reason)}</div></div>`).join('');
+
+    return `
+      <div class="stack-16">
+        ${heroHtml()}
+        <section class="tracker-grid">${cards}</section>
+        ${pendingHtml()}
+        <section class="card stack-12">
+          <div class="card-header" style="margin-bottom:2px">
+            <div class="card-title">${icon('info', 15)}<span>Games without safe automatic tracking</span></div>
+            <span class="card-sub">Added only when a safe automatic source exists. No fake support.</span>
+          </div>
+          <div class="stack-8">${unsupported}</div>
+        </section>
+      </div>`;
   };
 
   const kpi = (label, value, foot = '') => `
@@ -277,89 +290,6 @@ export async function renderTracker(root, ctx) {
     return `<div class="notice-bar">${icon('refresh', 16)}<span>${pending.length} delayed match${pending.length === 1 ? '' : 'es'} waiting for the API (${esc(games)}). NEXUS retries automatically — no duplicate entries.</span></div>`;
   };
 
-  const statusHtml = () => {
-    const games = (overview?.games || []).slice().sort((a, b) => GAME_ORDER.indexOf(a.game) - GAME_ORDER.indexOf(b.game));
-    const pending = bundle?.pending || [];
-
-    const rows = games.map((g) => {
-      const meta = META[g.game] || { short: g.game.toUpperCase(), icon: 'target' };
-      return `
-        <tr data-status-row="${esc(g.game)}">
-          <td>
-            <div class="row" style="gap:8px;min-width:0">
-              <span class="tracker-glyph" style="width:28px;height:28px;flex-basis:28px">${icon(meta.icon, 15)}</span>
-              <div style="min-width:0">
-                <div class="tracker-game-name">${esc(g.name)}</div>
-                <div class="tracker-game-src">${esc(g.source)}</div>
-                <div class="row-wrap" style="gap:4px;margin-top:4px">
-                  <span class="badge ${g.enabled ? 'badge-ok' : ''}">${g.enabled ? 'ENABLED' : 'OFF'}</span>
-                  ${g.configured ? '' : '<span class="badge badge-warn">NEEDS SETUP</span>'}
-                </div>
-              </div>
-            </div>
-          </td>
-          <td>
-            <span class="badge ${badgeClass(g.state)}">${esc(g.statusText)}</span>
-            ${g.recording ? ' <span class="badge badge-volt">LIVE</span>' : ''}
-          </td>
-          <td class="tracker-status-detail">
-            <div>${esc(g.detail || 'No details yet.')}</div>
-            ${g.lastError ? `<div class="tracker-status-error">${esc(g.lastError)}</div>` : ''}
-          </td>
-          <td class="mono tr-date">${g.lastMatchAtUtc ? esc(fmtDateTime(g.lastMatchAtUtc)) : '—'}</td>
-          <td class="tr-actions">
-            ${g.supportsHistorySync && g.configured ? `<button class="btn btn-sm" type="button" data-sync="${esc(g.game)}" title="Import recent matches from the API">${icon('refresh', 13)}<span>Sync</span></button> ` : ''}
-            <button class="icon-btn" type="button" data-test="${esc(g.game)}" ${g.enabled ? '' : 'disabled'} title="Test connection">${icon('zap', 14)}</button>
-            <button class="icon-btn" type="button" data-setup="${esc(g.game)}" title="Setup">${icon('settings', 14)}</button>
-          </td>
-        </tr>
-      `;
-    }).join('');
-
-    const historyGames = games.filter((g) => g.supportsHistorySync);
-    const syncButtons = historyGames.map((g) => `<button class="btn btn-sm" type="button" data-sync="${esc(g.game)}" ${g.configured ? '' : 'disabled'} title="${g.configured ? 'Import recent matches from the API' : 'Finish setup first'}">${icon('refresh', 13)}<span>Sync ${esc(g.name)} history</span></button>`).join('');
-    const pendingRows = pending.length === 0
-      ? ''
-      : `<div class="tracker-table-wrap"><table class="tracker-table"><thead><tr><th>Game</th><th>Match</th><th>Reason</th><th class="num">Tries</th><th>Next try</th></tr></thead><tbody>${pending.map((p) => `<tr><td>${esc(gameName(p.game))}</td><td class="mono">${esc(p.externalId)}</td><td>${esc(p.reason || 'Waiting')}</td><td class="mono num">${p.attempts}</td><td class="mono tr-date">${esc(fmtDateTime(p.nextTryUtc))}</td></tr>`).join('')}</tbody></table></div>`;
-
-    const unsupported = UNSUPPORTED.map((u) => `<div class="tracker-unsupported-row"><div class="tracker-unsupported-name">${esc(u.name)}</div><div class="tracker-unsupported-reason">${esc(u.reason)}</div></div>`).join('');
-
-    return `
-      <div class="stack-16">
-        ${heroHtml()}
-        <section class="card stack-12">
-          <div class="card-header" style="margin-bottom:2px">
-            <div class="card-title">${icon('shield', 15)}<span>Tracker status</span></div>
-            <span class="card-sub">Every game source, what it is doing now, and what it needs.</span>
-          </div>
-          <div class="tracker-table-wrap">
-            <table class="tracker-table tracker-status-table">
-              <thead><tr><th>Game &amp; source</th><th>Status</th><th>Details</th><th>Last match</th><th></th></tr></thead>
-              <tbody>${rows}</tbody>
-            </table>
-          </div>
-          <div class="notice-bar">${icon('info', 16)}<span>Automatic tracking runs in the background, also while NEXUS is in the tray. ${overview?.watching ? 'Watcher is active.' : 'Watcher is starting.'} No game memory, no screen capture, no input automation.</span></div>
-        </section>
-        <section class="card stack-12">
-          <div class="card-header" style="margin-bottom:2px">
-            <div class="card-title">${icon('refresh', 15)}<span>History sync &amp; delayed matches</span></div>
-            <span class="card-sub">${pending.length} delayed match${pending.length === 1 ? '' : 'es'}</span>
-          </div>
-          <div class="row-wrap" style="gap:8px">${syncButtons || '<span class="card-sub">No API-backed games available.</span>'}</div>
-          <div class="tracker-field-hint">History sync imports only what an API allows: the newest 10 matches for Valorant (HenrikDev API) and the newest 10 matches of the current season for PUBG (official API). Fortnite replays arrive from your local replays folder. CS2, Dota 2, League of Legends and Rocket League have no history endpoint — matches are recorded automatically while you play.</div>
-          ${pendingRows}
-        </section>
-        <section class="card stack-12">
-          <div class="card-header" style="margin-bottom:2px">
-            <div class="card-title">${icon('info', 15)}<span>Games without safe automatic tracking</span></div>
-            <span class="card-sub">Added only when a safe automatic source exists. No fake support.</span>
-          </div>
-          <div class="stack-8">${unsupported}</div>
-        </section>
-      </div>
-    `;
-  };
-
   const bindLive = (scope = root) => {
     scope.querySelectorAll('[data-enable]').forEach((el) => {
       el.addEventListener('change', async () => {
@@ -376,19 +306,6 @@ export async function renderTracker(root, ctx) {
     scope.querySelectorAll('[data-setup]').forEach((el) => {
       el.addEventListener('click', () => openWizard(el.dataset.setup));
     });
-    scope.querySelectorAll('[data-test]').forEach((el) => {
-      el.addEventListener('click', async () => {
-        const game = el.dataset.test;
-        el.disabled = true;
-        try {
-          const res = await invoke('tracking:test', { game });
-          toast(res.ok ? res.message : `Test failed: ${res.message}`, res.ok ? 'ok' : 'error');
-        } catch (err) {
-          toast(err.message, 'error');
-        }
-        el.disabled = false;
-      });
-    });
     scope.querySelectorAll('[data-sync]').forEach((el) => {
       el.addEventListener('click', async () => {
         const game = el.dataset.sync;
@@ -403,13 +320,6 @@ export async function renderTracker(root, ctx) {
         el.disabled = false;
       });
     });
-  };
-
-  const paintStatus = () => {
-    const holder = root.querySelector('#tracker-pane-status');
-    if (!holder) return;
-    holder.innerHTML = statusHtml();
-    bindLive(holder);
   };
 
   const paintLive = () => {
@@ -428,7 +338,7 @@ export async function renderTracker(root, ctx) {
   };
 
   const applyPane = () => {
-    const panes = { status: '#tracker-pane-status', games: '#tracker-pane-games', stats: '#tracker-pane-stats' };
+    const panes = { games: '#tracker-pane-games', stats: '#tracker-pane-stats' };
     for (const [key, sel] of Object.entries(panes)) {
       const el = root.querySelector(sel);
       if (el) el.classList.toggle('hidden', key !== activePane);
@@ -474,7 +384,6 @@ export async function renderTracker(root, ctx) {
     try {
       await loadAll();
       if (disposed) return;
-      paintStatus();
       paintLive();
       paintStats();
       applyPane();
@@ -981,12 +890,10 @@ export async function renderTracker(root, ctx) {
   root.innerHTML = `
     <div class="stack-16 tracker-page">
       <div class="tracker-pane-tabs" role="tablist">
-        <button class="tracker-tab active" type="button" data-pane="status">${icon('shield', 13)}<span>Status</span></button>
-        <button class="tracker-tab" type="button" data-pane="games">${icon('settings', 13)}<span>Games &amp; setup</span></button>
+        <button class="tracker-tab active" type="button" data-pane="games">${icon('settings', 13)}<span>Games &amp; setup</span></button>
         <button class="tracker-tab" type="button" data-pane="stats">${icon('matches', 13)}<span>History &amp; stats</span></button>
       </div>
-      <div id="tracker-pane-status">${icon('refresh', 16)} Loading tracking status…</div>
-      <div id="tracker-pane-games" class="tracker-pane hidden"></div>
+      <div id="tracker-pane-games" class="tracker-pane"><div class="card">${icon('refresh', 16)} Loading tracking status…</div></div>
       <div id="tracker-pane-stats" class="tracker-pane hidden"></div>
     </div>
   `;
@@ -997,7 +904,6 @@ export async function renderTracker(root, ctx) {
 
   await loadAll();
   if (disposed) return;
-  paintStatus();
   paintLive();
   paintStats();
   applyPane();
@@ -1005,7 +911,6 @@ export async function renderTracker(root, ctx) {
   const offStatus = on('tracking:status', (ov) => {
     if (disposed) return;
     overview = ov;
-    paintStatus();
     paintLive();
   });
   const offMatch = on('tracking:match', () => scheduleRefresh());

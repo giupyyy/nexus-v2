@@ -226,13 +226,43 @@ public partial class MainWindow : Window
         DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int)); // DWMWA_USE_IMMERSIVE_DARK_MODE
         int cornerPreference = 2; // DWMWCP_ROUND
         DwmSetWindowAttribute(hwnd, 33, ref cornerPreference, sizeof(int)); // DWMWA_WINDOW_CORNER_PREFERENCE
+
+        // A frameless window maximizes over the taskbar by default. Clamp the maximized
+        // rectangle to the monitor work area so the taskbar never covers the bottom edge.
+        var source = PresentationSource.FromVisual(this) as HwndSource;
+        source?.AddHook(WindowProc);
+    }
+
+    private const uint WM_GETMINMAXINFO = 0x0024;
+    private const uint MONITOR_DEFAULTTONEAREST = 2;
+
+    private IntPtr WindowProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == WM_GETMINMAXINFO)
+        {
+            var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            if (monitor != IntPtr.Zero)
+            {
+                var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+                if (GetMonitorInfo(monitor, ref info))
+                {
+                    var mmi = Marshal.PtrToStructure<MINMAXINFO>(lParam);
+                    mmi.ptMaxPosition.X = info.rcWork.Left - info.rcMonitor.Left;
+                    mmi.ptMaxPosition.Y = info.rcWork.Top - info.rcMonitor.Top;
+                    mmi.ptMaxSize.X = info.rcWork.Right - info.rcWork.Left;
+                    mmi.ptMaxSize.Y = info.rcWork.Bottom - info.rcWork.Top;
+                    Marshal.StructureToPtr(mmi, lParam, true);
+                }
+            }
+        }
+        return IntPtr.Zero;
     }
 
     private void OnWindowStateChanged(object? sender, EventArgs e)
     {
         bool max = WindowState == WindowState.Maximized;
         RootBorder.BorderThickness = max ? new Thickness(0) : new Thickness(1);
-        RootBorder.Margin = max ? new Thickness(7) : new Thickness(0);
+        RootBorder.Margin = new Thickness(0);
         _bridge?.Emit("window:state", new { isMaximized = max });
     }
 
@@ -387,7 +417,7 @@ public partial class MainWindow : Window
                 return;
             }
 
-            if (!_settings.Current.ClipsEnabled || !_settings.HasValidClipFolders())
+            if (!_settings.HasValidClipFolders())
             {
                 e.Response = WebView.CoreWebView2.Environment.CreateWebResourceResponse(null, 404, "Not Found", "");
                 return;
@@ -513,6 +543,34 @@ public partial class MainWindow : Window
 
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT { public int X; public int Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MINMAXINFO
+    {
+        public POINT ptReserved;
+        public POINT ptMaxSize;
+        public POINT ptMaxPosition;
+        public POINT ptMinTrackSize;
+        public POINT ptMaxTrackSize;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
 
     [DllImport("user32.dll")]
     private static extern bool ReleaseCapture();
