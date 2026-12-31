@@ -77,6 +77,38 @@ function fmtDelta(key, delta) {
   return `${sign}${abs.toFixed(2)}`;
 }
 
+function fmtExtra(unit, v) {
+  if (!isNum(v)) return 'N/A';
+  const n = Number(v);
+  switch (unit) {
+    case 'int': return Math.round(n).toLocaleString('en-US');
+    case 'num2': return n.toFixed(2);
+    case 'pct': return `${n.toFixed(1)}%`;
+    case 'm1': return `${n.toFixed(1)} m`;
+    case 'meters': return `${Math.round(n).toLocaleString('en-US')} m`;
+    case 'duration': return fmtDuration(n);
+    case 'num1':
+    default: return n.toFixed(1);
+  }
+}
+
+function fmtExtraDelta(unit, delta) {
+  if (delta === null || delta === undefined) return 'N/A';
+  const n = Number(delta);
+  const sign = n > 0 ? '+' : n < 0 ? '−' : '±';
+  const abs = Math.abs(n);
+  switch (unit) {
+    case 'int': return `${sign}${Math.round(abs).toLocaleString('en-US')}`;
+    case 'num2': return `${sign}${abs.toFixed(2)}`;
+    case 'pct': return `${sign}${abs.toFixed(1)} pts`;
+    case 'm1': return `${sign}${abs.toFixed(1)} m`;
+    case 'meters': return `${sign}${Math.round(abs).toLocaleString('en-US')} m`;
+    case 'duration': return `${sign}${fmtDuration(abs)}`;
+    case 'num1':
+    default: return `${sign}${abs.toFixed(1)}`;
+  }
+}
+
 function fmtShortDate(iso) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
@@ -315,6 +347,31 @@ export async function renderCompare(root, ctx) {
       </div>`;
   };
 
+  const extraRowHtml = (d) => {
+    const aTxt = fmtExtra(d.unit, d.a);
+    const bTxt = fmtExtra(d.unit, d.b);
+    const verdict = d.better === 'a' ? 'a' : d.better === 'b' ? 'b' : d.better === 'even' ? 'even' : 'na';
+    const verdictText = verdict === 'a' ? 'A better' : verdict === 'b' ? 'B better' : verdict === 'even' ? 'Even' : 'N/A';
+    const arrow = verdict === 'a' || verdict === 'b' ? icon('trendUp', 12) : '';
+    return `
+      <div class="cmp-row verdict-${verdict}">
+        <div class="cmp-metric">
+          <span class="cmp-metric-label">${esc(d.label)}</span>
+          <span class="cmp-metric-hint">${esc(d.hint)}</span>
+        </div>
+        <div class="cmp-val a ${aTxt === 'N/A' ? 'na' : ''}">${esc(aTxt)}</div>
+        <div class="cmp-delta">
+          <span class="cmp-delta-num">${esc(fmtExtraDelta(d.unit, d.delta))}</span>
+          <span class="cmp-verdict ${verdict}">${verdict === 'na' ? '' : arrow}<span>${esc(verdictText)}</span></span>
+        </div>
+        <div class="cmp-val b ${bTxt === 'N/A' ? 'na' : ''}">${esc(bTxt)}</div>
+      </div>`;
+  };
+
+  const coreMetric = (gameId, m) => (gameId === 'rocketleague' && m.key === 'kills'
+    ? { ...m, label: 'Goals / match', hint: 'Goals scored per match · higher is better' }
+    : m);
+
   const overallAvailable = (key) => isNum(result?.overallA?.[key]) || isNum(result?.overallB?.[key]);
 
   const sessionMeta = (side) => {
@@ -473,14 +530,16 @@ export async function renderCompare(root, ctx) {
   const gameHtml = (g, idx) => {
     const meta = GAME_META[g.game] || { name: g.game, icon: 'target' };
     const deltas = g.deltas || [];
+    const extras = (g.extras || []).filter((d) => isNum(d.a) || isNum(d.b));
     const byKey = Object.fromEntries(deltas.map((d) => [d.key, d]));
-    const aWins = deltas.filter((d) => d.better === 'a').length;
-    const bWins = deltas.filter((d) => d.better === 'b').length;
+    const aWins = deltas.filter((d) => d.better === 'a').length + extras.filter((d) => d.better === 'a').length;
+    const bWins = deltas.filter((d) => d.better === 'b').length + extras.filter((d) => d.better === 'b').length;
     const visible = METRICS.filter((m) => {
       const d = byKey[m.key];
       return d && (isNum(d.a) || isNum(d.b));
     });
-    const rows = visible.map((m) => metricRowHtml(m, byKey[m.key])).join('');
+    const rows = visible.map((m) => metricRowHtml(coreMetric(g.game, m), byKey[m.key])).join('')
+      + extras.map((d) => extraRowHtml(d)).join('');
     const trendAvailable = hasTrendData(g, trendMetric);
     const trendLabel = TREND_METRICS.find(([k]) => k === trendMetric)?.[1] || trendMetric;
     return `
@@ -546,7 +605,7 @@ export async function renderCompare(root, ctx) {
       })}</div>`;
     }
     let aLead = 0, bLead = 0, even = 0, na = 0;
-    for (const g of games) for (const d of g.deltas) {
+    for (const g of games) for (const d of [...(g.deltas || []), ...(g.extras || [])]) {
       if (d.better === 'a') aLead++;
       else if (d.better === 'b') bLead++;
       else if (d.better === 'even') even++;

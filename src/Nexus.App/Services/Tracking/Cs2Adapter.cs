@@ -55,6 +55,7 @@ public sealed class Cs2Adapter : GameAdapterBase
         public DateTime LastUtc;
         public bool PlayerSeen;
         public int Kills, Deaths, Assists, Score;
+        public int? Mvps;
         public int? Ct, T;
     }
 
@@ -67,6 +68,16 @@ public sealed class Cs2Adapter : GameAdapterBase
         if (p.Deaths.HasValue) s.Deaths = p.Deaths.Value;
         if (p.Assists.HasValue) s.Assists = p.Assists.Value;
         if (p.Score.HasValue) s.Score = p.Score.Value;
+        if (p.Mvps.HasValue) s.Mvps = p.Mvps.Value;
+    }
+
+    private static Dictionary<string, double> BuildExtra(Cs2State s)
+    {
+        var extra = new Dictionary<string, double>();
+        if (s.PlayerSeen && s.Mvps.HasValue) extra["mvps"] = s.Mvps.Value;
+        if (s.Ct.HasValue && s.T.HasValue && s.Ct.Value + s.T.Value > 0)
+            extra["rounds"] = s.Ct.Value + s.T.Value;
+        return extra;
     }
 
     private void OnPayload(string json)
@@ -161,6 +172,7 @@ public sealed class Cs2Adapter : GameAdapterBase
             Damage = null, // CS2 GSI does not provide damage
             Win = win,
             Score = s.PlayerSeen ? s.Score : null,
+            Extra = BuildExtra(s),
             DurationSeconds = duration,
             StartedAtUtc = s.FirstUtc.ToUniversalTime().ToString("O"),
             EndedAtUtc = s.LastUtc.ToUniversalTime().ToString("O"),
@@ -297,7 +309,7 @@ public sealed class Dota2Adapter : GameAdapterBase
         public DateTime FirstUtc;
         public DateTime LastUtc;
         public bool PlayerSeen;
-        public int? Kills, Deaths, Assists, LastHits, Gpm, Xpm, HeroDamage;
+        public int? Kills, Deaths, Assists, LastHits, Denies, Gpm, Xpm, HeroDamage, NetWorth, HeroLevel;
         public int MaxSeconds;
     }
 
@@ -365,10 +377,13 @@ public sealed class Dota2Adapter : GameAdapterBase
             if (p.Deaths.HasValue) s.Deaths = p.Deaths;
             if (p.Assists.HasValue) s.Assists = p.Assists;
             if (p.LastHits.HasValue) s.LastHits = p.LastHits;
+            if (p.Denies.HasValue) s.Denies = p.Denies;
             if (p.Gpm.HasValue) s.Gpm = p.Gpm;
             if (p.Xpm.HasValue) s.Xpm = p.Xpm;
             if (p.HeroDamage.HasValue) s.HeroDamage = p.HeroDamage;
+            if (p.NetWorth.HasValue) s.NetWorth = p.NetWorth;
         }
+        if (p.HeroLevel.HasValue) s.HeroLevel = p.HeroLevel;
         if (!string.IsNullOrWhiteSpace(p.HeroName)) s.HeroName = Dota2GsiParser.HeroDisplayName(p.HeroName);
         if (!string.IsNullOrWhiteSpace(p.WinTeam)) s.WinTeam = p.WinTeam;
         var seconds = p.ClockTime.HasValue && p.ClockTime.Value > 0 ? p.ClockTime.Value : (p.GameTime ?? 0);
@@ -385,6 +400,18 @@ public sealed class Dota2Adapter : GameAdapterBase
         if (!string.IsNullOrEmpty(team) && (wt == "radiant" || wt == "dire"))
             win = wt == team;
 
+        var extra = new Dictionary<string, double>();
+        void AddExtra(string key, int? value)
+        {
+            if (value.HasValue) extra[key] = value.Value;
+        }
+        AddExtra("lastHits", s.LastHits);
+        AddExtra("denies", s.Denies);
+        AddExtra("gpm", s.Gpm);
+        AddExtra("xpm", s.Xpm);
+        AddExtra("netWorth", s.NetWorth);
+        AddExtra("heroLevel", s.HeroLevel);
+
         Runtime.SaveMatch(new TrackedMatch
         {
             Game = GameCatalog.Dota2,
@@ -397,7 +424,8 @@ public sealed class Dota2Adapter : GameAdapterBase
             Assists = s.PlayerSeen ? s.Assists : null,
             Damage = s.PlayerSeen ? s.HeroDamage : null,
             Win = win,
-            Score = s.PlayerSeen ? s.Gpm : null,
+            Score = null,
+            Extra = extra,
             DurationSeconds = s.MaxSeconds,
             StartedAtUtc = s.FirstUtc.ToUniversalTime().ToString("O"),
             EndedAtUtc = s.LastUtc.ToUniversalTime().ToString("O"),

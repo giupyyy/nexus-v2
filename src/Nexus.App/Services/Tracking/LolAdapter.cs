@@ -173,7 +173,8 @@ public sealed class LolAdapter : GameAdapterBase
             Assists = p.Assists,
             Damage = null, // not provided by the Live Client Data API
             Win = p.Win,
-            Score = p.CreepScore,
+            Score = null,
+            Extra = BuildExtra(p),
             DurationSeconds = duration > 0 ? duration : null,
             StartedAtUtc = started.ToUniversalTime().ToString("O"),
             EndedAtUtc = DateTime.UtcNow.ToString("O"),
@@ -181,6 +182,15 @@ public sealed class LolAdapter : GameAdapterBase
             Label = p.Champion
         });
         Runtime.ReportActivity(GameId, false, $"{p.Champion} game saved");
+    }
+
+    private static Dictionary<string, double> BuildExtra(LolPayload p)
+    {
+        var extra = new Dictionary<string, double>();
+        if (p.CreepScore.HasValue) extra["cs"] = p.CreepScore.Value;
+        if (p.WardScore.HasValue) extra["wards"] = p.WardScore.Value;
+        if (p.Level.HasValue) extra["level"] = p.Level.Value;
+        return extra;
     }
 
     private static string Sanitize(string name)

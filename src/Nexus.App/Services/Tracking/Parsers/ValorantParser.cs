@@ -171,18 +171,25 @@ public static class ValorantParser
             if (player.TryGetProperty("agent", out var agentEl) && agentEl.ValueKind == JsonValueKind.Object) agent = Str(agentEl, "name");
 
             int? kills = null, deaths = null, assists = null, damage = null, score = null;
+            int? headshots = null, bodyshots = null, legshots = null, damageReceived = null;
             if (player.TryGetProperty("stats", out var stats) && stats.ValueKind == JsonValueKind.Object)
             {
                 kills = Int(stats, "kills");
                 deaths = Int(stats, "deaths");
                 assists = Int(stats, "assists");
                 score = Int(stats, "score");
+                headshots = Int(stats, "headshots");
+                bodyshots = Int(stats, "bodyshots");
+                legshots = Int(stats, "legshots");
                 if (stats.TryGetProperty("damage", out var dmg) && dmg.ValueKind == JsonValueKind.Object)
+                {
                     damage = Int(dmg, "dealt");
+                    damageReceived = Int(dmg, "received");
+                }
             }
 
             bool? win = null;
-            int? placement = null;
+            int? placement = null, roundsWon = null, roundsLost = null;
             if (root.TryGetProperty("teams", out var teams) && teams.ValueKind == JsonValueKind.Array)
             {
                 foreach (var t in teams.EnumerateArray())
@@ -193,9 +200,26 @@ public static class ValorantParser
                         win = wonEl.GetBoolean();
                     if (t.TryGetProperty("placement", out var plEl) && plEl.ValueKind == JsonValueKind.Number && plEl.TryGetInt32(out var pl) && pl > 0)
                         placement = pl;
+                    if (t.TryGetProperty("rounds", out var roundsEl) && roundsEl.ValueKind == JsonValueKind.Object)
+                    {
+                        roundsWon = Int(roundsEl, "won");
+                        roundsLost = Int(roundsEl, "lost");
+                    }
                     break;
                 }
             }
+
+            var extra = new Dictionary<string, double>();
+            void AddExtra(string key, int? value)
+            {
+                if (value.HasValue) extra[key] = value.Value;
+            }
+            AddExtra("headshots", headshots);
+            AddExtra("bodyshots", bodyshots);
+            AddExtra("legshots", legshots);
+            AddExtra("damageTaken", damageReceived);
+            AddExtra("roundsWon", roundsWon);
+            AddExtra("roundsLost", roundsLost);
 
             return new TrackedMatch
             {
@@ -210,6 +234,7 @@ public static class ValorantParser
                 Damage = damage,
                 Placement = placement,
                 Score = score,
+                Extra = extra,
                 Win = win,
                 DurationSeconds = duration,
                 StartedAtUtc = started.ToString("O"),

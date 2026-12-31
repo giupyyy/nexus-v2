@@ -771,6 +771,19 @@ public sealed class NexusBridge : IDisposable
             // have no session id yet; place them in the auto session that was open when they started.
             if (string.IsNullOrWhiteSpace(sid) || !byId.ContainsKey(sid))
                 sid = FindSessionForMatch(sessions, m.Game, dt)?.Id;
+            // Older LoL/Dota 2 saves stored CS/GPM in the generic score field; keep them as extras.
+            var extra = m.Extra != null ? new Dictionary<string, double>(m.Extra) : new Dictionary<string, double>();
+            var score = m.Score;
+            if (string.Equals(m.Game, GameCatalog.Lol, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!extra.ContainsKey("cs") && score.HasValue) extra["cs"] = score.Value;
+                score = null;
+            }
+            else if (string.Equals(m.Game, GameCatalog.Dota2, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!extra.ContainsKey("gpm") && score.HasValue) extra["gpm"] = score.Value;
+                score = null;
+            }
             matches.Add(new ComparisonInputMatch
             {
                 Id = m.Id,
@@ -787,8 +800,9 @@ public sealed class NexusBridge : IDisposable
                 Map = m.Map,
                 Agent = m.Agent,
                 Mode = m.Mode,
-                Score = m.Score,
-                DurationSeconds = m.DurationSeconds
+                Score = score,
+                DurationSeconds = m.DurationSeconds,
+                Extra = extra
             });
         }
 

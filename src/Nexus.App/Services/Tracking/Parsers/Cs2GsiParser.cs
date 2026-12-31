@@ -115,6 +115,7 @@ public sealed class DotaPayload
     public int? Gpm { get; set; }
     public int? Xpm { get; set; }
     public int? HeroDamage { get; set; }
+    public int? NetWorth { get; set; }
     public string HeroName { get; set; } = string.Empty;
     public int? HeroLevel { get; set; }
 }
@@ -191,6 +192,7 @@ public static class Dota2GsiParser
                     p.Gpm = Int(pl, "gpm");
                     p.Xpm = Int(pl, "xpm");
                     p.HeroDamage = Int(pl, "hero_damage");
+                    p.NetWorth = Int(pl, "net_worth");
                 }
             }
 

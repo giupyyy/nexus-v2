@@ -78,6 +78,8 @@ public sealed class TrackedMatch
     public int? Damage { get; set; }
     public int? Placement { get; set; }
     public int? Score { get; set; }
+    // Extra per-game stats from the source (raw numbers only): headshots, CS, GPM, saves, accuracy...
+    public Dictionary<string, double> Extra { get; set; } = new();
     public bool? Win { get; set; }
     public int? DurationSeconds { get; set; }
     public string StartedAtUtc { get; set; } = string.Empty;

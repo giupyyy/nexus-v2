@@ -65,7 +65,7 @@ public class StatsTests
     }
 
     [Fact]
-    public void Pubg_Deaths_Missing_Gives_Null_Kd_And_AvgDeaths()
+    public void Pubg_Deaths_Are_Derived_From_Placement_When_Missing()
     {
         var list = new List<TrackedMatch>
         {
@@ -74,14 +74,14 @@ public class StatsTests
         };
         var s = GameStatsCalculator.Compute("pubg", list);
         Assert.Equal(2, s.Matches);
-        Assert.Null(s.Kd);
-        Assert.Null(s.AvgDeaths);
+        Assert.Equal(15.0, s.Kd); // 15 kills / 1 death (the win has zero deaths)
+        Assert.Equal(0.5, s.AvgDeaths);
         Assert.Equal(7.5, s.AvgKills);
         Assert.Equal(973.0, s.AvgDamage);
         Assert.Equal(2.0, s.AvgPlacement);
         Assert.Equal(1, s.BestPlacement);
         Assert.Equal(50.0, s.WinRate);
-        Assert.False(s.ProvidesDeaths);
+        Assert.True(s.ProvidesDeaths);
         Assert.True(s.ProvidesPlacement);
         Assert.Contains("PUBG", s.BestMatchLabel);
         Assert.Contains("#1", s.BestMatchLabel);
@@ -110,7 +110,9 @@ public class StatsTests
         Assert.Equal(1, GameStatsCalculator.ResolveDeaths("fortnite", null, 5));
         Assert.Equal(0, GameStatsCalculator.ResolveDeaths("fortnite", null, 1));
         Assert.Equal(7, GameStatsCalculator.ResolveDeaths("fortnite", 7, 5));
-        Assert.Null(GameStatsCalculator.ResolveDeaths("pubg", null, 5));
+        Assert.Equal(1, GameStatsCalculator.ResolveDeaths("pubg", null, 5));
+        Assert.Equal(0, GameStatsCalculator.ResolveDeaths("pubg", null, 1));
+        Assert.Null(GameStatsCalculator.ResolveDeaths("cs2", null, null));
     }
 
     [Fact]

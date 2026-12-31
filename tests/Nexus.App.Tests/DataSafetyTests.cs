@@ -166,6 +166,7 @@ public class DataSafetyTests : IDisposable
             Kills = 9,
             Deaths = 2,
             Assists = 5,
+            Extra = new Dictionary<string, double> { ["cs"] = 182, ["wards"] = 12.5 },
             Win = true,
             DurationSeconds = 1800,
             StartedAtUtc = DateTime.UtcNow.ToString("O"),
@@ -181,6 +182,8 @@ public class DataSafetyTests : IDisposable
         var back = store.GetTrackedMatchById("tm1");
         Assert.NotNull(back);
         Assert.Equal(9, back!.Kills);
+        Assert.Equal(182, back.Extra["cs"]);
+        Assert.Equal(12.5, back.Extra["wards"]);
         Assert.True(back.Win);
     }
 

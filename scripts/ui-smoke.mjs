@@ -291,12 +291,17 @@ async function main() {
   insSes.run('smoke-sess-cs2', 'CS2 · premier session', 'Premier', new Date(now - 5.5 * H).toISOString(), new Date(now - 3.6 * H).toISOString(), 'cs2', 'auto');
   insSes.run('smoke-sess-fn', 'Fortnite · replay archive', 'Solo', new Date(now - 9 * H).toISOString(), new Date(now - 8.5 * H).toISOString(), 'fortnite', 'manual');
   const ins = db.prepare(`INSERT OR REPLACE INTO tracked_matches
-    (id, game, external_id, session_id, mode, map, agent, kills, deaths, assists, damage, placement, score, win, duration_seconds, started_at_utc, ended_at_utc, source, label, notes, corrected, created_at_utc)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'auto', ?, '', 0, ?)`);
+    (id, game, external_id, session_id, mode, map, agent, kills, deaths, assists, damage, placement, score, win, duration_seconds, started_at_utc, ended_at_utc, source, label, notes, corrected, created_at_utc, extra_json)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'auto', ?, '', 0, ?, ?)`);
   const sessionFor = (i) => (i <= 2 ? 'smoke-sess-val' : i <= 4 ? 'smoke-sess-cs2' : null);
   games.forEach((g, i) => {
     const started = new Date(now - (i + 1) * H).toISOString();
-    ins.run(`smoke-${i}`, g[0], `ext-${i}`, sessionFor(i), 'Competitive', g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8], g[9], g[10], started, started, `${g[1] || g[0]} game ${i + 1}`, new Date(now).toISOString());
+    const extra = g[0] === 'valorant'
+      ? { headshots: 6 + i, bodyshots: 28, legshots: 4, damageTaken: 1700 + i * 100, roundsWon: 13, roundsLost: 7 + i }
+      : g[0] === 'cs2'
+        ? { mvps: 3 + (i % 2), rounds: 22 + (i - 3) }
+        : { accuracy: 31.5, players: 100 };
+    ins.run(`smoke-${i}`, g[0], `ext-${i}`, sessionFor(i), 'Competitive', g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8], g[9], g[10], started, started, `${g[1] || g[0]} game ${i + 1}`, new Date(now).toISOString(), JSON.stringify(extra));
   });
   // Manual replay-archive session (no tracked rows): the Compare tab must still include it.
   db.prepare(`INSERT OR REPLACE INTO matches
@@ -381,7 +386,7 @@ async function main() {
       names: [...document.querySelectorAll('.cmp-side-name')].map(e => e.textContent.trim())
     };
   })()`);
-  const wantedRows = ['K/D', 'K/D/A ratio', 'Kills / match', 'Deaths / match', 'Assists / match', 'Damage / match', 'Score / match', 'Win rate'];
+  const wantedRows = ['K/D', 'K/D/A ratio', 'Kills / match', 'Deaths / match', 'Assists / match', 'Damage / match', 'Score / match', 'Win rate', 'Headshot %', 'ADR', 'ACS', 'Kills / round', 'MVPs / match', 'Damage taken / match'];
   check('Compare two sessions shows full stats (K/D, K/D/A, assists, score, match lists)',
     JSON.stringify(cmp.sessions) === JSON.stringify(['smoke-sess-val', 'smoke-sess-cs2']) && cmp.sessionOptions === 3 && cmp.sideCards === 2 && cmp.sessionInfo === 2 &&
     wantedRows.every(k => cmp.rows.includes(k)) && cmp.matchLogRows === 5 && cmp.totals >= 2 && !cmp.hasGoals &&

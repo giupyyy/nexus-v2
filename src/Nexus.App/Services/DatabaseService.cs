@@ -166,6 +166,7 @@ public sealed class DatabaseService
                     notes TEXT NOT NULL DEFAULT '',
                     corrected INTEGER NOT NULL DEFAULT 0,
                     created_at_utc TEXT NOT NULL,
+                    extra_json TEXT NOT NULL DEFAULT '{}',
                     UNIQUE(game, external_id)
                 );
 
@@ -198,6 +199,7 @@ public sealed class DatabaseService
             // Non-destructive migration for databases created before auto tracking.
             EnsureColumn(conn, "sessions", "game", "TEXT NOT NULL DEFAULT ''");
             EnsureColumn(conn, "sessions", "source", "TEXT NOT NULL DEFAULT 'manual'");
+            EnsureColumn(conn, "tracked_matches", "extra_json", "TEXT NOT NULL DEFAULT '{}'");
         }
     }
 
@@ -970,7 +972,7 @@ public sealed class DatabaseService
             {
                 cmd.CommandText = """
                     SELECT id, game, external_id, session_id, mode, map, agent, kills, deaths, assists, damage,
-                           placement, score, win, duration_seconds, started_at_utc, ended_at_utc, source, label, notes, corrected, created_at_utc
+                           placement, score, win, duration_seconds, started_at_utc, ended_at_utc, source, label, notes, corrected, created_at_utc, extra_json
                     FROM tracked_matches WHERE id = $id
                     """;
                 cmd.Parameters.AddWithValue("$id", id);
@@ -1000,7 +1002,8 @@ public sealed class DatabaseService
                         Label = r.GetString(18),
                         Notes = r.GetString(19),
                         Corrected = r.GetInt32(20) != 0,
-                        CreatedAtUtc = r.GetString(21)
+                        CreatedAtUtc = r.GetString(21),
+                        Extra = ParseExtraJson(r.IsDBNull(22) ? null : r.GetString(22))
                     };
                 }
             }
@@ -1025,9 +1028,9 @@ public sealed class DatabaseService
         cmd.CommandText = """
             INSERT OR IGNORE INTO tracked_matches
                 (id, game, external_id, session_id, mode, map, agent, kills, deaths, assists, damage, placement, score, win,
-                 duration_seconds, started_at_utc, ended_at_utc, source, label, notes, corrected, created_at_utc)
+                 duration_seconds, started_at_utc, ended_at_utc, source, label, notes, corrected, created_at_utc, extra_json)
             VALUES ($id, $game, $ext, $sid, $mode, $map, $agent, $k, $d, $a, $dmg, $pl, $score, $win,
-                    $dur, $start, $end, $src, $label, $notes, $corr, $created)
+                    $dur, $start, $end, $src, $label, $notes, $corr, $created, $extra)
             """;
         cmd.Parameters.AddWithValue("$id", m.Id);
         cmd.Parameters.AddWithValue("$game", m.Game);
@@ -1051,7 +1054,22 @@ public sealed class DatabaseService
         cmd.Parameters.AddWithValue("$notes", m.Notes ?? string.Empty);
         cmd.Parameters.AddWithValue("$corr", m.Corrected ? 1 : 0);
         cmd.Parameters.AddWithValue("$created", string.IsNullOrWhiteSpace(m.CreatedAtUtc) ? DateTime.UtcNow.ToString("O") : m.CreatedAtUtc);
+        cmd.Parameters.AddWithValue("$extra", JsonSerializer.Serialize(m.Extra ?? new Dictionary<string, double>(), JsonOpts));
         cmd.ExecuteNonQuery();
+    }
+
+    internal static Dictionary<string, double> ParseExtraJson(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return new Dictionary<string, double>();
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<Dictionary<string, double>>(json);
+            return parsed ?? new Dictionary<string, double>();
+        }
+        catch
+        {
+            return new Dictionary<string, double>();
+        }
     }
 
     /// <summary>Restores a deleted session, match, tournament or tracked match from the undo list.</summary>

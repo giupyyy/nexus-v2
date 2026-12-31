@@ -201,6 +201,7 @@ public sealed class FortniteAdapter : GameAdapterBase
             Assists = result?.Ok == true ? result.Assists : null,
             Damage = result?.Ok == true ? result.Damage : null,
             Placement = result?.Ok == true ? result.Placement : null,
+            Extra = result?.Ok == true ? BuildExtra(result) : new Dictionary<string, double>(),
             Win = result?.Ok == true ? (result.Won ?? (result.Placement == 1 ? true : null)) : null,
             DurationSeconds = taken,
             StartedAtUtc = started.ToUniversalTime().ToString("O"),
@@ -215,6 +216,14 @@ public sealed class FortniteAdapter : GameAdapterBase
             ? (result?.Ok == true ? $"{match.Label} saved" : $"{match.Label} saved without stats (parse failed)")
             : $"{match.Label} was already recorded";
         Runtime.ReportActivity(GameId, false, _detail);
+    }
+
+    private static Dictionary<string, double> BuildExtra(FortniteParseResult result)
+    {
+        var extra = new Dictionary<string, double>();
+        if (result.Accuracy.HasValue) extra["accuracy"] = result.Accuracy.Value;
+        if (result.TotalPlayers.HasValue) extra["players"] = result.TotalPlayers.Value;
+        return extra;
     }
 
     private static void CopyForWorker(string source, string dest, CancellationToken ct)

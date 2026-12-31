@@ -48,6 +48,12 @@ public class ParserTests
         Assert.True(m.Win);
         Assert.Null(m.Placement); // no placement in competitive queue
         Assert.Equal(2013, m.DurationSeconds);
+        Assert.Equal(9, m.Extra["headshots"]);
+        Assert.Equal(30, m.Extra["bodyshots"]);
+        Assert.Equal(3, m.Extra["legshots"]);
+        Assert.Equal(1880, m.Extra["damageTaken"]);
+        Assert.Equal(13, m.Extra["roundsWon"]);
+        Assert.Equal(7, m.Extra["roundsLost"]);
         Assert.Equal(new DateTime(2026, 12, 30, 19, 5, 0, DateTimeKind.Utc), DateTime.Parse(m.StartedAtUtc).ToUniversalTime());
         Assert.Equal(new DateTime(2026, 12, 30, 19, 38, 33, DateTimeKind.Utc), DateTime.Parse(m.EndedAtUtc!).ToUniversalTime());
         Assert.True(ValorantParser.IsCompleted(json));
@@ -93,6 +99,7 @@ public class ParserTests
         Assert.Equal(9, p.TScore);
         Assert.Equal(21, p.Kills);
         Assert.Equal(12, p.Deaths);
+        Assert.Equal(4, p.Mvps);
     }
 
     [Fact]
@@ -122,6 +129,9 @@ public class ParserTests
         Assert.Equal(11, p.Assists);
         Assert.Equal("Invoker", Dota2GsiParser.HeroDisplayName(p.HeroName));
         Assert.Null(p.HeroDamage);
+        Assert.Equal(142, p.LastHits);
+        Assert.Equal(9, p.Denies);
+        Assert.Equal(12800, p.NetWorth);
     }
 
     [Fact]
@@ -136,6 +146,11 @@ public class ParserTests
         Assert.Equal(12, p.Kills);
         Assert.Equal(5, p.Deaths);
         Assert.Equal(18, p.Assists);
+        Assert.Equal(260, p.LastHits);
+        Assert.Equal(14, p.Denies);
+        Assert.Equal(560, p.Gpm);
+        Assert.Equal(690, p.Xpm);
+        Assert.Equal(25, p.HeroLevel);
     }
 
     [Fact]
@@ -214,7 +229,7 @@ public class ParserTests
         Assert.Equal("squad-fpp", m.Mode);
         Assert.Equal("Baltic_Main", m.Map);
         Assert.Equal(6, m.Kills);
-        Assert.Null(m.Deaths); // PUBG participant stats have no deaths
+        Assert.Equal(1, m.Deaths); // loss = one death (derived from placement)
         Assert.Equal(2, m.Assists);
         Assert.Equal(746, m.Damage); // 745.6 rounded
         Assert.Equal(3, m.Placement);
@@ -223,6 +238,22 @@ public class ParserTests
         Assert.Equal(new DateTime(2026, 12, 30, 21, 12, 0, DateTimeKind.Utc), DateTime.Parse(m.EndedAtUtc!).ToUniversalTime());
         Assert.Equal(new DateTime(2026, 12, 30, 20, 41, 48, DateTimeKind.Utc), DateTime.Parse(m.StartedAtUtc).ToUniversalTime());
         Assert.Equal("official", PubgParser.ParseMatchType(json));
+        Assert.Equal(3, m.Extra["dbnos"]);
+        Assert.Equal(2, m.Extra["headshotKills"]);
+        Assert.Equal(2, m.Extra["killStreaks"]);
+        Assert.Equal(82.5, m.Extra["longestKill"]);
+        Assert.Equal(3, m.Extra["killPlace"]);
+        Assert.Equal(5, m.Extra["boosts"]);
+        Assert.Equal(6, m.Extra["heals"]);
+        Assert.Equal(1, m.Extra["revives"]);
+        Assert.Equal(14, m.Extra["weaponsAcquired"]);
+        Assert.Equal(7500.7, m.Extra["distance"], 1);
+        Assert.Equal(1760, m.Extra["timeSurvived"]);
+
+        var win = PubgParser.ParseMatch(json.Replace("\"winPlace\": 3", "\"winPlace\": 1"), "account.5f0a1b2c3d4e5f60718293a4", "TestPlayer");
+        Assert.NotNull(win);
+        Assert.Equal(0, win!.Deaths);
+        Assert.True(win.Win);
     }
 
     [Fact]

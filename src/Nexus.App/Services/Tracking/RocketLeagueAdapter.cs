@@ -158,7 +158,7 @@ public sealed class RocketLeagueAdapter : GameAdapterBase
         public DateTime FirstUtc;
         public DateTime LastUtc;
         public int? TeamNum;
-        public int? Goals, Assists, Shots, Saves, Score, Demos;
+        public int? Goals, Assists, Shots, Saves, Score, Demos, Mvps;
         public bool SawPlayer;
         public bool Ended;
     }
@@ -262,6 +262,7 @@ public sealed class RocketLeagueAdapter : GameAdapterBase
                 if (p.TryGetProperty("Saves", out var saves) && saves.TryGetInt32(out var sv)) s.Saves = sv;
                 if (p.TryGetProperty("Score", out var score) && score.TryGetInt32(out var sc)) s.Score = sc;
                 if (p.TryGetProperty("Demos", out var demos) && demos.TryGetInt32(out var dm)) s.Demos = dm;
+                if (p.TryGetProperty("MVPs", out var mvps) && mvps.TryGetInt32(out var mvp)) s.Mvps = mvp;
                 break;
             }
         }
@@ -285,6 +286,17 @@ public sealed class RocketLeagueAdapter : GameAdapterBase
         s.Ended = true;
         FinalizeState(s, winnerTeamNum);
         _state = null;
+    }
+
+    private static Dictionary<string, double> BuildExtra(RlState s)
+    {
+        var extra = new Dictionary<string, double>();
+        if (!s.SawPlayer) return extra;
+        if (s.Saves.HasValue) extra["saves"] = s.Saves.Value;
+        if (s.Shots.HasValue) extra["shots"] = s.Shots.Value;
+        if (s.Demos.HasValue) extra["demos"] = s.Demos.Value;
+        if (s.Mvps.HasValue) extra["mvps"] = s.Mvps.Value;
+        return extra;
     }
 
     private void FinalizeState(RlState s, int? winnerTeamNum)
@@ -314,6 +326,7 @@ public sealed class RocketLeagueAdapter : GameAdapterBase
             Damage = null,                              // Not provided by the Stats API
             Placement = null,
             Score = s.SawPlayer ? s.Score : null,
+            Extra = BuildExtra(s),
             Win = win,
             DurationSeconds = duration,
             StartedAtUtc = s.FirstUtc.ToUniversalTime().ToString("O"),

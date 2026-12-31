@@ -21,6 +21,8 @@ public sealed class ComparisonInputMatch
     public double? Assists { get; set; }
     public double? Score { get; set; }
     public double? DurationSeconds { get; set; }
+    // Raw per-game stats stored with the match (headshots, CS, GPM, saves, accuracy...).
+    public Dictionary<string, double> Extra { get; set; } = new();
 }
 
 public sealed class ComparisonMatchLine
@@ -85,6 +87,19 @@ public sealed class ComparisonMetricDelta
     public string Better { get; set; } = "na"; // a | b | even | na
 }
 
+public sealed class ComparisonExtraMetric
+{
+    public string Key { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public string Hint { get; set; } = string.Empty;
+    public string Unit { get; set; } = "num1"; // int | num1 | num2 | pct | m1 | meters | duration
+    public double? A { get; set; }
+    public double? B { get; set; }
+    public double? Delta { get; set; }
+    public int Direction { get; set; } = 1; // 1 = higher is better, -1 = lower is better
+    public string Better { get; set; } = "na"; // a | b | even | na
+}
+
 public sealed class ComparisonTrendSeries
 {
     public List<double?> A { get; set; } = new();
@@ -135,6 +150,7 @@ public sealed class ComparisonGameResult
     public ComparisonMetrics A { get; set; } = new();
     public ComparisonMetrics B { get; set; } = new();
     public List<ComparisonMetricDelta> Deltas { get; set; } = new();
+    public List<ComparisonExtraMetric> Extras { get; set; } = new();
     public ComparisonTrend Trend { get; set; } = new();
     public ComparisonStreak StreakA { get; set; } = new();
     public ComparisonStreak StreakB { get; set; } = new();
@@ -246,6 +262,7 @@ public static class ComparisonCalculator
                 A = metricsA,
                 B = metricsB,
                 Deltas = BuildDeltas(metricsA, metricsB),
+                Extras = BuildExtras(inA, inB),
                 Trend = BuildTrend(inA, inB),
                 StreakA = BuildStreak(inA),
                 StreakB = BuildStreak(inB),
@@ -515,6 +532,173 @@ public static class ComparisonCalculator
                 delta.Better = "na";
             }
             list.Add(delta);
+        }
+        return list;
+    }
+
+    private sealed record ExtraDef(string Key, string Label, string Hint, string Unit, int Direction, Func<IReadOnlyList<ComparisonInputMatch>, double?> Calc);
+
+    private static readonly ExtraDef[] ExtraDefs =
+    {
+        new("hsPct", "Headshot %", "Headshots ÷ total shots · higher is better", "pct", 1, HeadshotPct),
+        new("headshots", "Headshots / match", "Average headshots per match · higher is better", "num1", 1, l => ExtraAvg(l, "headshots")),
+        new("damageTaken", "Damage taken / match", "Average damage received · lower is better", "int", -1, l => ExtraAvg(l, "damageTaken")),
+        new("adr", "ADR", "Damage per round · higher is better", "num1", 1, l => RoundsRatio(l, m => m.Damage, GameCatalog.Valorant)),
+        new("acs", "ACS", "Score per round · higher is better", "int", 1, l => RoundsRatio(l, m => m.Score, GameCatalog.Valorant)),
+        new("kpr", "Kills / round", "Average kills per round · higher is better", "num2", 1, l => RoundsRatio(l, m => m.Kills)),
+        new("mvps", "MVPs / match", "Average MVPs per match · higher is better", "num2", 1, l => ExtraAvg(l, "mvps")),
+        new("cs", "CS / match", "Average creep score per match · higher is better", "num1", 1, l => ExtraAvg(l, "cs")),
+        new("csMin", "CS / min", "Creep score per minute · higher is better", "num1", 1, CsPerMinute),
+        new("wards", "Wards / match", "Average ward score per match · higher is better", "num1", 1, l => ExtraAvg(l, "wards")),
+        new("gpm", "GPM", "Gold per minute · higher is better", "int", 1, l => ExtraAvg(l, "gpm")),
+        new("xpm", "XPM", "Experience per minute · higher is better", "int", 1, l => ExtraAvg(l, "xpm")),
+        new("lastHits", "Last hits / match", "Average last hits per match · higher is better", "num1", 1, l => ExtraAvg(l, "lastHits")),
+        new("denies", "Denies / match", "Average denies per match · higher is better", "num1", 1, l => ExtraAvg(l, "denies")),
+        new("heroLevel", "Hero level", "Average hero level · higher is better", "num1", 1, l => ExtraAvg(l, "heroLevel")),
+        new("netWorth", "Net worth", "Average net worth · higher is better", "int", 1, l => ExtraAvg(l, "netWorth")),
+        new("dbnos", "DBNOs / match", "Enemies knocked down per match · higher is better", "num1", 1, l => ExtraAvg(l, "dbnos")),
+        new("headshotKills", "Headshot kills / match", "Average headshot kills per match · higher is better", "num1", 1, l => ExtraAvg(l, "headshotKills")),
+        new("hsKillPct", "Headshot kill %", "Headshot kills ÷ kills · higher is better", "pct", 1, HeadshotKillPct),
+        new("killStreaks", "Kill streaks / match", "Average kill streaks per match · higher is better", "num1", 1, l => ExtraAvg(l, "killStreaks")),
+        new("longestKill", "Longest kill", "Average longest kill distance · higher is better", "m1", 1, l => ExtraAvg(l, "longestKill")),
+        new("killPlace", "Avg kill place", "Average placement by kills (1 = most kills) · lower is better", "num1", -1, l => ExtraAvg(l, "killPlace")),
+        new("boosts", "Boosts / match", "Average boosts used per match · higher is better", "num1", 1, l => ExtraAvg(l, "boosts")),
+        new("heals", "Heals / match", "Average heals used per match · higher is better", "num1", 1, l => ExtraAvg(l, "heals")),
+        new("revives", "Revives / match", "Average teammates revived per match · higher is better", "num1", 1, l => ExtraAvg(l, "revives")),
+        new("distance", "Distance travelled / match", "Walking + riding + swimming · higher is better", "meters", 1, l => ExtraAvg(l, "distance")),
+        new("timeSurvived", "Time survived / match", "Average time alive per match · higher is better", "duration", 1, l => ExtraAvg(l, "timeSurvived")),
+        new("weaponsAcquired", "Weapons acquired / match", "Average weapons picked up per match · higher is better", "num1", 1, l => ExtraAvg(l, "weaponsAcquired")),
+        new("vehicleDestroys", "Vehicles destroyed / match", "Average vehicles destroyed per match · higher is better", "num1", 1, l => ExtraAvg(l, "vehicleDestroys")),
+        new("roadKills", "Road kills / match", "Average road kills per match · higher is better", "num1", 1, l => ExtraAvg(l, "roadKills")),
+        new("teamKills", "Team kills / match", "Average team kills per match · lower is better", "num1", -1, l => ExtraAvg(l, "teamKills")),
+        new("saves", "Saves / match", "Average saves per match · higher is better", "num1", 1, l => ExtraAvg(l, "saves")),
+        new("shots", "Shots / match", "Average shots per match · higher is better", "num1", 1, l => ExtraAvg(l, "shots")),
+        new("shotPct", "Shooting %", "Goals ÷ shots × 100 · higher is better", "pct", 1, ShootingPct),
+        new("demos", "Demos / match", "Average demos per match · higher is better", "num1", 1, l => ExtraAvg(l, "demos")),
+        new("accuracy", "Accuracy %", "Shot accuracy from the replay · higher is better", "pct", 1, l => ExtraAvg(l, "accuracy")),
+        new("players", "Players in match", "Average lobby size · higher is better", "num1", 1, l => ExtraAvg(l, "players"))
+    };
+
+    private static double? ExtraAvg(IReadOnlyList<ComparisonInputMatch> list, string key)
+    {
+        double sum = 0; int n = 0;
+        foreach (var m in list)
+        {
+            if (m.Extra == null) continue;
+            if (m.Extra.TryGetValue(key, out var v) && double.IsFinite(v)) { sum += v; n++; }
+        }
+        return n > 0 ? sum / n : null;
+    }
+
+    private static double? RoundsFor(ComparisonInputMatch m)
+    {
+        if (m.Extra == null) return null;
+        if (m.Extra.TryGetValue("rounds", out var r) && r > 0) return r;
+        if (m.Extra.TryGetValue("roundsWon", out var w) && m.Extra.TryGetValue("roundsLost", out var l) && w + l > 0) return w + l;
+        return null;
+    }
+
+    private static double? RoundsRatio(IReadOnlyList<ComparisonInputMatch> list, Func<ComparisonInputMatch, double?> pick, string? onlyGame = null)
+    {
+        double num = 0, rounds = 0;
+        foreach (var m in list)
+        {
+            if (onlyGame != null && !string.Equals(m.Game, onlyGame, StringComparison.OrdinalIgnoreCase)) continue;
+            var r = RoundsFor(m);
+            var v = pick(m);
+            if (r.HasValue && r.Value > 0 && v.HasValue) { num += v.Value; rounds += r.Value; }
+        }
+        return rounds > 0 ? num / rounds : null;
+    }
+
+    private static double? HeadshotPct(IReadOnlyList<ComparisonInputMatch> list)
+    {
+        double hs = 0, shots = 0; int n = 0;
+        foreach (var m in list)
+        {
+            if (m.Extra == null) continue;
+            bool hasAny = false;
+            foreach (var key in new[] { "headshots", "bodyshots", "legshots" })
+            {
+                if (m.Extra.TryGetValue(key, out var v) && double.IsFinite(v) && v >= 0)
+                {
+                    hasAny = true;
+                    shots += v;
+                    if (key == "headshots") hs += v;
+                }
+            }
+            if (hasAny) n++;
+        }
+        return n > 0 && shots > 0 ? hs / shots * 100.0 : null;
+    }
+
+    private static double? HeadshotKillPct(IReadOnlyList<ComparisonInputMatch> list)
+    {
+        double hs = 0, kills = 0; int n = 0;
+        foreach (var m in list)
+        {
+            if (m.Extra != null && m.Extra.TryGetValue("headshotKills", out var h) && m.Kills.HasValue)
+            {
+                hs += h; kills += m.Kills.Value; n++;
+            }
+        }
+        return n > 0 && kills > 0 ? hs / kills * 100.0 : null;
+    }
+
+    private static double? CsPerMinute(IReadOnlyList<ComparisonInputMatch> list)
+    {
+        double cs = 0, minutes = 0;
+        foreach (var m in list)
+        {
+            if (m.Extra != null && m.Extra.TryGetValue("cs", out var c) && m.DurationSeconds.HasValue && m.DurationSeconds.Value > 0)
+            {
+                cs += c;
+                minutes += m.DurationSeconds.Value / 60.0;
+            }
+        }
+        return minutes > 0 ? cs / minutes : null;
+    }
+
+    private static double? ShootingPct(IReadOnlyList<ComparisonInputMatch> list)
+    {
+        double goals = 0, shots = 0;
+        foreach (var m in list)
+        {
+            if (m.Extra != null && m.Extra.TryGetValue("shots", out var s) && s > 0 && m.Kills.HasValue)
+            {
+                shots += s;
+                goals += m.Kills.Value;
+            }
+        }
+        return shots > 0 ? goals / shots * 100.0 : null;
+    }
+
+    private static List<ComparisonExtraMetric> BuildExtras(IReadOnlyList<ComparisonInputMatch> a, IReadOnlyList<ComparisonInputMatch> b)
+    {
+        var list = new List<ComparisonExtraMetric>();
+        foreach (var def in ExtraDefs)
+        {
+            var va = Round(def.Calc(a), 2);
+            var vb = Round(def.Calc(b), 2);
+            if (!va.HasValue && !vb.HasValue) continue;
+            var metric = new ComparisonExtraMetric
+            {
+                Key = def.Key,
+                Label = def.Label,
+                Hint = def.Hint,
+                Unit = def.Unit,
+                Direction = def.Direction,
+                A = va,
+                B = vb
+            };
+            if (va.HasValue && vb.HasValue)
+            {
+                var diff = Math.Round(va.Value - vb.Value, 2);
+                metric.Delta = diff;
+                if (Math.Abs(diff) < 0.005) metric.Better = "even";
+                else metric.Better = ((diff > 0) == (def.Direction > 0)) ? "a" : "b";
+            }
+            list.Add(metric);
         }
         return list;
     }

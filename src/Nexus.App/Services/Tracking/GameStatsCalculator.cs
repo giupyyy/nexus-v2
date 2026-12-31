@@ -17,7 +17,7 @@ public static class GameStatsCalculator
         GameCatalog.Cs2 => new(true, false, false, true),
         GameCatalog.Lol => new(true, false, false, true),
         GameCatalog.Dota2 => new(true, true, false, true),
-        GameCatalog.Pubg => new(false, true, true, true),
+        GameCatalog.Pubg => new(true, true, true, true),
         GameCatalog.RocketLeague => new(false, false, false, true),
         _ => new(false, false, false, false)
     };
@@ -135,13 +135,14 @@ public static class GameStatsCalculator
     }
 
     /// <summary>
-    /// Fortnite replays and archive records do not store deaths. A battle royale match the player
-    /// did not win ends with the player's death, and a win has zero deaths, so placement fills it in.
+    /// Fortnite replays, archive records and PUBG participants do not store deaths. A battle royale
+    /// match the player did not win ends with the player's death, and a win has zero deaths, so placement fills it in.
     /// </summary>
     public static int? ResolveDeaths(string game, int? deaths, int? placement)
     {
         if (deaths.HasValue) return deaths;
-        if (string.Equals(game, GameCatalog.Fortnite, StringComparison.OrdinalIgnoreCase) &&
+        if ((string.Equals(game, GameCatalog.Fortnite, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(game, GameCatalog.Pubg, StringComparison.OrdinalIgnoreCase)) &&
             placement.HasValue && placement.Value > 0)
             return placement.Value == 1 ? 0 : 1;
         return null;

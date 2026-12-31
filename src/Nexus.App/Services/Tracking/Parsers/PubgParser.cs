@@ -154,6 +154,37 @@ public static class PubgParser
                 var duration = matchDuration ?? timeSurvived;
                 var started = duration.HasValue ? endedAt.AddSeconds(-duration.Value) : endedAt;
 
+                // PUBG has no deaths counter. A battle royale match the player did not win ends
+                // with the player's death; winning means zero deaths (same rule as Fortnite).
+                int? deaths = winPlace.HasValue ? (winPlace.Value == 1 ? 0 : 1) : null;
+
+                var extra = new Dictionary<string, double>();
+                void AddExtra(string key, double? value)
+                {
+                    if (value.HasValue) extra[key] = value.Value;
+                }
+                AddExtra("dbnos", Int(stats, "DBNOs"));
+                AddExtra("headshotKills", Int(stats, "headshotKills"));
+                AddExtra("killStreaks", Int(stats, "killStreaks"));
+                AddExtra("longestKill", Dbl(stats, "longestKill"));
+                AddExtra("killPlace", Int(stats, "killPlace"));
+                AddExtra("boosts", Int(stats, "boosts"));
+                AddExtra("heals", Int(stats, "heals"));
+                AddExtra("revives", Int(stats, "revives"));
+                AddExtra("weaponsAcquired", Int(stats, "weaponsAcquired"));
+                AddExtra("vehicleDestroys", Int(stats, "vehicleDestroys"));
+                AddExtra("roadKills", Int(stats, "roadKills"));
+                AddExtra("teamKills", Int(stats, "teamKills"));
+                AddExtra("timeSurvived", timeSurvived);
+                var walk = Dbl(stats, "walkDistance");
+                var ride = Dbl(stats, "rideDistance");
+                var swim = Dbl(stats, "swimDistance");
+                AddExtra("walkDistance", walk);
+                AddExtra("rideDistance", ride);
+                AddExtra("swimDistance", swim);
+                if (walk.HasValue || ride.HasValue || swim.HasValue)
+                    extra["distance"] = (walk ?? 0) + (ride ?? 0) + (swim ?? 0);
+
                 return new TrackedMatch
                 {
                     Game = GameCatalog.Pubg,
@@ -161,10 +192,12 @@ public static class PubgParser
                     Mode = gameMode,
                     Map = mapName,
                     Kills = kills,
-                    Deaths = null, // PUBG participant stats do not include deaths
+                    Deaths = deaths,
                     Assists = assists,
                     Damage = damage,
                     Placement = winPlace,
+                    Score = null,
+                    Extra = extra,
                     Win = winPlace.HasValue ? winPlace.Value == 1 : null,
                     DurationSeconds = duration,
                     StartedAtUtc = started.ToString("O"),
@@ -185,5 +218,11 @@ public static class PubgParser
     {
         if (!obj.TryGetProperty(name, out var el) || el.ValueKind != JsonValueKind.Number) return null;
         return el.TryGetInt32(out var i) ? i : (int)Math.Round(el.GetDouble());
+    }
+
+    private static double? Dbl(JsonElement obj, string name)
+    {
+        if (!obj.TryGetProperty(name, out var el) || el.ValueKind != JsonValueKind.Number) return null;
+        return el.GetDouble();
     }
 }

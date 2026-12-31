@@ -7,7 +7,7 @@ public class ComparisonTests
 {
     private static readonly DateTime Now = new(2026, 12, 31, 12, 0, 0, DateTimeKind.Utc);
 
-    private static ComparisonInputMatch M(string game, string? session, double? kills, double? deaths, double? damage = null, double? placement = null, bool? win = null, int daysAgo = 1, string? id = null, string? map = null, string? agent = null, double? assists = null, double? score = null, double? durationSeconds = null) => new()
+    private static ComparisonInputMatch M(string game, string? session, double? kills, double? deaths, double? damage = null, double? placement = null, bool? win = null, int daysAgo = 1, string? id = null, string? map = null, string? agent = null, double? assists = null, double? score = null, double? durationSeconds = null, Dictionary<string, double>? extra = null) => new()
     {
         Id = id ?? string.Empty,
         Game = game,
@@ -22,7 +22,8 @@ public class ComparisonTests
         DurationSeconds = durationSeconds,
         Win = win,
         Map = map ?? string.Empty,
-        Agent = agent ?? string.Empty
+        Agent = agent ?? string.Empty,
+        Extra = extra ?? new Dictionary<string, double>()
     };
 
     private static ComparisonSide Session(string id) => new() { Type = "session", SessionId = id, Label = id };
@@ -401,6 +402,116 @@ public class ComparisonTests
         Assert.Equal(6.0, m.Kda);
         Assert.Contains("#8", m.BestMatchLabel);
         Assert.Contains("5/1/1", m.BestMatchLabel);
+    }
+
+    [Fact]
+    public void Extras_Compute_Valorant_Ratios_Averages_And_Directions()
+    {
+        var data = new[]
+        {
+            M("valorant", "s", 20, 10, damage: 3000, score: 4000, durationSeconds: 1800, extra: new()
+            {
+                ["headshots"] = 10, ["bodyshots"] = 30, ["legshots"] = 10,
+                ["damageTaken"] = 2000, ["roundsWon"] = 13, ["roundsLost"] = 7
+            }),
+            M("valorant", "t", 10, 10, damage: 1500, score: 2500, durationSeconds: 1500, extra: new()
+            {
+                ["headshots"] = 5, ["bodyshots"] = 30, ["legshots"] = 5,
+                ["damageTaken"] = 2500, ["roundsWon"] = 8, ["roundsLost"] = 12
+            })
+        };
+        var result = ComparisonCalculator.Run(data, Session("s"), Session("t"), Now);
+        var g = Assert.Single(result.Games);
+
+        var hsPct = g.Extras.Single(e => e.Key == "hsPct");
+        Assert.Equal(20.0, hsPct.A);
+        Assert.Equal(12.5, hsPct.B);
+        Assert.Equal("a", hsPct.Better);
+        Assert.Equal(10.0, g.Extras.Single(e => e.Key == "headshots").A);
+        var adr = g.Extras.Single(e => e.Key == "adr");
+        Assert.Equal(150.0, adr.A); // 3000 damage / 20 rounds
+        Assert.Equal(75.0, adr.B);  // 1500 damage / 20 rounds
+        Assert.Equal("a", adr.Better);
+        Assert.Equal(200.0, g.Extras.Single(e => e.Key == "acs").A); // 4000 score / 20 rounds
+        Assert.Equal(1.0, g.Extras.Single(e => e.Key == "kpr").A);
+        var taken = g.Extras.Single(e => e.Key == "damageTaken");
+        Assert.Equal(-500.0, taken.Delta);
+        Assert.Equal("a", taken.Better); // fewer damage taken is better
+    }
+
+    [Fact]
+    public void Extras_Compute_GameSpecific_Stats_For_All_Games()
+    {
+        var data = new[]
+        {
+            M("lol", "s", 9, 4, durationSeconds: 1800, extra: new() { ["cs"] = 180, ["wards"] = 12, ["level"] = 14 }),
+            M("lol", "t", 3, 6, durationSeconds: 1200, extra: new() { ["cs"] = 140, ["wards"] = 8 }),
+            M("dota2", "s", 12, 5, durationSeconds: 2194, extra: new()
+            {
+                ["gpm"] = 560, ["xpm"] = 690, ["lastHits"] = 260, ["denies"] = 14, ["heroLevel"] = 25, ["netWorth"] = 12800
+            }),
+            M("rocketleague", "s", 2, null, extra: new() { ["saves"] = 3, ["shots"] = 5, ["demos"] = 1, ["mvps"] = 1 }),
+            M("rocketleague", "t", 1, null, extra: new() { ["saves"] = 1, ["shots"] = 4, ["demos"] = 0 }),
+            M("pubg", "s", 6, 1, placement: 3, extra: new()
+            {
+                ["headshotKills"] = 2, ["killPlace"] = 3, ["dbnos"] = 3, ["distance"] = 7500.7, ["timeSurvived"] = 1760
+            }),
+            M("pubg", "t", 2, 1, placement: 10, extra: new()
+            {
+                ["headshotKills"] = 0, ["killPlace"] = 8, ["dbnos"] = 1, ["distance"] = 2000, ["timeSurvived"] = 600
+            }),
+            M("fortnite", "s", 4, 1, extra: new() { ["accuracy"] = 31.5, ["players"] = 100 }),
+            M("fortnite", "t", 2, 1, extra: new() { ["accuracy"] = 20, ["players"] = 98 })
+        };
+        var result = ComparisonCalculator.Run(data, Session("s"), Session("t"), Now);
+
+        var lol = result.Games.Single(g => g.Game == "lol");
+        Assert.Equal(6.0, lol.Extras.Single(e => e.Key == "csMin").A); // 180 CS / 30 min
+        Assert.Equal(7.0, lol.Extras.Single(e => e.Key == "csMin").B); // 140 CS / 20 min
+        Assert.Equal("b", lol.Extras.Single(e => e.Key == "csMin").Better);
+        Assert.Equal(12.0, lol.Extras.Single(e => e.Key == "wards").A);
+
+        var dota = result.Games.Single(g => g.Game == "dota2");
+        Assert.Equal(560.0, dota.Extras.Single(e => e.Key == "gpm").A);
+        Assert.Equal(690.0, dota.Extras.Single(e => e.Key == "xpm").A);
+        Assert.Equal(260.0, dota.Extras.Single(e => e.Key == "lastHits").A);
+        Assert.Equal(14.0, dota.Extras.Single(e => e.Key == "denies").A);
+        Assert.Equal(25.0, dota.Extras.Single(e => e.Key == "heroLevel").A);
+        Assert.Equal(12800.0, dota.Extras.Single(e => e.Key == "netWorth").A);
+
+        var rl = result.Games.Single(g => g.Game == "rocketleague");
+        Assert.Equal(40.0, rl.Extras.Single(e => e.Key == "shotPct").A); // 2 goals / 5 shots
+        Assert.Equal(25.0, rl.Extras.Single(e => e.Key == "shotPct").B); // 1 goal / 4 shots
+        Assert.Equal("a", rl.Extras.Single(e => e.Key == "shotPct").Better);
+        Assert.Equal(3.0, rl.Extras.Single(e => e.Key == "saves").A);
+
+        var pubg = result.Games.Single(g => g.Game == "pubg");
+        Assert.Equal(33.33, pubg.Extras.Single(e => e.Key == "hsKillPct").A); // 2 headshot kills / 6 kills
+        var killPlace = pubg.Extras.Single(e => e.Key == "killPlace");
+        Assert.Equal("a", killPlace.Better); // lower kill place is better
+        Assert.Equal(7500.7, pubg.Extras.Single(e => e.Key == "distance").A);
+        Assert.Equal(1760.0, pubg.Extras.Single(e => e.Key == "timeSurvived").A);
+
+        var fn = result.Games.Single(g => g.Game == "fortnite");
+        Assert.Equal(31.5, fn.Extras.Single(e => e.Key == "accuracy").A);
+        Assert.Equal(100.0, fn.Extras.Single(e => e.Key == "players").A);
+    }
+
+    [Fact]
+    public void Extras_Keep_Game_Meaningful_Stats_For_Cs2()
+    {
+        var data = new[]
+        {
+            M("cs2", "s", 21, 12, damage: 1800, score: 1850, extra: new() { ["mvps"] = 4, ["rounds"] = 22 }),
+            M("cs2", "t", 15, 14, damage: 1700, score: 1600, extra: new() { ["mvps"] = 2, ["rounds"] = 24 })
+        };
+        var result = ComparisonCalculator.Run(data, Session("s"), Session("t"), Now);
+        var g = Assert.Single(result.Games);
+        Assert.Equal(4.0, g.Extras.Single(e => e.Key == "mvps").A);
+        var kpr = g.Extras.Single(e => e.Key == "kpr");
+        Assert.Equal(0.95, kpr.A!.Value, 2); // 21 kills / 22 rounds
+        Assert.Equal("a", kpr.Better);
+        Assert.DoesNotContain(g.Extras, e => e.Key == "acs" || e.Key == "adr");
     }
 
     [Fact]
