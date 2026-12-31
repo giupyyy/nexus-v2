@@ -272,11 +272,15 @@ async function renderComparisonCanvas(model, options = {}) {
   if (opts.avatar && model.avatar) { try { avatarImg = await loadImage(model.avatar); } catch { avatarImg = null; } }
   const rowsDef = [
     ['Matches', (s) => String(s.matches ?? 0), null],
+    ['Record', (s) => Number(s.decided) > 0 ? `${s.wins}W–${s.losses}L` : 'N/A', null],
     ['Win rate', (s) => s.winRate === null || s.winRate === undefined ? 'N/A' : `${Number(s.winRate).toFixed(1)}%`, 'winRate'],
     ['K/D', (s) => s.kd === null || s.kd === undefined ? 'N/A' : Number(s.kd).toFixed(2), 'kd'],
+    ['K/D/A', (s) => s.kda === null || s.kda === undefined ? 'N/A' : Number(s.kda).toFixed(2), 'kda'],
     ['Kills / match', (s) => s.kills === null || s.kills === undefined ? 'N/A' : Number(s.kills).toFixed(1), 'kills'],
     ['Deaths / match', (s) => s.deaths === null || s.deaths === undefined ? 'N/A' : Number(s.deaths).toFixed(1), 'deaths'],
+    ['Assists / match', (s) => s.assists === null || s.assists === undefined ? 'N/A' : Number(s.assists).toFixed(1), 'assists'],
     ['Damage / match', (s) => s.damage === null || s.damage === undefined ? 'N/A' : Math.round(Number(s.damage)).toLocaleString('en-US'), 'damage'],
+    ['Score / match', (s) => s.score === null || s.score === undefined ? 'N/A' : Math.round(Number(s.score)).toLocaleString('en-US'), 'score'],
     ['Avg placement', (s) => s.placement === null || s.placement === undefined ? 'N/A' : `#${Number(s.placement).toFixed(1)}`, 'placement']
   ];
   const games = model.games || [];

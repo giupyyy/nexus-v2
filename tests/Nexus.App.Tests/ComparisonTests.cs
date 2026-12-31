@@ -7,7 +7,7 @@ public class ComparisonTests
 {
     private static readonly DateTime Now = new(2026, 12, 31, 12, 0, 0, DateTimeKind.Utc);
 
-    private static ComparisonInputMatch M(string game, string? session, double? kills, double? deaths, double? damage = null, double? placement = null, bool? win = null, int daysAgo = 1, string? id = null, string? map = null, string? agent = null) => new()
+    private static ComparisonInputMatch M(string game, string? session, double? kills, double? deaths, double? damage = null, double? placement = null, bool? win = null, int daysAgo = 1, string? id = null, string? map = null, string? agent = null, double? assists = null, double? score = null, double? durationSeconds = null) => new()
     {
         Id = id ?? string.Empty,
         Game = game,
@@ -15,8 +15,11 @@ public class ComparisonTests
         StartedAtUtc = Now.AddDays(-daysAgo),
         Kills = kills,
         Deaths = deaths,
+        Assists = assists,
         Damage = damage,
         Placement = placement,
+        Score = score,
+        DurationSeconds = durationSeconds,
         Win = win,
         Map = map ?? string.Empty,
         Agent = agent ?? string.Empty
@@ -353,5 +356,74 @@ public class ComparisonTests
         Assert.Equal(new double?[] { 2.0, 2.0 }, g.Trend.Metrics["kd"].A);
         Assert.Equal(new double?[] { 100, 0 }, g.Trend.Metrics["winRate"].A);
         Assert.Equal(2, g.Trend.Labels.Count);
+        Assert.True(g.Trend.Metrics.ContainsKey("assists"));
+        Assert.True(g.Trend.Metrics.ContainsKey("score"));
+    }
+
+    [Fact]
+    public void Rich_Metrics_Include_Assists_Kda_Score_Totals_And_BestMatch()
+    {
+        var m = ComparisonCalculator.Compute(new[]
+        {
+            M("valorant", "s", 20, 10, damage: 2000, win: true, daysAgo: 2, map: "Ascent", agent: "Jett", assists: 5, score: 5000, durationSeconds: 1800),
+            M("valorant", "s", 10, 10, damage: 1200, win: false, daysAgo: 1, map: "Bind", agent: "Raze", assists: 2, score: 3000, durationSeconds: 1500)
+        });
+        Assert.Equal(3.5, m.Assists);
+        Assert.Equal(1.85, m.Kda); // (30 kills + 7 assists) / 20 deaths
+        Assert.Equal(4000.0, m.Score);
+        Assert.Equal(1650.0, m.DurationSeconds);
+        Assert.Equal(30.0, m.TotalKills);
+        Assert.Equal(20.0, m.TotalDeaths);
+        Assert.Equal(7.0, m.TotalAssists);
+        Assert.Equal(3200.0, m.TotalDamage);
+        Assert.Equal(8000.0, m.TotalScore);
+        Assert.Contains("Ascent", m.BestMatchLabel);
+        Assert.Contains("Jett", m.BestMatchLabel);
+        Assert.Contains("20/10/5", m.BestMatchLabel);
+    }
+
+    [Fact]
+    public void Kda_IsNa_When_Assists_Missing()
+    {
+        var m = ComparisonCalculator.Compute(new[] { M("cs2", "s", 10, 5) });
+        Assert.Null(m.Kda);
+        Assert.Equal(2.0, m.Kd);
+    }
+
+    [Fact]
+    public void Match_Lists_Overall_And_New_Deltas_Are_Built()
+    {
+        var data = new[]
+        {
+            M("valorant", "s", 20, 10, damage: 2000, win: true, daysAgo: 3, id: "m1", map: "Ascent", agent: "Jett", assists: 5, score: 5000),
+            M("valorant", "s", 12, 11, damage: 1500, win: false, daysAgo: 2, id: "m2", map: "Bind", agent: "Raze", assists: 3, score: 3500),
+            M("cs2", "s", 18, 9, damage: null, win: true, daysAgo: 1, id: "m3", map: "Mirage", assists: 4),
+            M("valorant", "t", 10, 12, damage: 1300, win: false, daysAgo: 1, id: "m4", map: "Haven", agent: "Omen", assists: 1, score: 2800)
+        };
+        var result = ComparisonCalculator.Run(data, Session("s"), Session("t"), Now);
+        Assert.Equal(3, result.OverallA.Matches);
+        Assert.Equal(1, result.OverallB.Matches);
+        Assert.Equal(2, result.OverallA.Wins);
+        Assert.Equal(1, result.OverallA.Losses);
+        Assert.Equal(50.0, result.OverallA.TotalKills);
+        Assert.Equal(30.0, result.OverallA.TotalDeaths);
+        Assert.Equal(12.0, result.OverallA.TotalAssists);
+        Assert.Equal(1.67, result.OverallA.Kd);
+        Assert.Equal(2.07, result.OverallA.Kda);
+
+        var valorant = result.Games.Single(g => g.Game == "valorant");
+        Assert.Equal(new[] { "m1", "m2" }, valorant.MatchesA.Select(m => m.Id).ToArray());
+        Assert.Equal(20, valorant.MatchesA[0].Kills);
+        Assert.Equal(5, valorant.MatchesA[0].Assists);
+        Assert.Equal(5000, valorant.MatchesA[0].Score);
+        Assert.Equal("Ascent", valorant.MatchesA[0].Map);
+        var m4 = Assert.Single(valorant.MatchesB);
+        Assert.Equal("m4", m4.Id);
+        Assert.Equal(10, m4.Kills);
+        Assert.Equal(12, m4.Deaths);
+
+        Assert.Contains(valorant.Deltas, d => d.Key == "kda" && d.A == 1.9 && d.B == 0.92);
+        Assert.Contains(valorant.Deltas, d => d.Key == "assists" && d.A == 4 && d.B == 1);
+        Assert.Contains(valorant.Deltas, d => d.Key == "score" && d.A == 4250 && d.B == 2800);
     }
 }

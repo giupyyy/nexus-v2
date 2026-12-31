@@ -1,3 +1,4 @@
+using System.Globalization;
 using Nexus.App.Models;
 
 namespace Nexus.App.Services.Tracking;
@@ -65,7 +66,8 @@ public sealed class TrackingRuntime
         if (string.IsNullOrWhiteSpace(match.ExternalId)) return false;
         match.Id = string.IsNullOrWhiteSpace(match.Id) ? Guid.NewGuid().ToString("N") : match.Id;
         match.CreatedAtUtc = DateTime.UtcNow.ToString("O");
-        match.SessionId ??= _currentSessionId(match.Game);
+        if (string.IsNullOrWhiteSpace(match.SessionId)) match.SessionId = _currentSessionId(match.Game);
+        if (string.IsNullOrWhiteSpace(match.SessionId)) match.SessionId = FindSessionForMatch(match);
         if (!Store.InsertTrackedMatch(match)) return false;
 
         // Fortnite also feeds the existing replay archive (matches table) so existing views and profile stats get the values.
@@ -90,5 +92,35 @@ public sealed class TrackingRuntime
 
         MatchSaved?.Invoke(match);
         return true;
+    }
+
+    // Matches saved after the game closed (post-game API polling, deferred replay parsing) still belong
+    // to the auto session that was open when the match started.
+    private string? FindSessionForMatch(TrackedMatch match)
+    {
+        if (!DateTime.TryParse(match.StartedAtUtc, CultureInfo.InvariantCulture,
+                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var started))
+            return null;
+        try
+        {
+            foreach (var s in Db.GetSessions())
+            {
+                if (!string.Equals(s.Source, "auto", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!string.IsNullOrWhiteSpace(s.Game) && !string.Equals(s.Game, match.Game, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!DateTime.TryParse(s.StartedAtUtc, CultureInfo.InvariantCulture,
+                        DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var start)) continue;
+                if (started < start.AddMinutes(-2)) continue;
+                if (!string.IsNullOrWhiteSpace(s.EndedAtUtc))
+                {
+                    if (DateTime.TryParse(s.EndedAtUtc, CultureInfo.InvariantCulture,
+                            DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var end) &&
+                        started > end.AddMinutes(2)) continue;
+                }
+                else if (started > DateTime.UtcNow.AddMinutes(5)) continue;
+                return s.Id;
+            }
+        }
+        catch { }
+        return null;
     }
 }

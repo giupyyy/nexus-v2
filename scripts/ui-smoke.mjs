@@ -283,13 +283,26 @@ async function main() {
     ['cs2', 'Inferno', '', 16, 15, 4, 1400, null, 0, 2300],
     ['fortnite', '', '', 5, 0, 0, 1300, 8, null, 1500]
   ];
+  const H = 3600 * 1000;
+  const insSes = db.prepare(`INSERT OR REPLACE INTO sessions
+    (id, name, mode, started_at_utc, ended_at_utc, status, archive_path, notes, game, source)
+    VALUES (?, ?, ?, ?, ?, 'completed', '', '', ?, ?)`);
+  insSes.run('smoke-sess-val', 'Valorant · ranked session', 'Competitive', new Date(now - 3.5 * H).toISOString(), new Date(now - 0.5 * H).toISOString(), 'valorant', 'auto');
+  insSes.run('smoke-sess-cs2', 'CS2 · premier session', 'Premier', new Date(now - 5.5 * H).toISOString(), new Date(now - 3.6 * H).toISOString(), 'cs2', 'auto');
+  insSes.run('smoke-sess-fn', 'Fortnite · replay archive', 'Solo', new Date(now - 9 * H).toISOString(), new Date(now - 8.5 * H).toISOString(), 'fortnite', 'manual');
   const ins = db.prepare(`INSERT OR REPLACE INTO tracked_matches
-    (id, game, external_id, mode, map, agent, kills, deaths, assists, damage, placement, score, win, duration_seconds, started_at_utc, ended_at_utc, source, label, notes, corrected, created_at_utc)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'auto', ?, '', 0, ?)`);
+    (id, game, external_id, session_id, mode, map, agent, kills, deaths, assists, damage, placement, score, win, duration_seconds, started_at_utc, ended_at_utc, source, label, notes, corrected, created_at_utc)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'auto', ?, '', 0, ?)`);
+  const sessionFor = (i) => (i <= 2 ? 'smoke-sess-val' : i <= 4 ? 'smoke-sess-cs2' : null);
   games.forEach((g, i) => {
-    const started = new Date(now - (i + 1) * 3600 * 1000).toISOString();
-    ins.run(`smoke-${i}`, g[0], `ext-${i}`, 'Competitive', g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8], g[9], g[10], started, started, `${g[1] || g[0]} game ${i + 1}`, new Date(now).toISOString());
+    const started = new Date(now - (i + 1) * H).toISOString();
+    ins.run(`smoke-${i}`, g[0], `ext-${i}`, sessionFor(i), 'Competitive', g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8], g[9], g[10], started, started, `${g[1] || g[0]} game ${i + 1}`, new Date(now).toISOString());
   });
+  // Manual replay-archive session (no tracked rows): the Compare tab must still include it.
+  db.prepare(`INSERT OR REPLACE INTO matches
+    (id, session_id, tournament_id, game_number, label, original_file_name, original_file_path, archived_file_path, file_hash, file_size_bytes, recorded_at_utc, duration_seconds, changelist, is_encrypted, mode, placement, eliminations, assists, damage_dealt, damage_taken, drop_spot, tags, notes, created_at_utc)
+    VALUES (?, 'smoke-sess-fn', NULL, 1, 'Game 1', 'replay.replay', '', '', 'arch-smoke-fn-1', 0, ?, 600, NULL, 0, 'Solo', 8, 5, 1, 1300, NULL, 'Tilted', '', '', ?)`)
+    .run('smoke-arch-fn-1', new Date(now - 8.7 * H).toISOString(), new Date(now).toISOString());
   db.close();
 
   // 6. Tracker stats table + sorting.
@@ -350,9 +363,41 @@ async function main() {
   })`);
   check('Clips page is always visible and has no Rewind branding', clipsState.visible && !clipsState.rewind, JSON.stringify(clipsState));
 
-  // 7. Compare + comparison share image modal.
+  // 7. Compare two sessions + rich stats + share image modal.
   await nav('compare');
   await waitFor(`!!document.querySelector('#cmp-results .cmp-summary')`, 5000);
+  const cmp = await evaluate(`(() => {
+    const root = document.getElementById('view-root');
+    const text = root?.innerText || '';
+    return {
+      sessions: [...document.querySelectorAll('#cmp-controls select[data-role="session"]')].map(s => s.value),
+      sessionOptions: document.querySelector('#cmp-controls select[data-role="session"]')?.options.length || 0,
+      rows: [...document.querySelectorAll('.cmp-row:not(.cmp-row-head) .cmp-metric-label')].map(e => e.textContent.trim()),
+      sideCards: document.querySelectorAll('.cmp-side-card').length,
+      matchLogRows: document.querySelectorAll('.cmp-matchlog-row').length,
+      totals: document.querySelectorAll('.cmp-total-box').length,
+      sessionInfo: document.querySelectorAll('.cmp-pick-info').length,
+      hasGoals: /Goals/i.test(text),
+      names: [...document.querySelectorAll('.cmp-side-name')].map(e => e.textContent.trim())
+    };
+  })()`);
+  const wantedRows = ['K/D', 'K/D/A ratio', 'Kills / match', 'Deaths / match', 'Assists / match', 'Damage / match', 'Score / match', 'Win rate'];
+  check('Compare two sessions shows full stats (K/D, K/D/A, assists, score, match lists)',
+    JSON.stringify(cmp.sessions) === JSON.stringify(['smoke-sess-val', 'smoke-sess-cs2']) && cmp.sessionOptions === 3 && cmp.sideCards === 2 && cmp.sessionInfo === 2 &&
+    wantedRows.every(k => cmp.rows.includes(k)) && cmp.matchLogRows === 5 && cmp.totals >= 2 && !cmp.hasGoals &&
+    cmp.names.some(n => n.includes('Valorant')) && cmp.names.some(n => n.includes('CS2')),
+    JSON.stringify(cmp));
+
+  await evaluate(`(() => { const sel = document.querySelector('#cmp-controls select[data-side="b"]'); sel.value = 'smoke-sess-fn'; sel.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await sleep(1000);
+  const cmpReplay = await evaluate(`(() => {
+    const fn = [...document.querySelectorAll('.cmp-game')].find(c => c.dataset.gameCard === 'fortnite');
+    return { fn: !!fn, text: fn?.innerText || '', labels: [...document.querySelectorAll('.cmp-side-name')].map(e => e.textContent.trim()) };
+  })()`);
+  check('Compare includes replay-archive sessions', cmpReplay.fn && /Fortnite/.test(cmpReplay.text) && /#8/.test(cmpReplay.text) && /5 K/.test(cmpReplay.text), JSON.stringify({ fn: cmpReplay.fn, labels: cmpReplay.labels }));
+  await evaluate(`(() => { const sel = document.querySelector('#cmp-controls select[data-side="b"]'); sel.value = 'smoke-sess-cs2'; sel.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await sleep(900);
+
   const compareReady = await evaluate(`!!document.querySelector('#cmp-share-btn')`);
   check('Compare results load with Share Image button', compareReady);
   await click('#cmp-share-btn');
@@ -366,6 +411,10 @@ async function main() {
   check('Sharing has only Save PNG and Copy PNG (no HTML)', shareModal.copy && shareModal.save && !shareModal.htmlBtn);
   await click('#share-close');
   await sleep(300);
+  await click('#cmp-quick-last10');
+  await sleep(900);
+  const quickState = await evaluate(`({ active: document.querySelector('#cmp-controls [data-mode="periods"]')?.classList.contains('active') || false, labels: [...document.querySelectorAll('.cmp-side-name')].map(e => e.textContent.trim()) })`);
+  check('Quick compare switches to time ranges', quickState.active && quickState.labels.includes('Last 10 matches'), JSON.stringify(quickState));
 
   // 8. Tournaments page has no share button anymore.
   await nav('tournaments');

@@ -17,6 +17,29 @@ public sealed class ComparisonInputMatch
     public bool? Win { get; set; }
     public string Map { get; set; } = string.Empty;
     public string Agent { get; set; } = string.Empty;
+    public string Mode { get; set; } = string.Empty;
+    public double? Assists { get; set; }
+    public double? Score { get; set; }
+    public double? DurationSeconds { get; set; }
+}
+
+public sealed class ComparisonMatchLine
+{
+    public string Id { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public string Game { get; set; } = string.Empty;
+    public string Mode { get; set; } = string.Empty;
+    public string Map { get; set; } = string.Empty;
+    public string Agent { get; set; } = string.Empty;
+    public DateTime StartedAtUtc { get; set; }
+    public double? Kills { get; set; }
+    public double? Deaths { get; set; }
+    public double? Assists { get; set; }
+    public double? Damage { get; set; }
+    public double? Score { get; set; }
+    public double? Placement { get; set; }
+    public bool? Win { get; set; }
+    public double? DurationSeconds { get; set; }
 }
 
 public sealed class ComparisonSide
@@ -32,14 +55,24 @@ public sealed class ComparisonMetrics
 {
     public int Matches { get; set; }
     public double? Kd { get; set; }
+    public double? Kda { get; set; }
     public double? Kills { get; set; }
     public double? Deaths { get; set; }
+    public double? Assists { get; set; }
     public double? Damage { get; set; }
+    public double? Score { get; set; }
     public double? Placement { get; set; }
+    public double? DurationSeconds { get; set; }
     public double? WinRate { get; set; }
     public int Wins { get; set; }
     public int Losses { get; set; }
     public int Decided { get; set; }
+    public double? TotalKills { get; set; }
+    public double? TotalDeaths { get; set; }
+    public double? TotalAssists { get; set; }
+    public double? TotalDamage { get; set; }
+    public double? TotalScore { get; set; }
+    public string BestMatchLabel { get; set; } = string.Empty;
 }
 
 public sealed class ComparisonMetricDelta
@@ -107,6 +140,8 @@ public sealed class ComparisonGameResult
     public ComparisonStreak StreakB { get; set; } = new();
     public ComparisonRecords Records { get; set; } = new();
     public List<ComparisonBreakdownRow> Breakdown { get; set; } = new();
+    public List<ComparisonMatchLine> MatchesA { get; set; } = new();
+    public List<ComparisonMatchLine> MatchesB { get; set; } = new();
 }
 
 public sealed class ComparisonResult
@@ -115,6 +150,8 @@ public sealed class ComparisonResult
     public string LabelB { get; set; } = "B";
     public bool AAvailable { get; set; }
     public bool BAvailable { get; set; }
+    public ComparisonMetrics OverallA { get; set; } = new();
+    public ComparisonMetrics OverallB { get; set; } = new();
     public List<ComparisonGameResult> Games { get; set; } = new();
 }
 
@@ -126,11 +163,14 @@ public static class ComparisonCalculator
     public static readonly (string Key, string Label, int Direction)[] MetricDefs =
     {
         ("kd", "K/D", 1),
-        ("kills", "Kills", 1),
-        ("deaths", "Deaths", -1),
-        ("damage", "Damage", 1),
-        ("placement", "Placement", -1),
-        ("winRate", "Win rate", 1)
+        ("kda", "K/D/A ratio", 1),
+        ("kills", "Kills / match", 1),
+        ("deaths", "Deaths / match", -1),
+        ("assists", "Assists / match", 1),
+        ("damage", "Damage / match", 1),
+        ("score", "Score / match", 1),
+        ("winRate", "Win rate", 1),
+        ("placement", "Avg placement", -1)
     };
 
     private sealed class SideWindow
@@ -187,12 +227,16 @@ public static class ComparisonCalculator
             if (!games.Contains(extra, StringComparer.OrdinalIgnoreCase)) games.Add(extra.ToLowerInvariant());
         }
 
+        var overallA = new List<ComparisonInputMatch>();
+        var overallB = new List<ComparisonInputMatch>();
         foreach (var game in games)
         {
             var gameAll = all.Where(m => Same(m.Game, game)).OrderBy(m => m.StartedAtUtc).ToList();
             var inA = winA.Valid ? Select(gameAll, winA) : new List<ComparisonInputMatch>();
             var inB = winB.Valid ? Select(gameAll, winB) : new List<ComparisonInputMatch>();
             if (inA.Count == 0 && inB.Count == 0) continue;
+            overallA.AddRange(inA);
+            overallB.AddRange(inB);
 
             var metricsA = Compute(inA);
             var metricsB = Compute(inB);
@@ -206,11 +250,34 @@ public static class ComparisonCalculator
                 StreakA = BuildStreak(inA),
                 StreakB = BuildStreak(inB),
                 Records = BuildRecords(gameAll),
-                Breakdown = BuildBreakdown(inA, inB)
+                Breakdown = BuildBreakdown(inA, inB),
+                MatchesA = inA.TakeLast(30).Select(ToLine).ToList(),
+                MatchesB = inB.TakeLast(30).Select(ToLine).ToList()
             });
         }
+        result.OverallA = Compute(overallA);
+        result.OverallB = Compute(overallB);
         return result;
     }
+
+    private static ComparisonMatchLine ToLine(ComparisonInputMatch m) => new()
+    {
+        Id = m.Id,
+        Label = m.Label,
+        Game = m.Game,
+        Mode = m.Mode,
+        Map = m.Map,
+        Agent = m.Agent,
+        StartedAtUtc = m.StartedAtUtc,
+        Kills = m.Kills,
+        Deaths = m.Deaths,
+        Assists = m.Assists,
+        Damage = m.Damage,
+        Score = m.Score,
+        Placement = m.Placement,
+        Win = m.Win,
+        DurationSeconds = m.DurationSeconds
+    };
 
     private static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
@@ -317,17 +384,39 @@ public static class ComparisonCalculator
             return n > 0 ? sum / n : null;
         }
 
+        double? Sum(Func<ComparisonInputMatch, double?> pick)
+        {
+            double sum = 0; int n = 0;
+            foreach (var x in matches) { var v = pick(x); if (v.HasValue) { sum += v.Value; n++; } }
+            return n > 0 ? sum : null;
+        }
+
         m.Kills = Round(Avg(x => x.Kills), 2);
         m.Deaths = Round(Avg(x => x.Deaths), 2);
+        m.Assists = Round(Avg(x => x.Assists), 2);
         m.Damage = Round(Avg(x => x.Damage), 1);
         m.Placement = Round(Avg(x => x.Placement), 2);
+        m.Score = Round(Avg(x => x.Score), 1);
+        m.DurationSeconds = Round(Avg(x => x.DurationSeconds), 1);
+        m.TotalKills = Sum(x => x.Kills);
+        m.TotalDeaths = Sum(x => x.Deaths);
+        m.TotalAssists = Sum(x => x.Assists);
+        m.TotalDamage = Sum(x => x.Damage);
+        m.TotalScore = Sum(x => x.Score);
 
-        double sumKills = 0, sumDeaths = 0; int kdPairs = 0;
+        double sumKills = 0, sumDeaths = 0, sumAssists = 0; int kdPairs = 0; bool hasAssists = false;
         foreach (var x in matches)
         {
-            if (x.Kills.HasValue && x.Deaths.HasValue) { sumKills += x.Kills.Value; sumDeaths += x.Deaths.Value; kdPairs++; }
+            if (x.Kills.HasValue && x.Deaths.HasValue)
+            {
+                sumKills += x.Kills.Value;
+                sumDeaths += x.Deaths.Value;
+                kdPairs++;
+                if (x.Assists.HasValue) { sumAssists += x.Assists.Value; hasAssists = true; }
+            }
         }
         m.Kd = kdPairs > 0 && sumDeaths > 0 ? Math.Round(sumKills / sumDeaths, 2) : null;
+        m.Kda = kdPairs > 0 && sumDeaths > 0 && hasAssists ? Math.Round((sumKills + sumAssists) / sumDeaths, 2) : null;
 
         int wins = 0, decided = 0;
         foreach (var x in matches)
@@ -341,7 +430,53 @@ public static class ComparisonCalculator
         m.Wins = wins;
         m.Losses = decided - wins;
         m.WinRate = decided > 0 ? Math.Round(wins * 100.0 / decided, 1) : null;
+
+        ComparisonInputMatch? best = null;
+        foreach (var x in matches)
+        {
+            if (!HasAnyStat(x)) continue;
+            if (best == null || BetterMatch(x, best)) best = x;
+        }
+        if (best != null) m.BestMatchLabel = DescribeMatch(best);
         return m;
+    }
+
+    private static bool HasAnyStat(ComparisonInputMatch m) =>
+        m.Kills.HasValue || m.Deaths.HasValue || m.Assists.HasValue || m.Damage.HasValue ||
+        m.Placement.HasValue || m.Score.HasValue || m.Win.HasValue;
+
+    private static bool BetterMatch(ComparisonInputMatch x, ComparisonInputMatch best)
+    {
+        if (x.Placement.HasValue != best.Placement.HasValue) return x.Placement.HasValue;
+        if (x.Placement.HasValue && best.Placement.HasValue && x.Placement != best.Placement)
+            return x.Placement < best.Placement;
+        var xk = x.Kills ?? -1; var bk = best.Kills ?? -1;
+        if (xk != bk) return xk > bk;
+        var xd = x.Damage ?? -1; var bd = best.Damage ?? -1;
+        if (xd != bd) return xd > bd;
+        return (x.Score ?? -1) > (best.Score ?? -1);
+    }
+
+    private static string DescribeMatch(ComparisonInputMatch m)
+    {
+        var title = new List<string>();
+        if (!string.IsNullOrWhiteSpace(m.Map)) title.Add(m.Map.Trim());
+        if (!string.IsNullOrWhiteSpace(m.Agent)) title.Add(m.Agent.Trim());
+        if (title.Count == 0 && !string.IsNullOrWhiteSpace(m.Label)) title.Add(m.Label.Trim());
+        var stats = new List<string>();
+        if (m.Placement.HasValue) stats.Add($"#{m.Placement.Value}");
+        else if (m.Win.HasValue) stats.Add(m.Win.Value ? "Win" : "Loss");
+        if (m.Kills.HasValue && m.Deaths.HasValue && m.Assists.HasValue)
+            stats.Add($"{m.Kills.Value:0}/{m.Deaths.Value:0}/{m.Assists.Value:0}");
+        else
+        {
+            if (m.Kills.HasValue) stats.Add($"{m.Kills.Value:0} K");
+            if (m.Deaths.HasValue) stats.Add($"{m.Deaths.Value:0} D");
+            if (m.Assists.HasValue) stats.Add($"{m.Assists.Value:0} A");
+        }
+        if (stats.Count == 0 && m.Damage.HasValue) stats.Add($"{m.Damage.Value:0} dmg");
+        var head = title.Count > 0 ? string.Join(" · ", title) : "Match";
+        return stats.Count > 0 ? $"{head} — {string.Join(" · ", stats)}" : head;
     }
 
     private static double? Round(double? v, int digits) => v.HasValue ? Math.Round(v.Value, digits) : null;
@@ -349,9 +484,12 @@ public static class ComparisonCalculator
     public static double? MetricValue(ComparisonMetrics m, string key) => key switch
     {
         "kd" => m.Kd,
+        "kda" => m.Kda,
         "kills" => m.Kills,
         "deaths" => m.Deaths,
+        "assists" => m.Assists,
         "damage" => m.Damage,
+        "score" => m.Score,
         "placement" => m.Placement,
         "winRate" => m.WinRate,
         _ => null
@@ -524,7 +662,9 @@ public static class ComparisonCalculator
 
         AddSeries("kills", m => m.Kills);
         AddSeries("kd", Kd);
+        AddSeries("assists", m => m.Assists);
         AddSeries("damage", m => m.Damage);
+        AddSeries("score", m => m.Score);
         AddSeries("placement", m => m.Placement);
         AddSeries("winRate", WinValue);
 

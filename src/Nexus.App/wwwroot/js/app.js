@@ -20,7 +20,7 @@ export const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', subtitle: 'Your overview, live session and system status' },
   { id: 'tracker', label: 'Auto Tracking', icon: 'radar', subtitle: 'Automatic game detection, sessions and per-game stats' },
   { id: 'sessions', label: 'Sessions', icon: 'sessions', subtitle: 'Auto-archive Fortnite replays as Game 1, 2…' },
-  { id: 'compare', label: 'Compare', icon: 'compare', subtitle: 'Whole sessions, single matches and time ranges, per game' },
+  { id: 'compare', label: 'Compare', icon: 'compare', subtitle: 'Compare two sessions, two matches or two time ranges with full stats' },
   { id: 'tournaments', label: 'Tournaments', icon: 'trophy', subtitle: 'Configurable scoring and event tracking' },
   { id: 'matches', label: 'Matches & Stats', icon: 'matches', subtitle: 'Replay archive, manual stats and charts' },
   { id: 'clips', label: 'Clips', icon: 'clips', subtitle: 'Read-only clip library' },

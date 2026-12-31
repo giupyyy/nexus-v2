@@ -716,83 +716,191 @@ public sealed class NexusBridge : IDisposable
 
     // ---------- Compare tab ----------
 
-    private object GetCompareOverview()
+    private sealed class ComparisonData
     {
-        var sessions = _db.GetSessions();
-        var tracked = _tracking.Store.GetTrackedMatches(null, 5000);
-        var counts = tracked
-            .Where(m => !string.IsNullOrEmpty(m.SessionId))
-            .GroupBy(m => m.SessionId!, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
-
-        var list = sessions.Select(s => new
-        {
-            s.Id,
-            s.Name,
-            s.Game,
-            s.StartedAtUtc,
-            s.EndedAtUtc,
-            s.Status,
-            trackedCount = counts.TryGetValue(s.Id, out var c) ? c : 0
-        }).ToList();
-        var sessionNames = sessions.ToDictionary(s => s.Id, s => s.Name, StringComparer.OrdinalIgnoreCase);
-        var matches = tracked.Take(300).Select(m => new
-        {
-            m.Id,
-            m.Game,
-            label = GameStatsCalculator.Describe(m),
-            startedAtUtc = m.StartedAtUtc,
-            sessionId = m.SessionId,
-            sessionName = m.SessionId != null && sessionNames.TryGetValue(m.SessionId, out var sn) ? sn : null
-        }).ToList();
-        return new { sessions = list, matches, totalTracked = tracked.Count };
+        public List<SessionRecord> Sessions { get; init; } = new();
+        public List<ComparisonInputMatch> Matches { get; init; } = new();
     }
 
-    private ComparisonResult RunComparison(JsonObject? p)
+    private static DateTime ParseUtc(string? value)
     {
-        var tracked = _tracking.Store.GetTrackedMatches(null, 5000);
-        var input = tracked.Select(m =>
+        if (string.IsNullOrWhiteSpace(value)) return DateTime.MinValue;
+        return DateTime.TryParse(value, CultureInfo.InvariantCulture,
+            DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var dt)
+            ? dt
+            : DateTime.MinValue;
+    }
+
+    private static SessionRecord? FindSessionForMatch(List<SessionRecord> sessions, string game, DateTime startedUtc)
+    {
+        if (startedUtc == DateTime.MinValue) return null;
+        foreach (var s in sessions)
         {
-            var dt = DateTime.TryParse(m.StartedAtUtc, CultureInfo.InvariantCulture,
-                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var parsed)
-                ? parsed
-                : DateTime.MinValue;
-            return new ComparisonInputMatch
+            if (!string.Equals(s.Source, "auto", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!string.IsNullOrWhiteSpace(s.Game) && !string.Equals(s.Game, game, StringComparison.OrdinalIgnoreCase)) continue;
+            var start = ParseUtc(s.StartedAtUtc);
+            if (start == DateTime.MinValue) continue;
+            if (startedUtc < start.AddMinutes(-2)) continue;
+            if (!string.IsNullOrWhiteSpace(s.EndedAtUtc))
+            {
+                var end = ParseUtc(s.EndedAtUtc);
+                if (end != DateTime.MinValue && startedUtc > end.AddMinutes(2)) continue;
+            }
+            else if (startedUtc > DateTime.UtcNow.AddMinutes(5)) continue;
+            return s;
+        }
+        return null;
+    }
+
+    private ComparisonData LoadComparisonData()
+    {
+        var sessions = _db.GetSessions();
+        var byId = sessions.ToDictionary(s => s.Id, StringComparer.OrdinalIgnoreCase);
+        var tracked = _tracking.Store.GetTrackedMatches(null, 5000);
+        var archived = _db.GetMatches();
+        var trackedHashes = new HashSet<string>(
+            tracked.Where(m => !string.IsNullOrWhiteSpace(m.ExternalId)).Select(m => m.ExternalId),
+            StringComparer.OrdinalIgnoreCase);
+
+        var matches = new List<ComparisonInputMatch>();
+        foreach (var m in tracked)
+        {
+            var dt = ParseUtc(m.StartedAtUtc);
+            var sid = m.SessionId;
+            // Matches saved shortly after a game closes (Valorant polling window, deferred replays)
+            // have no session id yet; place them in the auto session that was open when they started.
+            if (string.IsNullOrWhiteSpace(sid) || !byId.ContainsKey(sid))
+                sid = FindSessionForMatch(sessions, m.Game, dt)?.Id;
+            matches.Add(new ComparisonInputMatch
             {
                 Id = m.Id,
                 Label = string.IsNullOrWhiteSpace(m.Label) ? GameStatsCalculator.Describe(m) : m.Label,
                 Game = m.Game,
-                SessionId = m.SessionId,
+                SessionId = sid,
                 StartedAtUtc = dt,
                 Kills = m.Kills,
                 Deaths = m.Deaths,
+                Assists = m.Assists,
                 Damage = m.Damage,
                 Placement = m.Placement,
                 Win = m.Win,
                 Map = m.Map,
-                Agent = m.Agent
+                Agent = m.Agent,
+                Mode = m.Mode,
+                Score = m.Score,
+                DurationSeconds = m.DurationSeconds
+            });
+        }
+
+        // Replay-archive sessions (manual Fortnite imports) have no tracked rows. Use their archived
+        // matches when no tracked match has the same replay hash, so every session can be compared.
+        foreach (var m in archived)
+        {
+            if (!string.IsNullOrWhiteSpace(m.FileHash) && trackedHashes.Contains(m.FileHash)) continue;
+            byId.TryGetValue(m.SessionId ?? string.Empty, out var session);
+            var game = session != null && !string.IsNullOrWhiteSpace(session.Game) ? session.Game : GameCatalog.Fortnite;
+            matches.Add(new ComparisonInputMatch
+            {
+                Id = m.Id,
+                Label = string.IsNullOrWhiteSpace(m.Label) ? "Replay" : m.Label,
+                Game = game,
+                SessionId = m.SessionId,
+                StartedAtUtc = ParseUtc(m.RecordedAtUtc),
+                Kills = m.Eliminations,
+                Deaths = null,
+                Assists = m.Assists,
+                Damage = m.DamageDealt,
+                Placement = m.Placement,
+                Win = null,
+                Map = string.Empty,
+                Agent = string.Empty,
+                Mode = m.Mode,
+                Score = null,
+                DurationSeconds = m.DurationSeconds
+            });
+        }
+
+        return new ComparisonData { Sessions = sessions, Matches = matches };
+    }
+
+    private object GetCompareOverview()
+    {
+        var data = LoadComparisonData();
+        var sessions = data.Sessions;
+        var bySession = data.Matches
+            .Where(m => !string.IsNullOrWhiteSpace(m.SessionId))
+            .GroupBy(m => m.SessionId!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+        var sessionNames = sessions.ToDictionary(s => s.Id, s => s.Name, StringComparer.OrdinalIgnoreCase);
+
+        var list = sessions.Select(s =>
+        {
+            bySession.TryGetValue(s.Id, out var sessionMatches);
+            var metrics = ComparisonCalculator.Compute(sessionMatches ?? new List<ComparisonInputMatch>());
+            return new
+            {
+                s.Id,
+                s.Name,
+                s.Game,
+                s.StartedAtUtc,
+                s.EndedAtUtc,
+                s.Status,
+                s.Source,
+                trackedCount = metrics.Matches,
+                stats = new
+                {
+                    matches = metrics.Matches,
+                    wins = metrics.Wins,
+                    losses = metrics.Losses,
+                    decided = metrics.Decided,
+                    winRate = metrics.WinRate,
+                    kd = metrics.Kd,
+                    kda = metrics.Kda,
+                    kills = metrics.Kills,
+                    deaths = metrics.Deaths,
+                    assists = metrics.Assists,
+                    damage = metrics.Damage,
+                    score = metrics.Score,
+                    placement = metrics.Placement
+                }
             };
-        }).ToList();
-        var byId = tracked.ToDictionary(m => m.Id, StringComparer.OrdinalIgnoreCase);
+        }).Where(x => x.trackedCount > 0).ToList();
+
+        var matches = data.Matches
+            .OrderByDescending(m => m.StartedAtUtc)
+            .Take(400)
+            .Select(m => new
+            {
+                m.Id,
+                m.Game,
+                label = m.Label,
+                startedAtUtc = m.StartedAtUtc,
+                sessionId = m.SessionId,
+                sessionName = m.SessionId != null && sessionNames.TryGetValue(m.SessionId, out var sn) ? sn : null
+            }).ToList();
+        return new { sessions = list, matches, totalTracked = data.Matches.Count };
+    }
+
+    private ComparisonResult RunComparison(JsonObject? p)
+    {
+        var data = LoadComparisonData();
+        var byId = data.Matches
+            .GroupBy(m => m.Id, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        var sessionLabels = data.Sessions.ToDictionary(s => s.Id, s => s.Name, StringComparer.OrdinalIgnoreCase);
 
         var a = ParseComparisonSide(p?["a"]?.AsObject());
         var b = ParseComparisonSide(p?["b"]?.AsObject());
-        if (a.Type == "session") a.Label = SessionLabel(a.SessionId) ?? "Session";
-        if (b.Type == "session") b.Label = SessionLabel(b.SessionId) ?? "Session";
+        if (a.Type == "session") a.Label = a.SessionId != null && sessionLabels.TryGetValue(a.SessionId, out var an) ? an : "Session";
+        if (b.Type == "session") b.Label = b.SessionId != null && sessionLabels.TryGetValue(b.SessionId, out var bn) ? bn : "Session";
         if (a.Type == "match")
-            a.Label = a.MatchId != null && byId.TryGetValue(a.MatchId, out var am) ? GameStatsCalculator.Describe(am) : "Match";
+            a.Label = a.MatchId != null && byId.TryGetValue(a.MatchId, out var am) ? am.Label : "Match";
         if (b.Type == "match")
-            b.Label = b.MatchId != null && byId.TryGetValue(b.MatchId, out var bm) ? GameStatsCalculator.Describe(bm) : "Match";
+            b.Label = b.MatchId != null && byId.TryGetValue(b.MatchId, out var bm) ? bm.Label : "Match";
         if (string.IsNullOrEmpty(a.Label)) a.Label = ComparisonCalculator.PresetLabel(a.Preset);
         if (string.IsNullOrEmpty(b.Label)) b.Label = ComparisonCalculator.PresetLabel(b.Preset);
 
-        return ComparisonCalculator.Run(input, a, b, DateTime.UtcNow, GetStringOrNull(p, "game"));
-    }
-
-    private string? SessionLabel(string? id)
-    {
-        if (string.IsNullOrWhiteSpace(id)) return null;
-        try { return _db.GetSessionById(id)?.Name; } catch { return null; }
+        return ComparisonCalculator.Run(data.Matches, a, b, DateTime.UtcNow, GetStringOrNull(p, "game"));
     }
 
     private static ComparisonSide ParseComparisonSide(JsonObject? o)
