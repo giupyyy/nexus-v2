@@ -63,7 +63,7 @@ dotnet test tests/Nexus.App.Tests/Nexus.App.Tests.csproj -c Release
 Build the app, then run the UI smoke test against the published build. It uses a temporary data folder and never touches real NEXUS data:
 
 ```powershell
-dotnet publish src/Nexus.App/Nexus.App.csproj -c Release -r win-x64 --self-contained false -o publish/NEXUS
+dotnet publish src/Nexus.App/Nexus.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -p:PublishReadyToRun=true -p:DebugType=none -p:DebugSymbols=false -o publish/NEXUS
 bun scripts/ui-smoke.mjs publish/NEXUS/NEXUS.exe
 ```
 
