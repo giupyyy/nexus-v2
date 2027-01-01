@@ -1,58 +1,123 @@
 # NEXUS
 
-NEXUS is a native Windows 11 desktop app built with **.NET 8 WPF + Microsoft Edge WebView2**, SQLite, and real Windows telemetry APIs. It builds on **GitHub Actions** into a portable, self-contained Windows x64 zip (`NEXUS-win-x64.zip`) — **no dev tools, Python, or Node required on your PC.**
+[![Build](https://github.com/giupyyy/nexus-v2/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/giupyyy/nexus-v2/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/giupyyy/nexus-v2?label=release)](https://github.com/giupyyy/nexus-v2/releases/latest)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-0078D6)](#requirements)
+[![License](https://img.shields.io/github/license/giupyyy/nexus-v2)](LICENSE)
+
+NEXUS is a Windows desktop app that tracks your games automatically, archives Fortnite replays and compares your performance. It runs in the background, shows your stats in one clean dashboard, and keeps your data on your own PC.
+
+It is built with **.NET 10**, **WPF + Microsoft Edge WebView2**, **SQLite** and plain JavaScript. You do not need Node.js, Python or any other developer tool to run it.
+
+## Download and install
+
+Get the newest build from the [Releases page](https://github.com/giupyyy/nexus-v2/releases/latest).
+
+| File | What it is |
+| --- | --- |
+| `NEXUS-Setup-<version>.exe` | Installer. Adds NEXUS to the Start Menu and can add a desktop shortcut. No admin rights are required. Uninstalling keeps your data. |
+| `NEXUS-win-x64.zip` | Portable build. Extract it anywhere and run `NEXUS.exe`. |
+
+### Requirements
+
+- Windows 10 or Windows 11 (64-bit).
+- [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). It is preinstalled on Windows 11 and on most Windows 10 PCs.
+
+Released builds are self-contained, so you do not need to install .NET. They are not code-signed, so Windows SmartScreen may show "Windows protected your PC". Choose **More info → Run anyway** to start NEXUS.
+
+## What NEXUS tracks
+
+| Game | Data source | Setup |
+| --- | --- | --- |
+| Fortnite | Local replay archive. Watches your Demos folder and copies each finished replay into the active session. | Enable Fortnite in Auto Tracking. Check the Demos folder in Settings. |
+| Valorant | HenrikDev API (unofficial community API). | Enter your own API key, Riot ID, region and platform. |
+| Counter-Strike 2 | Official Game State Integration (local). | NEXUS writes the config file into the game `cfg` folder after you confirm. |
+| League of Legends | Official Live Client Data API (local, port 2999). | None. |
+| Dota 2 | Official Game State Integration (local). | NEXUS writes the config file after you confirm. |
+| PUBG: Battlegrounds | Official PUBG Developer API. | Enter a free API key, your player name and your platform. |
+| Rocket League | Official Stats API (local, port 49123). | Enter your in-game name. NEXUS writes `TAStatsAPI.ini` after you confirm. |
+
+NEXUS checks the API and history sync where the game source allows it. Matches that arrive late wait in a pending queue and are retried automatically, without duplicates.
+
+Games without a safe automatic data source (Apex Legends, Overwatch 2, Marvel Rivals) are listed in Auto Tracking with the reason. NEXUS uses only background data sources: no overlay, no screen capture, no memory reading and no input automation.
 
 ## Features
 
-- **Customization Studio**: 10 curated theme presets (Obsidian Volt, Arctic Frost, Crimson Ops, Nightfall, Emerald Core, Daylight Pro, Solar Flare, Neon Rose, Deep Ocean, Graphite); custom accent, secondary accent, background and card colors; font style (Modern / Tactical / Technical), background pattern (Aurora / Grid / Dots / Stripes / Flat), accent glow toggle, font size, density, corner radius, transparency and animations; background image with dim and blur controls (image is read-only, minimum 25% dim enforced for legibility); **My Saved Themes** to store your own looks on this PC; a live sample preview; a Dashboard Layout studio with a live mini-dashboard preview where widgets can be dragged to move them, resized (half/full width), hidden with a minus button on the preview, or added back with Add widget; automatic saving, theme export/import JSON, and reset to default. Text contrast and accent readability are adjusted automatically, and **Settings can never be hidden**.
-- **App icon**: custom multi-size NEXUS icon (`Assets/nexus.ico`) for the exe, taskbar, window, title bar and UI favicon.
-- **Performance Insights widget**: form trend (last 5 vs previous 5), win rate, average placement and best drop spots computed from your real match stats.
-- **Command Palette search & shortcuts**: Ctrl+K searches actions, matches, sessions and tournaments; Alt+1…9 jumps between views; N starts/stops a session; / focuses search; ? shows all shortcuts. Stopping a session respects the confirm setting.
-- **Dashboard**: Live PC telemetry sparklines (CPU, RAM, Network, GPU 3D Engine), active session hero card, per-game tiles, recent matches, tracking status, tournament snapshot, recent sessions, and recent clips — all arranged by your own widget layout.
-- **Sessions & Safe Replay Archiver**: Start/stop sessions linked to tournaments. Watches `%LOCALAPPDATA%\FortniteGame\Saved\Demos` **read-only** and copies finished replays into `%LOCALAPPDATA%\NEXUS\Replays\<Session>\` as `Game 1`, `Game 2`, ... with SHA-256 deduplication. Also includes **Scan & Import Existing Replays**.
-- **Tournaments & Configurable Scoring**: Create events with presets (`Solo Cash Cup`, `Duo Cup`, `FNCS Finals`, `Custom Blank`) or custom points-per-elimination and cumulative placement thresholds. Automatically computes total points, average points, average placement, and wins from linked matches.
-- **Match Library & Analytics**: Searchable/filterable/sortable archive (newest, oldest, best placement, most elims, most damage, most points) with CSV export, full **manual stats editing** (placement, elims, assists, damage dealt/taken, drop spot, tags, VOD notes), and Canvas charts (eliminations per match, tournament points trend, placement distribution).
-- **Clips**: Always available in the sidebar. Choose a clips folder in Settings and NEXUS indexes `.mp4`, `.mkv`, `.mov`, `.webm` read-only from it, shows preview thumbnails on clip cards, plays clips inside NEXUS with HTTP 206 byte-range seeking, suggests match links by timestamp, and supports favorites/tags/notes. **Clip files are never modified or deleted.**
-- **Info & Profile**: Editable profile card with your name, tagline, about text, Discord, GitHub and arbitrary extra links. Defaults to `https://discord.gg/y7Up9gkAuK` and `https://github.com/giupyyy`; no invented links. Links open in your default browser.
-- **System Monitor**: Live 1 Hz Windows Performance Counter & Win32 memory/network/disk telemetry graphs, hardware specs, and fixed drive usage bars. Reports `N/A` honestly for CPU/GPU temperatures because user-mode Windows APIs do not reliably expose die temperatures without a kernel sensor driver.
-- **Settings & Backups**: Native Windows folder/image/file pickers, clips folder management, auto-match window, shortcuts to Customization and Info, and one-click SQLite database backup.
+- **Auto Tracking**: Turn on a game once. NEXUS detects it, starts a session, records each finished match and ends the session by itself. Each game has its own setup wizard, status and enable switch.
+- **Dashboard**: Live session card, per-game tiles (win rate, K/D, average kills, deaths, assists, damage or placement), recent matches, tracking status and system sparklines. Optional widgets add the tournament snapshot, Fortnite insights, sessions and clips. The layout studio lets you drag widgets, resize them (half or full width), hide them or add them back.
+- **Sessions**: Sessions are grouped into collapsible game folders. Each session shows archived replays and tracked matches in separate tables, with combined Games, Elims, Deaths, Assists, K/D and Wins. New archive folders go under `ArchiveFolder\<Game>\`. You can scan and import existing replays read-only and share a whole session as a PNG image.
+- **Compare**: Compare one game at a time: two sessions, two matches or two time ranges (for example Last 10 vs previous 10, or All-time vs last 30 days). Both sides use the same layout and only offer choices for the selected game. You get K/D, K/D/A, kills, deaths, assists, damage, score, win rate and placement, game-specific extra stats, totals, match lists, a trend chart and a map/agent breakdown. Share Image exports the comparison as PNG.
+- **Tournaments**: Build events from presets (Solo Cash Cup, Duo Cup, FNCS Finals, Custom Blank) or custom elimination and placement scoring. NEXUS totals points, averages, placement and wins from linked matches.
+- **Matches & Stats**: Search, filter and sort the match archive, export CSV, edit stats (placement, eliminations, deaths, assists, duration, damage dealt/taken, drop spot, tags, notes) and view analytics charts.
+- **Clips**: Index `.mp4`, `.mkv`, `.mov` and `.webm` files read-only from folders you choose. NEXUS shows thumbnails, plays clips in-app, suggests match links by timestamp, supports favorites, tags and notes, and never changes your clip files.
+- **System Monitor**: Live CPU, GPU (3D), memory, network and disk charts, hardware overview, fixed drive usage and NEXUS memory (app + WebView2). CPU and GPU temperatures show `N/A` because Windows does not expose them to normal desktop apps.
+- **Customization**: 10 theme presets plus custom colors, font style, font size, corner radius, density, transparency, background pattern, accent glow, animation switches and wallpapers. Save your own themes, export or import them as JSON, or reset to default. A quick light/dark toggle is always in the top bar.
+- **Settings & Data**: Profile name and picture, folders, default session mode, clips folders, tray and startup behavior, notifications, update check, the guided tour and a shortcut list. Data & Repair keeps daily automatic backups (newest 7), manual backups, database export/import, undo for deleted items, integrity check and repair, and a crash log.
+- **Info**: Creator links and a short overview of the app.
+- **Shortcuts**: `Ctrl + K` opens the command palette, `Alt + 1…9` jumps between views, `N` starts or stops a session, `L` toggles the light theme, `/` focuses search in Matches or Clips and `?` shows all shortcuts.
 
-> **Removed completely:** OBS integration and the app/game launcher (including all related settings, dependencies, and commands). NEXUS does not launch Fortnite or any external application; it only watches your Demos folder and opens `https://` profile links in your default browser.
+## Your data and privacy
 
-## Download & Run (No Dev Tools Needed)
+- **Everything stays local.** NEXUS stores its data in `%LOCALAPPDATA%\NEXUS\`:
+  - `nexus.db` — SQLite database for sessions, matches, tracked matches, tournaments, clips index, settings and profile.
+  - `Replays\<Game>\<session>\` — read-only copies of archived Fortnite replays.
+  - `backups\` and `logs\` — database backups and crash logs.
+  - Set the `NEXUS_DATA_DIR` environment variable to use a different data folder (the UI smoke test uses this to run isolated).
+- **Your files stay untouched.** Original replays are opened read-only and only copied. Clips, background images and profile pictures are opened read-only. NEXUS never edits, moves or deletes your original replay or clip files.
+- **Background only.** NEXUS does not inject into, read memory from or capture any game, and it does not launch games. It reads local game data or calls the game APIs you enable. It contacts GitHub only when you press **Check for Updates**.
+- **Keys are protected.** API keys are stored encrypted with Windows DPAPI, are never shown again after saving and are never written to logs.
+- **Sharing is PNG only.** Session and comparison images include only what you choose: player name, avatar, stats and optional NEXUS branding. Local file paths and private data are never added.
+- **Encrypted replays are handled honestly.** For encrypted Fortnite replays NEXUS reads the outer metadata (date, duration, size) and lets you enter placement and other stats by hand.
+- **No invented data.** Empty states appear when nothing is saved yet, and missing values show `N/A` or `—`.
 
-**Fastest option:** this folder contains a finished, self-contained **`NEXUS-win-x64.zip`**. Extract it anywhere on Windows 11 and run **`NEXUS.exe`** — no .NET SDK, Python, Node, or installer required. The only prerequisite is the **Microsoft Edge WebView2 Runtime** (preinstalled on Windows 11; otherwise available from Microsoft).
+## Build from source
 
-### Rebuild via GitHub Actions
+Requirements: Windows 10 or Windows 11 (64-bit), the [.NET 10 SDK](https://dotnet.microsoft.com/download), and the WebView2 Runtime to run the app.
 
-1. Create a new repository on [GitHub](https://github.com/new) (e.g. `nexus`), or push to your existing `giupyyy/nexus` branch `feat/nexus-command-center`.
-2. Upload the contents of this folder to the repository (including the hidden `.github/workflows/build.yml` file!).
-   - Tip: If uploading through the browser, verify that `.github/workflows/build.yml` exists in your repo afterwards — GitHub's web uploader sometimes skips dotfiles unless uploaded via GitHub Desktop or the `gh` CLI.
-3. Open the **Actions** tab → select **Build NEXUS (Windows x64)** → click **Run workflow** (or push a commit).
-4. Scroll down to **Artifacts** and download **`NEXUS-win-x64`**.
-5. Extract the zip anywhere and run **`NEXUS.exe`**!
-   - To create a permanent GitHub Release download, push a version tag such as `v0.1.0`.
+```powershell
+# Restore, build and run the unit tests
+dotnet restore NEXUS.sln
+dotnet build src/Nexus.App/Nexus.App.csproj -c Release
+dotnet test tests/Nexus.App.Tests/Nexus.App.Tests.csproj -c Release
 
-### If GitHub Actions stays "Queued"
+# Create the self-contained win-x64 build in publish\NEXUS
+dotnet publish src/Nexus.App/Nexus.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -p:PublishReadyToRun=true -p:DebugType=none -p:DebugSymbols=false -o publish/NEXUS
+```
 
-A queued job means GitHub could not allocate a hosted runner. This is an account/repository setting, not a code error, and the local `NEXUS-win-x64.zip` above works immediately. To fix Actions:
+Run `publish\NEXUS\NEXUS.exe`.
 
-- **Private repo on GitHub Free with Actions budget exhausted:** Go to **Settings → Billing & plans → Spending limits** and raise the Actions spending limit (or add a payment method), or wait for the monthly reset. Windows runners cost 2x Linux minutes, and `$0` spending limit blocks allocation once included compute is used.
-- **Actions disabled:** **Settings → Actions → General** → enable **Allow all actions and reusable workflows** (or allow `actions/checkout`, `actions/setup-dotnet`, `actions/upload-artifact`).
-- **Stale queued runs:** cancel old runs in the **Actions** tab first; this workflow uses `concurrency.cancel-in-progress` so new pushes cancel superseded runs automatically.
-- **Public repositories** get standard GitHub-hosted Windows runners free and unlimited.
+### Installer
 
-## Safety & Integrity Guarantees
+Install [Inno Setup 6 or 7](https://jrsoftware.org/isdl.php), then run:
 
-- **Original replays and clips untouched**: NEXUS opens `.replay` files strictly with `FileAccess.Read` and `FileShare.ReadWrite | FileShare.Delete` and only copies them to `%LOCALAPPDATA%\NEXUS\Replays\`. Background images and clips are opened read-only. It never modifies, moves, or deletes original replay or clip files.
-- **Zero Fortnite / anti-cheat interaction**: NEXUS does not inspect, open handles to, inject into, or read memory from Fortnite or any anti-cheat process, and does not launch any games or apps.
-- **No fake data**: Empty states appear when you have no sessions/matches/tournaments/clips yet, and unavailable hardware sensors display `N/A`.
-- **Encrypted replays handled honestly**: Modern Fortnite replays encrypt internal match events; NEXUS reads unencrypted outer header metadata (duration, timestamp, changelist, live/compressed/encrypted flags) and lets you enter placement/elims/damage by hand.
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1
+```
 
-## Tech Stack
+The script publishes the app and creates `dist\NEXUS-Setup-<version>.exe`. Pass `-SkipPublish` to package an existing `publish\NEXUS` folder.
 
-- Host: `.NET 8.0` WPF (`net8.0-windows`, `win-x64` self-contained)
-- UI Shell: `Microsoft.Web.WebView2` (`1.0.4443.33`) with virtual host mapping + custom HTTP 206 local video streaming and read-only background image serving
-- Storage: `Microsoft.Data.Sqlite` (`8.0.11`) in WAL mode (`%LOCALAPPDATA%\NEXUS\nexus.db`); customization and profile stored in dedicated DB keys
-- Telemetry: Win32 `GlobalMemoryStatusEx`, `PerformanceCounter` (`System.Diagnostics.PerformanceCounter` `8.0.0`), `NetworkInterface`, `DriveInfo`, WMI (`System.Management` `8.0.0`)
-- Frontend: Vanilla ES modules, CSS-variable customization engine ("Tactical Obsidian" + 10 presets), inline Lucide-style SVGs, DPR-scaled HTML5 Canvas charts (zero npm/CDN runtime dependencies)
+### UI smoke test (optional)
+
+The UI smoke test needs [Bun](https://bun.sh/) on Windows. It starts the published app with a temporary data folder, walks the main views and checks the UI. It never touches your real NEXUS data.
+
+```powershell
+bun scripts/ui-smoke.mjs publish/NEXUS/NEXUS.exe
+```
+
+## Project structure
+
+```
+src/Nexus.App/            WPF host, WebView2 bridge, services, models and wwwroot UI
+tests/Nexus.App.Tests/    .NET unit tests (parsers, adapters, stats, comparison, data safety)
+installer/NEXUS.iss       Inno Setup installer script
+scripts/                  Installer build script and UI smoke test
+.github/workflows/        build.yml (build and test on push) and release.yml (one-click release)
+```
+
+## Releasing
+
+See [RELEASING.md](RELEASING.md) for the full guide. In short: open **Actions → Publish NEXUS Release → Run workflow**, enter a version such as `0.3.0`, and run it. The workflow runs the tests, publishes the self-contained build, creates the portable ZIP and installer, creates the tag `v<version>` and publishes the GitHub Release with both files attached. The in-app update check reads the latest release from GitHub.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
