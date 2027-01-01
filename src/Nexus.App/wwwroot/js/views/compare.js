@@ -152,6 +152,7 @@ export async function renderCompare(root, ctx) {
   let periodB = 'prev10';
   let trendMetric = 'kills';
   let busy = false;
+  let queued = false;
   let disposed = false;
 
   try {
@@ -231,7 +232,8 @@ export async function renderCompare(root, ctx) {
   };
 
   const runCompare = async () => {
-    if (busy) return;
+    // Changing the game, mode or picker while a comparison is still loading must not drop the new choice.
+    if (busy) { queued = true; return; }
     const payloads = buildPayloads();
     if (!payloads) {
       result = null;
@@ -246,7 +248,13 @@ export async function renderCompare(root, ctx) {
     } finally {
       busy = false;
     }
-    if (!disposed) paintResults();
+    if (disposed) return;
+    if (queued) {
+      queued = false;
+      await runCompare();
+      return;
+    }
+    paintResults();
   };
 
   const sessionInfoHtml = (which) => {

@@ -129,8 +129,8 @@ export async function renderSessions(root, ctx, options = {}) {
                 desc: 'Pick a session folder on the left to see its replays and tracked matches.'
               })
             : `
-              <div class="card-header" style="align-items:flex-start">
-                <div>
+              <div class="card-header ses-detail-head">
+                <div class="ses-detail-main">
                   <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
                     <h3 style="font-family:var(--font-display);font-size:18px;font-weight:700">${esc(detail.session.name)}</h3>
                     ${detail.session.status === 'active' ? `<span class="badge badge-volt">ACTIVE</span>` : `<span class="badge">COMPLETED</span>`}
@@ -138,9 +138,9 @@ export async function renderSessions(root, ctx, options = {}) {
                   </div>
                   <div class="card-sub">${fmtDateTime(detail.session.startedAtUtc)} · ${esc(detail.session.mode || 'No mode')} ${detail.session.tournamentName ? `· ${esc(detail.session.tournamentName)}` : ''}</div>
                 </div>
-                <div class="row-wrap">
+                <div class="ses-detail-actions">
                   <button class="btn btn-sm" id="ses-share-btn" type="button">${icon('share', 14)}<span>Share Image</span></button>
-                  <button class="btn btn-sm" id="ses-open-archive" type="button">${icon('copy', 14)}<span>Copy Archive Path</span></button>
+                  <button class="btn btn-sm" id="ses-open-archive" type="button" title="Copy archive folder path">${icon('copy', 14)}<span>Copy Path</span></button>
                   <button class="btn btn-sm" id="ses-edit-btn" type="button">${icon('edit', 14)}<span>Edit</span></button>
                   <button class="btn btn-sm btn-danger" id="ses-delete-btn" type="button">${icon('trash', 14)}</button>
                 </div>
@@ -202,7 +202,7 @@ export async function renderSessions(root, ctx, options = {}) {
                                   </div>
                                   <div class="mono" style="font-size:10.5px;color:var(--text-muted)">${esc(m.originalFileName)}</div>
                                 </td>
-                                <td style="font-size:12px;color:var(--text-secondary)">${fmtDateTime(m.recordedAtUtc)}</td>
+                                <td style="font-size:12px;color:var(--text-secondary);white-space:nowrap">${fmtDateTime(m.recordedAtUtc)}</td>
                                 <td class="mono">${fmtDuration(m.durationSeconds)}</td>
                                 <td class="mono">${m.placement ? `#${m.placement}` : `<span class="badge badge-warn">Missing</span>`}</td>
                                 <td class="mono">${m.eliminations !== null && m.eliminations !== undefined ? m.eliminations : '—'}</td>

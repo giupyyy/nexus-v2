@@ -567,22 +567,17 @@ export async function renderCustomization(root, ctx) {
     const c = current();
     root.innerHTML = `
       <div class="stack-16">
-        <div class="cust-header">
-          <div>
-            <h2 style="font-family:var(--font-display);font-size:20px;font-weight:700">Customization</h2>
-            <div style="font-size:12.5px;color:var(--text-muted)">Themes, dashboard layout and background.</div>
+        <div class="cust-toolbar">
+          <div class="cust-tabs">
+            ${[
+              ['appearance', 'palette', 'Appearance'],
+              ['layout', 'layout', 'Dashboard Layout'],
+              ['data', 'download', 'Export & Reset']
+            ].map(([id, ic, label]) => `
+              <button class="cust-tab ${activeTab === id ? 'active' : ''}" type="button" data-tab="${id}">${icon(ic, 15)}<span>${label}</span></button>
+            `).join('')}
           </div>
           ${statusHtml()}
-        </div>
-
-        <div class="cust-tabs">
-          ${[
-            ['appearance', 'palette', 'Appearance'],
-            ['layout', 'layout', 'Dashboard Layout'],
-            ['data', 'download', 'Export & Reset']
-          ].map(([id, ic, label]) => `
-            <button class="cust-tab ${activeTab === id ? 'active' : ''}" type="button" data-tab="${id}">${icon(ic, 15)}<span>${label}</span></button>
-          `).join('')}
         </div>
 
         ${activeTab === 'appearance' ? renderAppearance(c) : ''}

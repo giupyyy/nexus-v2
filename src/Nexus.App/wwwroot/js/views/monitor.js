@@ -9,7 +9,7 @@ export async function renderMonitor(root, ctx) {
     <div class="stack-16">
       <div class="notice-bar">
         ${icon('info', 16)}
-        <span>All telemetry is sampled live from Windows APIs &amp; Performance Counters (1 Hz, 120s window). CPU/GPU die temperatures report <strong>N/A</strong> because standard user-mode Windows APIs do not expose them reliably without a kernel sensor driver.</span>
+        <span>Live from Windows performance counters (1 Hz, last 120 seconds). CPU and GPU temperatures show <strong>N/A</strong> because Windows does not expose them to normal desktop apps.</span>
       </div>
 
       <!-- Hardware Overview Strip -->

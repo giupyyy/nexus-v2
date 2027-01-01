@@ -510,6 +510,22 @@ async function main() {
     quickState.games.join(',') === 'valorant,cs2,fortnite' && !quickState.games.includes('all') &&
     quickState.picks.length === 2 && Math.abs(quickState.picks[0] - quickState.picks[1]) <= 1, JSON.stringify(quickState));
 
+  // A quick game change while the previous comparison is still loading must not paint stale results.
+  await evaluate(`(() => {
+    document.querySelector('#cmp-controls [data-mode="matches"]')?.click();
+    const sel = document.getElementById('cmp-game-select');
+    if (sel) { sel.value = 'cs2'; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+  })()`);
+  await sleep(1300);
+  const cmpRace = await evaluate(`({
+    game: document.getElementById('cmp-game-select')?.value || '',
+    labels: [...document.querySelectorAll('.cmp-side-name')].map(e => e.textContent.trim()),
+    cardGame: document.querySelector('.cmp-game')?.dataset.gameCard || ''
+  })`);
+  check('Compare keeps pickers and results in sync on a quick game switch',
+    cmpRace.game === 'cs2' && cmpRace.cardGame === 'cs2' &&
+    cmpRace.labels.includes('Mirage game 4') && cmpRace.labels.includes('Inferno game 5'), JSON.stringify(cmpRace));
+
   // 8. Tournaments page has no share button anymore.
   await nav('tournaments');
   const tournShare = await evaluate(`!!document.getElementById('t-share-btn') || document.body.innerHTML.includes('Share Result')`);

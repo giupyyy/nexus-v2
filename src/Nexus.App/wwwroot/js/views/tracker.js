@@ -127,6 +127,7 @@ export async function renderTracker(root, ctx) {
     const games = (overview?.games || []).slice().sort((a, b) => GAME_ORDER.indexOf(a.game) - GAME_ORDER.indexOf(b.game));
     const cards = games.map((g) => {
       const meta = META[g.game] || { short: g.game.toUpperCase(), icon: 'target' };
+      const showStatus = g.recording || g.enabled || (g.statusText && g.statusText !== 'Off');
       return `
         <div class="card tracker-game" data-game-card="${esc(g.game)}">
           <div class="row-between" style="align-items:flex-start">
@@ -142,16 +143,16 @@ export async function renderTracker(root, ctx) {
               <span class="switch-track"></span>
             </label>
           </div>
-          <div class="row-wrap" style="gap:6px">
+          ${showStatus ? `<div class="row-wrap" style="gap:6px">
             <span class="badge ${badgeClass(g.state)}">${esc(g.statusText)}</span>
             ${g.recording ? '<span class="badge badge-volt">LIVE</span>' : ''}
-          </div>
+          </div>` : ''}
           <div class="tracker-detail" title="${esc(g.detail || '')}">${esc(g.detail || 'No details yet.')}</div>
           <div class="row-between" style="margin-top:auto;gap:8px;flex-wrap:wrap">
             <span class="tracker-last">${g.lastMatchAtUtc ? `Last match ${esc(fmtRelative(g.lastMatchAtUtc))}` : 'No match saved yet'}</span>
             <div class="row-wrap" style="gap:6px">
               ${g.supportsHistorySync && g.configured ? `<button class="btn btn-sm" type="button" data-sync="${esc(g.game)}" title="Import recent matches from the API">${icon('refresh', 13)}<span>Sync history</span></button>` : ''}
-              <button class="btn btn-sm btn-primary" type="button" data-setup="${esc(g.game)}">${icon('settings', 13)}<span>${g.configured ? 'Setup' : 'Set up'}</span></button>
+              <button class="btn btn-sm" type="button" data-setup="${esc(g.game)}">${icon('settings', 13)}<span>${g.configured ? 'Setup' : 'Set up'}</span></button>
             </div>
           </div>
         </div>
@@ -251,14 +252,14 @@ export async function renderTracker(root, ctx) {
 
     return `
       <div class="card stack-12">
-        <div class="card-header" style="margin-bottom:2px">
+        <div class="card-header tracker-stats-head" style="margin-bottom:2px">
           <div class="card-title">${icon('matches', 15)}<span>Tracked Stats</span></div>
+          ${s.bestMatchLabel ? `<div class="tracker-best-chip" title="${esc(s.bestMatchLabel)}">
+            <span class="tracker-best-label">Best match</span>
+            <span class="tracker-best-val">${esc(s.bestMatchLabel)}</span>
+          </div>` : ''}
         </div>
         <div class="row-wrap" style="gap:6px">${tabs}</div>
-        <div class="tracker-best">
-          <span class="tracker-best-label">Best match</span>
-          <span class="tracker-best-val">${esc(s.bestMatchLabel || 'N/A')}</span>
-        </div>
         <div class="tracker-kpi-grid">${kpis}</div>
         ${hasTrend ? `
           <div class="tracker-chart-wrap">
