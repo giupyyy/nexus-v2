@@ -426,7 +426,8 @@ public partial class MainWindow : Window
                 {
                     try { WebView.CoreWebView2?.PostWebMessageAsJson(json); }
                     catch { }
-                }));
+                }),
+                () => _host.Quit());
 
             core.WebMessageReceived += async (_, args) =>
             {

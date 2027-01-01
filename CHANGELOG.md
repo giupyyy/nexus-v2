@@ -2,6 +2,19 @@
 
 Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 
+## [0.5.0] - 2027-01-01
+
+### Added
+
+- **Update window**: when a newer version is on GitHub, NEXUS opens an update window with the release notes. **Update now** downloads the correct package (installer for installed builds, ZIP for portable builds), verifies its SHA-256, saves a data backup, replaces only the app files and restarts NEXUS. **Later** closes the window. **Skip this version** hides it until a newer version exists.
+- **Automatic update checks**: NEXUS checks for updates shortly after the interface opens. A new Settings switch turns this off.
+- Settings and data stay untouched during an update: the database, settings, backups, replays and clips live in `%LOCALAPPDATA%\NEXUS`, outside the app folder.
+
+### Changed
+
+- The manual **Check for Updates** button in Settings now shows an **Update now** button when a new version is found.
+- Removed stale "time ranges" text from the tour and Info page.
+
 ## [0.4.1] - 2027-01-01
 
 ### Fixed

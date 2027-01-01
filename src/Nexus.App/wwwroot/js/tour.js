@@ -27,7 +27,7 @@ const STEPS = [
   {
     target: '.nav-item[data-nav="compare"]',
     title: 'Compare',
-    text: 'Compare two sessions side by side (the main view), two matches, or two time ranges. See K/D, K/D/A, kills, deaths, assists, damage, score, win rate, placement, totals, match lists, trend lines and map or agent breakdown per game. Share Image exports the comparison as PNG.'
+    text: 'Compare two sessions side by side (the main view) or two matches. See K/D, K/D/A, kills, deaths, assists, damage, score, win rate, placement, totals, match lists and map or agent breakdown per game. Share Image exports the comparison as PNG.'
   },
   {
     target: '#cmd-palette-trigger',

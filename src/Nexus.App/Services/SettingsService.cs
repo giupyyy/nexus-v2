@@ -60,6 +60,7 @@ public sealed class SettingsService
         {
             var loaded = JsonSerializer.Deserialize<AppSettings>(raw, _jsonOpts) ?? BuildDefaults();
             loaded.ClipFolders ??= new List<string>();
+            loaded.SkippedUpdateVersion ??= string.Empty;
             // Clips are always available; a folder must still be chosen before anything is scanned.
             loaded.ClipsEnabled = true;
             if (string.IsNullOrWhiteSpace(loaded.ArchiveFolder))

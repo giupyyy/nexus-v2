@@ -57,7 +57,8 @@ Games without a safe automatic data source (Apex Legends, Overwatch 2, Marvel Ri
 - **Clips**: Index `.mp4`, `.m4v`, `.mkv`, `.mov` and `.webm` files read-only from folders you choose. NEXUS shows thumbnails, plays clips in-app, suggests match links by timestamp, supports favorites, tags and notes, and never changes your clip files.
 - **System Monitor**: Live CPU, GPU (3D), memory, network and disk charts, hardware overview, fixed drive usage and NEXUS memory (app + WebView2). CPU and GPU temperatures show `N/A` because Windows does not expose them to normal desktop apps.
 - **Customization**: 10 theme presets plus custom colors, font style, font size, corner radius, density, transparency, background pattern, accent glow, animation switches and wallpapers. Save your own themes, export or import them as JSON, or reset to default. A quick light/dark toggle is always in the top bar.
-- **Settings & Data**: Profile name and picture, folders, default session mode, clips folders, tray and startup behavior, notifications, update check, the guided tour and a shortcut list. Data & Repair keeps one automatic backup per day (the newest 7), manual backups, database export/import, undo for deleted items, integrity check and repair, and a crash log.
+- **Settings & Data**: Profile name and picture, folders, default session mode, clips folders, tray and startup behavior, notifications, automatic update checks, the guided tour and a shortcut list. Data & Repair keeps one automatic backup per day (the newest 7), manual backups, database export/import, undo for deleted items, integrity check and repair, and a crash log.
+- **Built-in updates**: When a newer release is on GitHub, NEXUS opens an update window with the release notes. **Update now** downloads the right package, checks its SHA-256, saves a data backup, replaces only the app files and restarts NEXUS. Settings, sessions, matches, tracked stats, clips and tournaments stay in `%LOCALAPPDATA%\NEXUS` and are never touched. **Skip this version** hides the window for that version; automatic checks can be turned off in Settings.
 - **Info**: Creator links and a short overview of the app.
 - **Shortcuts**: `Ctrl + K` opens the command palette, `Alt + 1…9` jumps between views, `N` starts or stops a session, `L` toggles the light theme, `/` focuses search in Matches or Clips and `?` shows all shortcuts.
 
@@ -121,7 +122,7 @@ scripts/                  Installer build script and UI smoke test
 
 ## Releasing
 
-See [RELEASING.md](RELEASING.md) for the full guide. In short: open **Actions → Publish NEXUS Release → Run workflow**, enter a version such as `0.3.0`, and run it. The workflow runs the tests, publishes the self-contained build, creates the portable ZIP and installer, creates the tag `v<version>` and publishes the GitHub Release with both files attached. The in-app update check reads the latest release from GitHub.
+See [RELEASING.md](RELEASING.md) for the full guide. In short: open **Actions → Publish NEXUS Release → Run workflow**, enter a version such as `0.3.0`, and run it. The workflow runs the tests, publishes the self-contained build, creates the portable ZIP and installer, creates the tag `v<version>` and publishes the GitHub Release with both files attached. The in-app update window reads the latest release from GitHub, downloads the installer (or the portable ZIP) and installs it without removing your data.
 
 ## License
 

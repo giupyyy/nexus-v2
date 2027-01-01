@@ -31,6 +31,7 @@ public sealed class NexusBridge : IDisposable
     private readonly SystemMonitorService _monitor;
     private readonly DataSafetyService _dataSafety;
     private readonly Action<string> _sendEvent;
+    private readonly Action? _requestQuit;
 
     public static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -49,7 +50,8 @@ public sealed class NexusBridge : IDisposable
         ClipLibraryService clips,
         SystemMonitorService monitor,
         DataSafetyService dataSafety,
-        Action<string> sendEvent)
+        Action<string> sendEvent,
+        Action? requestQuit = null)
     {
         _window = window;
         _db = db;
@@ -62,6 +64,7 @@ public sealed class NexusBridge : IDisposable
         _monitor = monitor;
         _dataSafety = dataSafety;
         _sendEvent = sendEvent;
+        _requestQuit = requestQuit;
 
         _onSnapshot = snap => Emit("system:snapshot", snap);
         _onReplayArchived = match => Emit("replay:archived", match);
@@ -117,10 +120,51 @@ public sealed class NexusBridge : IDisposable
                 var syncResult = await _tracking.SyncHistoryAsync(GetString(p, "game")).ConfigureAwait(false);
                 return JsonSerializer.Serialize(new { type = "response", id = reqId, ok = true, result = syncResult }, JsonOpts);
             }
-            if (method == "update:check")
+            if (method == "update:check" || method == "update:autoCheck")
             {
+                if (method == "update:autoCheck" && !_settings.Current.AutoUpdateCheck)
+                {
+                    var off = new UpdateCheckResult
+                    {
+                        Ok = false,
+                        CurrentVersion = UpdateService.CurrentVersion,
+                        Message = "Automatic update checks are off."
+                    };
+                    return JsonSerializer.Serialize(new { type = "response", id = reqId, ok = true, result = off }, JsonOpts);
+                }
                 var updateResult = await UpdateService.CheckAsync().ConfigureAwait(false);
+                updateResult.Skipped = updateResult.HasUpdate &&
+                    !string.IsNullOrWhiteSpace(_settings.Current.SkippedUpdateVersion) &&
+                    string.Equals(_settings.Current.SkippedUpdateVersion, updateResult.LatestVersion, StringComparison.OrdinalIgnoreCase);
                 return JsonSerializer.Serialize(new { type = "response", id = reqId, ok = true, result = updateResult }, JsonOpts);
+            }
+            if (method == "update:skip")
+            {
+                var version = (GetStringOrNull(p, "version") ?? string.Empty).Trim();
+                var copy = CloneSettings();
+                copy.SkippedUpdateVersion = version;
+                _settings.Save(copy);
+                return JsonSerializer.Serialize(new { type = "response", id = reqId, ok = true, result = new { ok = true, skippedVersion = version } }, JsonOpts);
+            }
+            if (method == "update:install")
+            {
+                var installCheck = await UpdateService.CheckAsync().ConfigureAwait(false);
+                if (!installCheck.Ok) throw new InvalidOperationException(installCheck.Message);
+                installCheck.InstallMode = UpdateInstaller.IsInstalledApp() ? "installer" : "portable";
+                if (!installCheck.HasUpdate) throw new InvalidOperationException("NEXUS is already up to date.");
+                var installResult = await UpdateInstaller.PrepareAndLaunchAsync(
+                    installCheck,
+                    progress => Emit("update:progress", progress),
+                    () => _dataSafety.CreateBackup("pre-update")).ConfigureAwait(false);
+                if (installResult.Ok && installResult.Started && _requestQuit != null)
+                {
+                    _ = Task.Run(async () =>
+                    {
+                        await Task.Delay(1200).ConfigureAwait(false);
+                        try { _ = _window.Dispatcher.BeginInvoke(new Action(() => _requestQuit())); } catch { }
+                    });
+                }
+                return JsonSerializer.Serialize(new { type = "response", id = reqId, ok = true, result = installResult }, JsonOpts);
             }
 
             object? result = method switch
@@ -1128,11 +1172,16 @@ public sealed class NexusBridge : IDisposable
         return _customization.SaveProfile(model);
     }
 
+    private AppSettings CloneSettings() =>
+        JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(_settings.Current, JsonOpts), JsonOpts) ?? new AppSettings();
+
     private object SaveSettings(JsonObject? p)
     {
         if (p == null) throw new ArgumentException("Missing settings.");
         var updated = p.Deserialize<AppSettings>(JsonOpts) ?? throw new ArgumentException("Invalid settings payload.");
         if (p["tourCompleted"] == null) updated.TourCompleted = _settings.Current.TourCompleted;
+        if (p["autoUpdateCheck"] == null) updated.AutoUpdateCheck = _settings.Current.AutoUpdateCheck;
+        if (p["skippedUpdateVersion"] == null) updated.SkippedUpdateVersion = _settings.Current.SkippedUpdateVersion;
         var saved = _settings.Save(updated);
         _watcher.Reconfigure();
         StartupService.Apply(saved.StartWithWindows);

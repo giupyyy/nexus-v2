@@ -25,6 +25,10 @@ public sealed class AppSettings
     public string DefaultGameMode { get; set; } = "Ranked Solo";
     // True after the first-run tour has been completed or dismissed once.
     public bool TourCompleted { get; set; }
+    // Check GitHub for a newer version when NEXUS opens and show the update window.
+    public bool AutoUpdateCheck { get; set; } = true;
+    // Release version the user chose to skip in the update window (empty = none).
+    public string SkippedUpdateVersion { get; set; } = string.Empty;
 }
 
 public sealed class ProfileInfo

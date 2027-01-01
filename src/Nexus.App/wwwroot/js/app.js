@@ -15,12 +15,13 @@ import { renderCustomization } from './views/customization.js';
 import { renderSettings } from './views/settings.js';
 import { renderData } from './views/data.js';
 import { renderInfo } from './views/info.js';
+import { checkUpdatesOnStartup } from './update.js';
 
 export const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', subtitle: 'Your overview, live session and system status' },
   { id: 'tracker', label: 'Auto Tracking', icon: 'radar', subtitle: 'Automatic game detection, sessions and per-game stats' },
   { id: 'sessions', label: 'Sessions', icon: 'sessions', subtitle: 'Sessions grouped by game with replays and tracked matches' },
-  { id: 'compare', label: 'Compare', icon: 'compare', subtitle: 'Compare two sessions, two matches or two time ranges for one game' },
+  { id: 'compare', label: 'Compare', icon: 'compare', subtitle: 'Compare two sessions or two matches for one game' },
   { id: 'tournaments', label: 'Tournaments', icon: 'trophy', subtitle: 'Configurable scoring and event tracking' },
   { id: 'matches', label: 'Matches & Stats', icon: 'matches', subtitle: 'Replay archive, manual stats and charts' },
   { id: 'clips', label: 'Clips', icon: 'clips', subtitle: 'Read-only clip library' },
@@ -773,11 +774,15 @@ async function init() {
   navigate('dashboard');
 
   // First-run tour: forced once until it is finished. Redo it any time from Settings.
-  if (initialSettings && initialSettings.tourCompleted === false) {
+  const tourWillStart = Boolean(initialSettings && initialSettings.tourCompleted === false);
+  if (tourWillStart) {
     setTimeout(() => {
       if (!isTourOpen()) startTourWithDone({ force: true });
     }, 650);
   }
+
+  // Update window: check GitHub shortly after the interface opens (after the tour on first run).
+  setTimeout(() => { checkUpdatesOnStartup(); }, tourWillStart ? 12000 : 1500);
 }
 
 init();
