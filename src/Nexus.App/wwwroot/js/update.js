@@ -39,7 +39,9 @@ function renderNotes(notes) {
   const lines = String(notes || '')
     .split(/\r?\n/)
     .map((l) => l.trim())
-    .filter((l) => l && !/^full changelog/i.test(l) && !/^\*\*full changelog\*\*/i.test(l));
+    .filter((l) => l && !/^full changelog/i.test(l) && !/^\*\*full changelog\*\*/i.test(l)
+      // Skip the release download table and links: the update window already has the Update now button.
+      && !/^\|/.test(l) && !/^#{1,3}\s*Downloads\s*$/i.test(l));
   if (!lines.length) return '<div class="upd-hint">This release has no written notes. Open the release page for details.</div>';
   const shown = lines.slice(0, 16);
   const html = shown.map((line) => {

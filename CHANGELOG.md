@@ -2,6 +2,12 @@
 
 Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 
+## [0.7.1] - 2027-01-02
+
+### Fixed
+
+- The update window now hides the release download table from the notes, so the notes read cleanly next to the **Update now** button.
+
 ## [0.7.0] - 2027-01-01
 
 ### Changed
