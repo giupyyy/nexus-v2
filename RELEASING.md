@@ -67,7 +67,7 @@ dotnet publish src/Nexus.App/Nexus.App.csproj -c Release -r win-x64 --self-conta
 bun scripts/ui-smoke.mjs publish/NEXUS/NEXUS.exe
 ```
 
-The smoke test prints `N/54 checks passed` (the exact check count grows over time). All checks must pass.
+The smoke test prints `<passed>/<total> checks passed` (54/54 at the time of the 0.3.0 release). All checks must pass.
 
 ## Troubleshooting
 

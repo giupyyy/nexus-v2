@@ -44,21 +44,21 @@ Games without a safe automatic data source (Apex Legends, Overwatch 2, Marvel Ri
 ## Features
 
 - **Auto Tracking**: Turn on a game once. NEXUS detects it, starts a session, records each finished match and ends the session by itself. Each game has its own setup wizard, status and enable switch.
-- **Dashboard**: Live session card, per-game tiles (win rate, K/D, average kills, deaths, assists, damage or placement), recent matches, tracking status and system sparklines. Optional widgets add the tournament snapshot, Fortnite insights, sessions and clips. The layout studio lets you drag widgets, resize them (half or full width), hide them or add them back.
+- **Dashboard**: Overview hero with greeting, live session status and quick actions, per-game tiles (win rate, K/D, average kills, deaths, assists, damage or placement), recent matches, tracking status and system sparklines. Optional widgets add Fortnite Sessions, Tournament Snapshot, Fortnite Match Insights and Recent Clips. The layout studio lets you drag widgets, resize them (half or full width), hide them, add them back or reset the layout.
 - **Sessions**: Sessions are grouped into collapsible game folders. Each session shows archived replays and tracked matches in separate tables, with combined Games, Elims, Deaths, Assists, K/D and Wins. New archive folders go under `ArchiveFolder\<Game>\`. You can scan and import existing replays read-only and share a whole session as a PNG image.
 - **Compare**: Compare one game at a time: two sessions, two matches or two time ranges (for example Last 10 vs previous 10, or All-time vs last 30 days). Both sides use the same layout and only offer choices for the selected game. You get K/D, K/D/A, kills, deaths, assists, damage, score, win rate and placement, game-specific extra stats, totals, match lists, a trend chart and a map/agent breakdown. Share Image exports the comparison as PNG.
 - **Tournaments**: Build events from presets (Solo Cash Cup, Duo Cup, FNCS Finals, Custom Blank) or custom elimination and placement scoring. NEXUS totals points, averages, placement and wins from linked matches.
 - **Matches & Stats**: Search, filter and sort the match archive, export CSV, edit stats (placement, eliminations, deaths, assists, duration, damage dealt/taken, drop spot, tags, notes) and view analytics charts.
-- **Clips**: Index `.mp4`, `.mkv`, `.mov` and `.webm` files read-only from folders you choose. NEXUS shows thumbnails, plays clips in-app, suggests match links by timestamp, supports favorites, tags and notes, and never changes your clip files.
+- **Clips**: Index `.mp4`, `.m4v`, `.mkv`, `.mov` and `.webm` files read-only from folders you choose. NEXUS shows thumbnails, plays clips in-app, suggests match links by timestamp, supports favorites, tags and notes, and never changes your clip files.
 - **System Monitor**: Live CPU, GPU (3D), memory, network and disk charts, hardware overview, fixed drive usage and NEXUS memory (app + WebView2). CPU and GPU temperatures show `N/A` because Windows does not expose them to normal desktop apps.
 - **Customization**: 10 theme presets plus custom colors, font style, font size, corner radius, density, transparency, background pattern, accent glow, animation switches and wallpapers. Save your own themes, export or import them as JSON, or reset to default. A quick light/dark toggle is always in the top bar.
-- **Settings & Data**: Profile name and picture, folders, default session mode, clips folders, tray and startup behavior, notifications, update check, the guided tour and a shortcut list. Data & Repair keeps daily automatic backups (newest 7), manual backups, database export/import, undo for deleted items, integrity check and repair, and a crash log.
+- **Settings & Data**: Profile name and picture, folders, default session mode, clips folders, tray and startup behavior, notifications, update check, the guided tour and a shortcut list. Data & Repair keeps one automatic backup per day (the newest 7), manual backups, database export/import, undo for deleted items, integrity check and repair, and a crash log.
 - **Info**: Creator links and a short overview of the app.
 - **Shortcuts**: `Ctrl + K` opens the command palette, `Alt + 1…9` jumps between views, `N` starts or stops a session, `L` toggles the light theme, `/` focuses search in Matches or Clips and `?` shows all shortcuts.
 
 ## Your data and privacy
 
-- **Everything stays local.** NEXUS stores its data in `%LOCALAPPDATA%\NEXUS\`:
+- **Everything stays local.** By default, NEXUS stores its data in `%LOCALAPPDATA%\NEXUS\`:
   - `nexus.db` — SQLite database for sessions, matches, tracked matches, tournaments, clips index, settings and profile.
   - `Replays\<Game>\<session>\` — read-only copies of archived Fortnite replays.
   - `backups\` and `logs\` — database backups and crash logs.
@@ -66,7 +66,7 @@ Games without a safe automatic data source (Apex Legends, Overwatch 2, Marvel Ri
 - **Your files stay untouched.** Original replays are opened read-only and only copied. Clips, background images and profile pictures are opened read-only. NEXUS never edits, moves or deletes your original replay or clip files.
 - **Background only.** NEXUS does not inject into, read memory from or capture any game, and it does not launch games. It reads local game data or calls the game APIs you enable. It contacts GitHub only when you press **Check for Updates**.
 - **Keys are protected.** API keys are stored encrypted with Windows DPAPI, are never shown again after saving and are never written to logs.
-- **Sharing is PNG only.** Session and comparison images include only what you choose: player name, avatar, stats and optional NEXUS branding. Local file paths and private data are never added.
+- **Sharing is PNG only.** Session and comparison images include only the player name, avatar, match stats and NEXUS branding. The share dialog can switch off the player name, avatar, match list (comparison only) and branding. Local file paths and private data are never added.
 - **Encrypted replays are handled honestly.** For encrypted Fortnite replays NEXUS reads the outer metadata (date, duration, size) and lets you enter placement and other stats by hand.
 - **No invented data.** Empty states appear when nothing is saved yet, and missing values show `N/A` or `—`.
 
@@ -111,7 +111,7 @@ src/Nexus.App/            WPF host, WebView2 bridge, services, models and wwwroo
 tests/Nexus.App.Tests/    .NET unit tests (parsers, adapters, stats, comparison, data safety)
 installer/NEXUS.iss       Inno Setup installer script
 scripts/                  Installer build script and UI smoke test
-.github/workflows/        build.yml (build and test on push) and release.yml (one-click release)
+.github/workflows/        build.yml (build and test on push; release on version tags) and release.yml (one-click release)
 ```
 
 ## Releasing

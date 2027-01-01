@@ -9,10 +9,10 @@ First public release for Windows 10 and Windows 11 (64-bit).
 ### Highlights
 
 - **Auto Tracking** for seven games: Fortnite, Valorant, Counter-Strike 2, League of Legends, Dota 2, PUBG: Battlegrounds and Rocket League. Games start and end sessions automatically; late matches wait in a pending queue and retry without duplicates.
-- **Dashboard** with live session state, per-game tiles, recent matches, tracking status, system sparklines and optional widgets. The layout studio lets you drag, resize, hide and add widgets.
+- **Dashboard** with an overview hero (greeting, live session status, quick actions), per-game tiles, recent matches, tracking status, system sparklines and optional widgets. The layout studio lets you drag, resize, hide and add widgets.
 - **Sessions** grouped into collapsible game folders, with separate archived replay and tracked match tables, combined totals and per-game archive folders.
 - **Compare** one game at a time: two sessions, two matches or two time ranges, with equal side pickers, same-game options only, game-specific extra stats, totals, match lists, trend chart, map/agent breakdown and PNG sharing.
-- **Share images** for sessions and comparisons, including extra stat rows, with optional player name, avatar and NEXUS branding. Sharing is PNG only.
+- **Share images** for sessions and comparisons, including extra stat rows, with switches for player name, avatar, match list (comparison only) and NEXUS branding. Sharing is PNG only.
 - **Matches & Stats** library with search, filters, sorting, CSV export, manual stat editing (including deaths and assists) and analytics charts.
 - **Tournaments** with presets, custom scoring thresholds and automatic point totals.
 - **Read-only Clips library** with thumbnails, in-app playback, timestamp-based match suggestions, favorites, tags and notes.
@@ -25,7 +25,7 @@ First public release for Windows 10 and Windows 11 (64-bit).
 ### Fixed
 
 - Compare no longer drops a new game, mode or picker choice while a comparison is still loading. Pickers and results always stay in sync.
-- Archived Fortnite matches now store deaths and assists, with older rows backfilled from placement, and all archive views show them.
+- Archived Fortnite matches now store deaths and assists. Older rows get deaths filled from placement (a win has 0 deaths, a loss has 1), and archive views show the columns.
 - Tracked and archived copies of the same replay no longer count twice in session totals or session detail.
 - Sessions page actions stay on one row, and archive table dates stay on one line.
 - Chart axes use clean, whole-number ticks instead of fractional or uneven values.
