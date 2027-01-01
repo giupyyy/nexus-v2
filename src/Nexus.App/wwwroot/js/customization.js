@@ -124,6 +124,16 @@ export const WIDGET_META = {
   recentClips: { label: 'Recent Clips', desc: 'Latest indexed clips from your clip folders', icon: 'clips' }
 };
 
+// Cache-safe URL for the chosen background image: a new path gives a new URL so the
+// WebView fetches the new picture instead of showing the previous one from cache.
+export function backgroundImageUrlFor(path) {
+  const clean = String(path || '').trim();
+  if (!clean) return '';
+  let hash = 5381;
+  for (let i = 0; i < clean.length; i++) hash = (((hash * 33) ^ clean.charCodeAt(i)) >>> 0);
+  return `https://nexus-media.local/bg?v=${hash.toString(36)}`;
+}
+
 export function hexToRgb(hex) {
   const clean = /^#[0-9a-fA-F]{6}$/.test(hex || '') ? hex : '#12171F';
   return {
@@ -198,8 +208,8 @@ export function sanitizeCustomization(input = {}) {
     };
   }).sort((a, b) => a.order - b.order);
 
-  const bgPath = input.backgroundImagePath || '';
-  const bgUrl = bgPath ? 'https://nexus-media.local/bg' : '';
+  const bgPath = String(input.backgroundImagePath || '').trim();
+  const bgUrl = backgroundImageUrlFor(bgPath);
   const hasImage = Boolean(bgUrl);
   const dim = clamp(input.backgroundDim, 0, 90, d.backgroundDim);
 

@@ -500,7 +500,7 @@ public partial class MainWindow : Window
                 var imgStream = new FileStream(imagePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 e.Response = WebView.CoreWebView2.Environment.CreateWebResourceResponse(
                     imgStream, 200, "OK",
-                    $"Content-Type: {imageMime}\r\nCache-Control: no-cache\r\nAccess-Control-Allow-Origin: https://nexus.local");
+                    $"Content-Type: {imageMime}\r\nCache-Control: no-store, max-age=0\r\nAccess-Control-Allow-Origin: https://nexus.local");
                 return;
             }
 

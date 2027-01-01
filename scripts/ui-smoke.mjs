@@ -2,7 +2,7 @@
 // It runs with a temporary data folder (NEXUS_DATA_DIR), so real user data is never touched.
 // Usage: bun scripts/ui-smoke.mjs [path-to-NEXUS.exe]
 import { Database } from 'bun:sqlite';
-import { mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, copyFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -12,6 +12,25 @@ if (process.platform !== 'win32') { console.error('This smoke test runs on Windo
 
 const port = 9300 + Math.floor(Math.random() * 300);
 const dataDir = mkdtempSync(join(tmpdir(), 'nexus-ui-smoke-'));
+// Test assets: a custom background image copy and a tiny playable clip.
+const customBgPath = join(dataDir, 'custom-bg.png');
+copyFileSync(resolve('src/Nexus.App/wwwroot/assets/nexus-icon.png'), customBgPath);
+const clipsDir = join(dataDir, 'clips');
+mkdirSync(join(clipsDir, 'Smoke Game'), { recursive: true });
+const clipFile = join(clipsDir, 'Smoke Game', 'smoke-clip.mp4');
+try {
+  const ff = Bun.spawnSync(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x7c3aed:s=320x180:d=2', '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo', '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'ultrafast', '-c:a', 'aac', clipFile]);
+  if (ff.exitCode !== 0) console.error('ffmpeg clip setup failed:', ff.stderr?.toString?.().slice(0, 200));
+} catch (err) { console.error('ffmpeg setup error:', err?.message); }
+const readSetting = (key) => {
+  try {
+    const d = new Database(join(dataDir, 'nexus.db'), { readonly: true });
+    d.exec('PRAGMA busy_timeout = 4000;');
+    const row = d.query(`SELECT value FROM settings WHERE key = ?`).get(key);
+    d.close();
+    return row ? JSON.parse(row.value) : null;
+  } catch { return null; }
+};
 const checks = [];
 const errors = [];
 let app = null;
@@ -327,6 +346,163 @@ async function main() {
   insArch.run('smoke-arch-fn-1', 'smoke-sess-fn', 'replay.replay', 'arch-smoke-fn-1', new Date(now - 8.7 * H).toISOString(), 8, 5, 1, 1, 1300, archivedCreated);
   insArch.run('smoke-arch-fn-2', 'smoke-sess-fn2', 'replay2.replay', 'arch-smoke-fn-2', new Date(now - 10.7 * H).toISOString(), 3, 7, 1, 2, 2100, archivedCreated);
   db.close();
+
+  // 5b. Images: custom background image, wallpaper switching, adaptive colors, Shuffle, Remove.
+  {
+    const cdb = new Database(join(dataDir, 'nexus.db'));
+    cdb.exec('PRAGMA busy_timeout = 4000;');
+    const row = cdb.query(`SELECT value FROM settings WHERE key = 'app_customization_v1'`).get();
+    const cust = row ? JSON.parse(row.value) : {};
+    cust.backgroundImagePath = customBgPath;
+    cust.backgroundDim = 40;
+    cust.adaptiveBackground = true;
+    cdb.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('app_customization_v1', ?)`).run(JSON.stringify(cust));
+    cdb.close();
+  }
+  await evaluate(`(() => { location.reload(); return true; })()`);
+  await sleep(1400);
+  await waitFor(`document.readyState === 'complete' && document.querySelectorAll('#sidebar-nav .nav-item').length >= 10`, 10000);
+  await sleep(500);
+  await nav('customization');
+  await waitFor(`document.querySelectorAll('#cust-wallpapers .wallpaper-card').length >= 6`, 5000);
+  await evaluate(`document.querySelector('#cust-wallpapers')?.scrollIntoView({ block: 'center' }); true`);
+  await sleep(700);
+
+  const bgSnapshot = () => evaluate(`(async () => {
+    const bg = document.getElementById('ambient-bg');
+    const css = bg ? bg.style.backgroundImage : '';
+    const url = (css.match(/url\\("?([^")]+)"?\\)/) || [])[1] || '';
+    const load = (u) => new Promise((res) => { const i = new Image(); i.onload = () => res({ ok: true, w: i.naturalWidth, h: i.naturalHeight }); i.onerror = () => res({ ok: false }); i.src = u; });
+    const loaded = url ? await load(url) : { ok: false };
+    let fetched = { ok: false };
+    if (url) {
+      try {
+        const r = await fetch(url, { cache: 'no-store' });
+        const text = await r.text();
+        fetched = { ok: r.ok, status: r.status, type: r.headers.get('content-type') || '', len: text.length, svg: text.slice(0, 200).includes('<svg') };
+      } catch (err) { fetched = { ok: false, error: String(err) }; }
+    }
+    return {
+      hasBg: document.body.classList.contains('has-bg-image'),
+      url, loaded, fetched,
+      path: (document.querySelector('.set-path')?.textContent || '').trim(),
+      active: document.querySelector('.wallpaper-card.active')?.title || '',
+      accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()
+    };
+  })()`);
+
+  const firstBg = await bgSnapshot();
+  check('Saved custom background image is served and shown',
+    firstBg.hasBg && firstBg.url.includes('/bg?v=') && firstBg.loaded.ok && firstBg.fetched.ok && firstBg.fetched.type.includes('image/png') && firstBg.path === customBgPath,
+    JSON.stringify({ hasBg: firstBg.hasBg, url: firstBg.url, loaded: firstBg.loaded, fetched: firstBg.fetched, path: firstBg.path }));
+
+  const previewState = await evaluate(`(async () => {
+    const imgs = [...document.querySelectorAll('#cust-wallpapers .wallpaper-card img')];
+    await Promise.all(imgs.map((img) => img.complete ? null : new Promise((r) => { img.onload = r; img.onerror = r; setTimeout(r, 2500); })));
+    return { count: imgs.length, loaded: imgs.filter((i) => i.complete && i.naturalWidth > 0).length };
+  })()`);
+  check('All bundled wallpaper previews load', previewState.count >= 6 && previewState.loaded === previewState.count, JSON.stringify(previewState));
+
+  await evaluate(`document.querySelector('#cust-wallpapers [data-wallpaper$="dusk.svg"]')?.click()`);
+  await sleep(1200);
+  const duskBg = await bgSnapshot();
+  check('Choosing a gallery wallpaper loads the new image (no stale background)',
+    duskBg.hasBg && duskBg.url !== firstBg.url && duskBg.url.includes('/bg?v=') && duskBg.loaded.ok && duskBg.fetched.ok && duskBg.fetched.type.includes('image/svg+xml') && duskBg.fetched.svg && duskBg.active === 'Dusk' && duskBg.path.endsWith('dusk.svg'),
+    JSON.stringify({ urlChanged: duskBg.url !== firstBg.url, active: duskBg.active, type: duskBg.fetched.type, path: duskBg.path }));
+
+  await sleep(1200);
+  const duskAccent = (await bgSnapshot()).accent;
+  await evaluate(`document.querySelector('#cust-wallpapers [data-wallpaper$="mint.svg"]')?.click()`);
+  await sleep(500);
+  await waitFor(`(() => { const a = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(); return a && a !== ${JSON.stringify(duskAccent)}; })()`, 6000, 200);
+  const mintBg = await bgSnapshot();
+  const savedMint = readSetting('app_customization_v1')?.backgroundImagePath || '';
+  check('Second wallpaper reloads and adaptive colors follow the image',
+    mintBg.url !== duskBg.url && mintBg.loaded.ok && mintBg.fetched.ok && mintBg.fetched.svg && mintBg.active === 'Mint Core' && mintBg.accent !== duskAccent && /^#[0-9A-F]{6}$/i.test(mintBg.accent) && savedMint.endsWith('mint.svg'),
+    JSON.stringify({ active: mintBg.active, duskAccent, mintAccent: mintBg.accent, savedMint }));
+
+  await click('#cust-shuffle-wallpaper');
+  await sleep(1200);
+  const shuffleBg = await bgSnapshot();
+  const savedShuffle = readSetting('app_customization_v1')?.backgroundImagePath || '';
+  check('Shuffle applies a different bundled wallpaper',
+    shuffleBg.hasBg && shuffleBg.url !== mintBg.url && shuffleBg.loaded.ok && shuffleBg.active && shuffleBg.path.endsWith('.svg') && savedShuffle === shuffleBg.path && savedShuffle.endsWith('.svg') && !savedShuffle.endsWith('mint.svg'),
+    JSON.stringify({ active: shuffleBg.active, path: shuffleBg.path, savedShuffle }));
+
+  await click('#cust-clear-image');
+  await sleep(1000);
+  const removedBg = await bgSnapshot();
+  const savedRemoved = readSetting('app_customization_v1')?.backgroundImagePath || '';
+  check('Remove clears the background image',
+    !removedBg.hasBg && removedBg.url === '' && removedBg.path === '' && savedRemoved === '',
+    JSON.stringify({ hasBg: removedBg.hasBg, url: removedBg.url, path: removedBg.path, savedRemoved }));
+
+  await evaluate(`document.querySelector('#cust-wallpapers [data-wallpaper$="dusk.svg"]')?.click()`);
+  await sleep(1000);
+  const reapplied = await bgSnapshot();
+  check('Wallpaper applies again after removal',
+    reapplied.hasBg && reapplied.url !== mintBg.url && reapplied.loaded.ok && reapplied.fetched.ok && reapplied.fetched.svg && reapplied.active === 'Dusk' && reapplied.path.endsWith('dusk.svg'),
+    JSON.stringify({ active: reapplied.active, path: reapplied.path, loaded: reapplied.loaded }));
+
+  // 5c. Clips: folder scan, thumbnail frame, video streaming and metadata edit.
+  await evaluate(`(async () => {
+    const inv = window.__nexusInvoke;
+    const cfg = await inv('settings:get');
+    await inv('settings:save', { ...cfg.settings, clipFolders: [${JSON.stringify(clipsDir)}], clipsEnabled: true });
+    await inv('clips:scan');
+    return true;
+  })()`);
+  await nav('clips');
+  await waitFor(`document.querySelectorAll('.clip-card').length >= 1`, 8000);
+  const clipListState = await evaluate(`({ cards: document.querySelectorAll('.clip-card').length, name: document.querySelector('.clip-name')?.textContent?.trim() || '', folder: document.querySelector('.clip-thumb .badge')?.textContent?.trim() || '' })`);
+  check('Clips folder is indexed and listed', clipListState.cards === 1 && clipListState.name === 'smoke-clip.mp4' && clipListState.folder === 'Smoke Game', JSON.stringify(clipListState));
+
+  const thumbOk = await waitFor(`(() => { const img = document.querySelector('.clip-thumb-img'); return !!(img && img.complete && img.naturalWidth > 0); })()`, 22000, 250);
+  const thumbInfo = await evaluate(`(() => { const img = document.querySelector('.clip-thumb-img'); return img ? { w: img.naturalWidth, h: img.naturalHeight, hasClass: img.closest('.clip-thumb')?.classList.contains('has-thumb') } : null; })()`);
+  check('Clip thumbnail frame is captured and shown', thumbOk && thumbInfo && thumbInfo.w >= 300 && thumbInfo.hasClass, JSON.stringify(thumbInfo));
+
+  await click('.cl-play');
+  const j = await evaluate(`new Promise((res) => {
+    const t0 = Date.now();
+    const tick = () => {
+      const v = document.querySelector('#modal-container video');
+      if (v && v.readyState >= 1 && v.videoWidth > 0) return res({ ok: true, w: v.videoWidth, h: v.videoHeight, duration: v.duration, src: v.getAttribute('src') || '' });
+      if (Date.now() - t0 > 8000) return res({ ok: false, ready: v?.readyState ?? -1, src: v?.getAttribute('src') || '' });
+      setTimeout(tick, 150);
+    };
+    tick();
+  })`);
+  check('Clip player streams the local video', j.ok && j.src.includes('nexus-media.local/clip?id=') && j.w === 320 && j.h === 180, JSON.stringify(j));
+
+  await evaluate(`(() => {
+    const sel = document.querySelector('#cp-match');
+    if (sel) { sel.value = 'smoke-arch-fn-1'; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+    const tags = document.querySelector('#cp-tags'); if (tags) tags.value = 'smoke, clutch';
+    const fav = document.querySelector('#cp-fav'); if (fav) { fav.checked = true; fav.dispatchEvent(new Event('change', { bubbles: true })); }
+    const notes = document.querySelector('#cp-notes'); if (notes) notes.value = 'tested clip';
+    return true;
+  })()`);
+  await click('#cp-save');
+  await sleep(900);
+  const clipAfter = await evaluate(`(async () => {
+    const list = await window.__nexusInvoke('clips:list');
+    const c = list[0] || {};
+    return { count: list.length, fav: c.isFavorite, tags: c.tags, notes: c.notes, matchId: c.matchId, cardFav: !!document.querySelector('.clip-card .badge-volt'), cardBadge: document.querySelector('.clip-card .badge-cyan')?.textContent?.trim() || '' };
+  })()`);
+  check('Clip metadata save, favorite badge and match link work',
+    clipAfter.count === 1 && clipAfter.fav === true && clipAfter.tags === 'smoke, clutch' && clipAfter.notes === 'tested clip' && clipAfter.matchId === 'smoke-arch-fn-1' && clipAfter.cardFav && clipAfter.cardBadge.includes('Game 1'),
+    JSON.stringify(clipAfter));
+
+  await click('#cl-fav');
+  await sleep(350);
+  const favCount = await evaluate(`document.querySelectorAll('.clip-card').length`);
+  await evaluate(`(() => { const el = document.getElementById('cl-search'); if (el) { el.value = 'zzzz-no-match'; el.dispatchEvent(new Event('input', { bubbles: true })); } return true; })()`);
+  await sleep(500);
+  const noMatch = await evaluate(`({ cards: document.querySelectorAll('.clip-card').length, empty: !!document.querySelector('.empty-title') })`);
+  await evaluate(`(() => { const el = document.getElementById('cl-search'); if (el) { el.value = 'smoke'; el.dispatchEvent(new Event('input', { bubbles: true })); } return true; })()`);
+  await sleep(500);
+  const searchCount = await evaluate(`document.querySelectorAll('.clip-card').length`);
+  check('Clip favorites filter and search work', favCount === 1 && noMatch.cards === 0 && noMatch.empty && searchCount === 1, JSON.stringify({ favCount, noMatch, searchCount }));
 
   // 6. Tracker stats table + sorting.
   await nav('tracker');
@@ -680,6 +856,271 @@ async function main() {
   const palette = await evaluate(`document.querySelector('#modal-container')?.innerText || ''`);
   await evaluate(`document.getElementById('modal-close-x')?.click()`);
   check('Command palette opens with search actions', palette.includes('Command Palette') && palette.includes('Take the Tour'));
+
+  // 14b. Tournaments: create and delete with Undo.
+  await nav('tournaments');
+  await sleep(600);
+  await click('#t-new-btn');
+  await waitFor(`!!document.getElementById('tm-name')`, 3000);
+  await evaluate(`(() => { document.getElementById('tm-name').value = 'Smoke Cup'; document.getElementById('tm-region').value = 'NA'; return true; })()`);
+  await click('#tm-save');
+  await waitFor(`(document.getElementById('view-root')?.innerText || '').includes('Smoke Cup')`, 5000);
+  const tourCreated = await evaluate(`({ title: document.querySelector('.card h3')?.textContent?.trim() || '', pick: [...document.querySelectorAll('.t-pick')].some(e => e.innerText.includes('Smoke Cup')) })`);
+  check('Tournament create saves and selects the event', tourCreated.pick && tourCreated.title === 'Smoke Cup', JSON.stringify(tourCreated));
+  await click('#t-del-btn');
+  await waitFor(`!!document.getElementById('td-yes')`, 3000);
+  await click('#td-yes');
+  await sleep(1000);
+  const tourDeleted = await evaluate(`({ gone: ![...document.querySelectorAll('.t-pick')].some(e => e.innerText.includes('Smoke Cup')), undo: [...document.querySelectorAll('.toast-action')].pop()?.textContent?.trim() || '' })`);
+  await evaluate(`[...document.querySelectorAll('.toast-action')].pop()?.click()`);
+  await waitFor(`[...document.querySelectorAll('.t-pick')].some(e => e.innerText.includes('Smoke Cup'))`, 6000);
+  const tourRestored = await evaluate(`[...document.querySelectorAll('.t-pick')].some(e => e.innerText.includes('Smoke Cup'))`);
+  check('Tournament delete can be undone', tourDeleted.gone && tourDeleted.undo === 'Undo' && tourRestored, JSON.stringify({ tourDeleted, tourRestored }));
+
+  // 14c. Matches & Stats: edit stats, search, delete with Undo, charts.
+  await nav('matches');
+  await sleep(800);
+  const matchRowsBefore = await evaluate(`document.querySelectorAll('#matches-table tbody tr').length`);
+  check('Matches library lists archived matches', matchRowsBefore >= 2, `${matchRowsBefore} rows`);
+  await click('.m-edit[data-id="smoke-arch-fn-1"]');
+  await waitFor(`!!document.getElementById('em-place')`, 3000);
+  await evaluate(`(() => { document.getElementById('em-place').value = '2'; document.getElementById('em-elims').value = '9'; document.getElementById('em-drop').value = 'Seaport City'; return true; })()`);
+  await click('#em-save');
+  await sleep(1000);
+  const editedText = await evaluate(`(() => { const rows = [...document.querySelectorAll('#matches-table tbody tr')]; const r = rows.find(x => x.innerText.includes('Seaport City')); return r ? r.innerText.replace(/\\s+/g, ' ') : ''; })()`);
+  const editedDb = (() => {
+    try {
+      const d = new Database(join(dataDir, 'nexus.db'), { readonly: true });
+      const row = d.query(`SELECT placement, eliminations, drop_spot FROM matches WHERE id = 'smoke-arch-fn-1'`).get();
+      d.close();
+      return row || {};
+    } catch { return {}; }
+  })();
+  check('Match stats edit saves placement, eliminations and drop spot', editedText.includes('#2') && editedText.includes('Seaport City') && editedDb.placement === 2 && editedDb.eliminations === 9 && editedDb.drop_spot === 'Seaport City', JSON.stringify({ editedText: editedText.slice(0, 120), editedDb }));
+
+  await evaluate(`(() => { const el = document.getElementById('m-search'); if (el) { el.value = 'Seaport'; el.dispatchEvent(new Event('input', { bubbles: true })); } return true; })()`);
+  await sleep(500);
+  const searchRows = await evaluate(`document.querySelectorAll('#matches-table tbody tr').length`);
+  await evaluate(`(() => { const el = document.getElementById('m-search'); if (el) { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); } return true; })()`);
+  await sleep(500);
+  check('Matches search filters the archive', searchRows === 1, `${searchRows} row(s)`);
+
+  await click('.m-del[data-id="smoke-arch-fn-2"]');
+  await waitFor(`!!document.getElementById('md-yes')`, 3000);
+  await click('#md-yes');
+  await sleep(1000);
+  const afterDel = await evaluate(`({ rows: document.querySelectorAll('#matches-table tbody tr').length, hasUndo: !!document.querySelector('.toast-action') })`);
+  await evaluate(`[...document.querySelectorAll('.toast-action')].pop()?.click()`);
+  await waitFor(`document.querySelectorAll('#matches-table tbody tr').length === ${matchRowsBefore}`, 6000);
+  const afterUndo = await evaluate(`document.querySelectorAll('#matches-table tbody tr').length`);
+  check('Archived match delete removes the row and Undo restores it', afterDel.rows === matchRowsBefore - 1 && afterDel.hasUndo && afterUndo === matchRowsBefore, JSON.stringify({ afterDel, afterUndo }));
+
+  await click('.tab-btn[data-tab="analytics"]');
+  await sleep(900);
+  const charts = await evaluate(`({ canvases: [...document.querySelectorAll('.chart-canvas')].map(c => ({ id: c.id, w: c.width, h: c.height })), tabActive: document.querySelector('.tab-btn.active')?.dataset.tab || '' })`);
+  check('Matches analytics tab draws charts', charts.tabActive === 'analytics' && charts.canvases.length >= 2 && charts.canvases.every(c => c.w > 0 && c.h > 0), JSON.stringify(charts));
+  await click('.tab-btn[data-tab="library"]');
+  await sleep(500);
+
+  // 14d. Tracker correction, tracked match delete, Data & Repair restore, backup and repair.
+  await nav('tracker');
+  await sleep(800);
+  await click('[data-pane="stats"]');
+  await sleep(800);
+  const trackRowsBefore = await evaluate(`document.querySelectorAll('#tracker-stats-table tbody tr[data-match-row]').length`);
+  await evaluate(`document.querySelector('#tracker-stats-table [data-edit-match]')?.click()`);
+  await waitFor(`!!document.getElementById('em-k')`, 3000);
+  await evaluate(`(() => { document.getElementById('em-k').value = '99'; return true; })()`);
+  await click('#em-save');
+  await sleep(1000);
+  const trackedEdited = await evaluate(`(() => { const rows = [...document.querySelectorAll('#tracker-stats-table tbody tr[data-match-row]')]; const r = rows.find(x => x.innerText.includes('CORRECTED')); return { text: r?.innerText?.replace(/\\s+/g, ' ') || '', rows: rows.length } })()`);
+  check('Tracked match correction saves and marks the row', trackedEdited.rows === trackRowsBefore && trackedEdited.text.includes('99') && trackedEdited.text.includes('CORRECTED'), JSON.stringify(trackedEdited));
+
+  await evaluate(`document.querySelector('#tracker-stats-table [data-delete-match]')?.click()`);
+  await waitFor(`!!document.getElementById('dm-yes')`, 3000);
+  await click('#dm-yes');
+  await sleep(1000);
+  const afterTrackDelete = await evaluate(`document.querySelectorAll('#tracker-stats-table tbody tr[data-match-row]').length`);
+  check('Tracked match delete removes the row', afterTrackDelete === trackRowsBefore - 1, `${trackRowsBefore} -> ${afterTrackDelete}`);
+
+  await nav('data');
+  await waitFor(`!!document.getElementById('data-backup-now')`, 5000);
+  const dataViewBefore = await evaluate(`({ tiles: document.querySelectorAll('.stat-tile').length, integrity: [...document.querySelectorAll('.data-page .badge')].some(b => (b.textContent || '').trim() === 'Integrity OK'), deleted: document.querySelectorAll('.data-restore-deleted').length, backups: document.querySelectorAll('.data-restore-backup').length })`);
+  await evaluate(`document.querySelector('.data-restore-deleted')?.click()`);
+  await sleep(1100);
+  const dataAfterRestore = await evaluate(`({ deleted: document.querySelectorAll('.data-restore-deleted').length })`);
+  await nav('tracker');
+  await sleep(700);
+  await click('[data-pane="stats"]');
+  await sleep(800);
+  const rowsAfterRestore = await evaluate(`document.querySelectorAll('#tracker-stats-table tbody tr[data-match-row]').length`);
+  check('Data view lists deleted items and restores a deleted tracked match', dataViewBefore.tiles >= 6 && dataViewBefore.integrity === true && dataViewBefore.deleted >= 1 && dataAfterRestore.deleted === dataViewBefore.deleted - 1 && rowsAfterRestore === trackRowsBefore, JSON.stringify({ dataViewBefore, dataAfterRestore, rowsAfterRestore }));
+
+  await nav('data');
+  await waitFor(`!!document.getElementById('data-backup-now')`, 5000);
+  await click('#data-backup-now');
+  await sleep(1400);
+  const backupsAfter = await evaluate(`document.querySelectorAll('.data-restore-backup').length`);
+  await click('#data-repair');
+  await sleep(1800);
+  const repairState = await evaluate(`({ notices: document.querySelectorAll('.data-page .notice-bar').length, integrity: [...document.querySelectorAll('.data-page .badge')].some(b => (b.textContent || '').trim() === 'Integrity OK'), errors: [...document.querySelectorAll('.toast.error')].map(t => t.innerText) })`);
+  check('Data view backup now adds a backup and repair finishes cleanly', backupsAfter === dataViewBefore.backups + 1 && repairState.integrity === true && repairState.notices >= 2 && repairState.errors.length === 0, JSON.stringify({ backupsAfter, repairState }));
+
+  // 14e. Sessions: share PNG, start, edit, stop, delete with Undo.
+  await nav('sessions');
+  await sleep(800);
+  await click('.ses-pick[data-id="smoke-sess-val"]');
+  await sleep(800);
+  await click('#ses-share-btn');
+  await sleep(1200);
+  const sesShare = await evaluate(`(() => {
+    const c = document.getElementById('share-preview');
+    if (!c) return { open: false };
+    const data = c.toDataURL('image/png');
+    return { open: true, title: document.querySelector('#modal-container .modal-title')?.textContent || '', w: c.width, h: c.height, bytes: data.length, copy: !!document.getElementById('share-copy'), save: !!document.getElementById('share-save') };
+  })()`);
+  check('Session share image renders a PNG with Save and Copy', sesShare.open && sesShare.title.includes('Share Session Image') && sesShare.w === 1200 && sesShare.h > 500 && sesShare.bytes > 20000 && sesShare.copy && sesShare.save, JSON.stringify(sesShare));
+  await click('#share-close');
+  await sleep(350);
+
+  await click('#ses-start-btn');
+  await waitFor(`!!document.getElementById('ss-name')`, 4000);
+  await evaluate(`(() => { document.getElementById('ss-name').value = 'Smoke Live Session'; return true; })()`);
+  await click('#ss-start');
+  await waitFor(`!!document.getElementById('ses-stop-btn') && !!document.getElementById('ses-edit-btn')`, 6000);
+  const liveState = await evaluate(`({ stopBtn: !!document.getElementById('ses-stop-btn'), badge: document.getElementById('nav-badge-session')?.className || '', stopLabel: (document.getElementById('topbar-session-btn')?.innerText || '').trim() })`);
+  await click('#ses-edit-btn');
+  await waitFor(`!!document.getElementById('es-name')`, 3000);
+  await evaluate(`(() => { document.getElementById('es-name').value = 'Smoke Live Edited'; document.getElementById('es-notes').value = 'edited in smoke'; return true; })()`);
+  await click('#es-save');
+  await sleep(1000);
+  const editedSes = await evaluate(`({ picked: [...document.querySelectorAll('.ses-pick')].some(e => e.innerText.includes('Smoke Live Edited')), detail: (document.getElementById('view-root')?.innerText || '').includes('Smoke Live Edited') })`);
+  await click('#ses-stop-btn');
+  await waitFor(`!!document.getElementById('stop-confirm')`, 3000);
+  const stopModal = await evaluate(`!!document.getElementById('stop-keep')`);
+  await click('#stop-confirm');
+  await sleep(1100);
+  const stopped = await evaluate(`({ badge: document.getElementById('nav-badge-session')?.className || '', hasStop: !!document.getElementById('ses-stop-btn'), hasStart: !!document.getElementById('ses-start-btn'), keptEdit: [...document.querySelectorAll('.ses-pick')].some(e => e.innerText.includes('Smoke Live Edited')) })`);
+  check('Session start, edit and stop work', liveState.stopBtn && liveState.badge.includes('live') && liveState.stopLabel === 'Stop Session' && editedSes.picked && editedSes.detail && stopModal && stopped.hasStart && !stopped.hasStop && stopped.badge.includes('hidden') && stopped.keptEdit, JSON.stringify({ liveState, editedSes, stopModal, stopped }));
+
+  await evaluate(`(() => { const b = [...document.querySelectorAll('.ses-pick')].find(e => e.innerText.includes('Smoke Live Edited')); b?.click(); return !!b; })()`);
+  await waitFor(`!!document.getElementById('ses-delete-btn')`, 4000);
+  await click('#ses-delete-btn');
+  await waitFor(`!!document.getElementById('ds-confirm')`, 3000);
+  await click('#ds-confirm');
+  await sleep(1100);
+  const sessionDeleted = await evaluate(`({ gone: ![...document.querySelectorAll('.ses-pick')].some(e => e.innerText.includes('Smoke Live Edited')), undo: [...document.querySelectorAll('.toast-action')].pop()?.textContent?.trim() || '' })`);
+  await evaluate(`[...document.querySelectorAll('.toast-action')].pop()?.click()`);
+  await waitFor(`[...document.querySelectorAll('.ses-pick')].some(e => e.innerText.includes('Smoke Live Edited'))`, 6000);
+  const sessionRestored = await evaluate(`[...document.querySelectorAll('.ses-pick')].some(e => e.innerText.includes('Smoke Live Edited'))`);
+  check('Session delete removes the session and Undo restores it', sessionDeleted.gone && sessionDeleted.undo === 'Undo' && sessionRestored, JSON.stringify({ sessionDeleted, sessionRestored }));
+
+  // 14f. Settings: profile name, avatar image pipeline, auto-update toggle persistence, clips folder.
+  await nav('settings');
+  await waitFor(`!!document.getElementById('set-profile-name')`, 3000);
+  await evaluate(`(() => { const el = document.getElementById('set-profile-name'); el.value = 'SmokeTester'; el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  await sleep(1100);
+  const savedProfileName = readSetting('app_profile_v1')?.displayName || '';
+  const avatarPipeline = await evaluate(`(async () => {
+    const inv = window.__nexusInvoke;
+    const dataUrl = await inv('files:readImage', { path: ${JSON.stringify(customBgPath)} });
+    const mod = await import('./js/share.js');
+    const small = await mod.shrinkImage(dataUrl, 256);
+    await inv('profile:save', { displayName: 'SmokeTester', avatarDataUrl: small });
+    return { srcMime: dataUrl.slice(0, 22), smallMime: small.slice(0, 22), smallLen: small.length, fits: small.length < 700000 };
+  })()`);
+  await nav('settings');
+  await sleep(900);
+  const avatarShown = await evaluate(`(async () => {
+    const img = document.querySelector('#set-avatar img');
+    if (!img) return { ok: false };
+    if (!img.complete) await new Promise((r) => { img.onload = r; img.onerror = r; setTimeout(r, 2500); });
+    return { ok: img.complete && img.naturalWidth > 0, w: img.naturalWidth, removeEnabled: !document.getElementById('set-avatar-remove')?.disabled };
+  })()`);
+  const avatarShare = await evaluate(`(async () => {
+    const inv = window.__nexusInvoke;
+    const prof = await inv('profile:get');
+    const mod = await import('./js/share.js');
+    const model = mod.buildSessionShareModel(prof, { name: 'Avatar Check', startedAtUtc: new Date().toISOString() }, [], [{ game: 'valorant', kills: 10, deaths: 5, assists: 2, win: true }]);
+    const canvas = await mod.renderShareCanvas(model, { player: true, avatar: true, games: true, branding: true });
+    return { hasAvatar: model.avatar.startsWith('data:image/png;base64,'), w: canvas.width, h: canvas.height, bytes: canvas.toDataURL('image/png').length };
+  })()`);
+  check('Profile name saves, avatar image is processed and loads in Settings',
+    savedProfileName === 'SmokeTester' && avatarPipeline.srcMime === 'data:image/png;base64,' && avatarPipeline.smallMime === 'data:image/png;base64,' && avatarPipeline.fits && avatarShown.ok && avatarShown.w === 256 && avatarShown.removeEnabled,
+    JSON.stringify({ savedProfileName, avatarPipeline, avatarShown }));
+  check('Share image includes the saved avatar picture', avatarShare.hasAvatar && avatarShare.w === 1200 && avatarShare.bytes > 10000, JSON.stringify(avatarShare));
+
+  const clipFolderShown = await evaluate(`(document.getElementById('clip-folders-list')?.innerText || '').includes('clips')`);
+  await evaluate(`(() => { const el = document.getElementById('set-auto-update'); if (el) { el.checked = false; el.dispatchEvent(new Event('change', { bubbles: true })); } document.getElementById('save-settings')?.click(); return true; })()`);
+  await sleep(1100);
+  const autoOff = readSetting('app_settings_v1')?.autoUpdateCheck;
+  await evaluate(`(() => { const el = document.getElementById('set-auto-update'); if (el) { el.checked = true; el.dispatchEvent(new Event('change', { bubbles: true })); } document.getElementById('save-settings')?.click(); return true; })()`);
+  await sleep(1100);
+  const autoOn = readSetting('app_settings_v1')?.autoUpdateCheck;
+  check('Settings save keeps auto-update choice and clip folders', clipFolderShown && autoOff === false && autoOn === true, JSON.stringify({ clipFolderShown, autoOff, autoOn }));
+
+  await click('#set-avatar-remove');
+  await sleep(1000);
+  const avatarRemoved = await evaluate(`({ img: !!document.querySelector('#set-avatar img'), disabled: document.getElementById('set-avatar-remove')?.disabled, icon: !!document.querySelector('#set-avatar svg') })`);
+  const avatarDb = readSetting('app_profile_v1')?.avatarDataUrl || '';
+  check('Avatar can be removed', !avatarRemoved.img && avatarRemoved.disabled && avatarRemoved.icon && avatarDb === '', JSON.stringify(avatarRemoved));
+
+  // 14g. Customization: presets, saved themes, hex color and slider.
+  await nav('customization');
+  await sleep(700);
+  await evaluate(`(() => { const el = document.getElementById('cust-adaptive'); if (el && el.checked) el.click(); return true; })()`);
+  await sleep(700);
+  await evaluate(`document.querySelector('[data-preset="crimson"]')?.click()`);
+  await sleep(800);
+  const presetState = await evaluate(`({ active: document.querySelector('.preset-card.active .preset-name')?.textContent?.trim() || '', accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(), radius: getComputedStyle(document.documentElement).getPropertyValue('--corner-radius').trim() })`);
+  check('Theme preset applies colors and corner radius', presetState.active === 'Crimson Ops' && presetState.accent === '#FB7185' && presetState.radius === '10px', JSON.stringify(presetState));
+
+  await click('#cust-save-theme');
+  await waitFor(`!!document.getElementById('theme-name')`, 3000);
+  await evaluate(`(() => { document.getElementById('theme-name').value = 'Smoke Look'; return true; })()`);
+  await click('#theme-save');
+  await sleep(700);
+  const savedThemeShown = await evaluate(`[...document.querySelectorAll('[data-my-theme]')].some(e => e.innerText.includes('Smoke Look'))`);
+  await evaluate(`document.querySelector('[data-preset="arctic"]')?.click()`);
+  await sleep(700);
+  const arcticAccent = await evaluate(`getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()`);
+  await evaluate(`[...document.querySelectorAll('[data-my-theme]')].find(e => e.innerText.includes('Smoke Look'))?.click()`);
+  await sleep(800);
+  const appliedTheme = await evaluate(`({ accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(), custom: (document.getElementById('view-root')?.innerText || '').includes('CUSTOM'), radius: getComputedStyle(document.documentElement).getPropertyValue('--corner-radius').trim() })`);
+  check('Saved theme can be saved, applied and restores its look', savedThemeShown && arcticAccent === '#38BDF8' && appliedTheme.accent === '#FB7185' && appliedTheme.custom && appliedTheme.radius === '10px', JSON.stringify({ savedThemeShown, arcticAccent, appliedTheme }));
+
+  await evaluate(`document.querySelector('.my-theme-del')?.click()`);
+  await sleep(600);
+  const themeDeleted = await evaluate(`![...document.querySelectorAll('[data-my-theme]')].some(e => e.innerText.includes('Smoke Look'))`);
+  await evaluate(`(() => { const el = document.querySelector('[data-color-hex="accentColor"]'); if (el) { el.value = '#00FF88'; el.dispatchEvent(new Event('change', { bubbles: true })); } return true; })()`);
+  await sleep(800);
+  const hexAccent = await evaluate(`getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()`);
+  await evaluate(`(() => { const el = document.querySelector('[data-slider="cornerRadius"]'); if (el) { el.value = '18'; el.dispatchEvent(new Event('input', { bubbles: true })); } return true; })()`);
+  await sleep(800);
+  const sliderState = await evaluate(`({ radius: getComputedStyle(document.documentElement).getPropertyValue('--corner-radius').trim(), label: document.getElementById('lbl-cornerRadius')?.textContent?.trim() || '' })`);
+  check('Saved theme deletes, custom hex color and radius slider apply', themeDeleted && hexAccent === '#00FF88' && sliderState.radius === '18px' && sliderState.label === '18px', JSON.stringify({ themeDeleted, hexAccent, sliderState }));
+
+  // 14h. Info view, command palette navigation and keyboard shortcut.
+  await nav('info');
+  await sleep(400);
+  const info = await evaluate(`({ discord: [...document.querySelectorAll('a')].some(a => (a.getAttribute('href') || '') === 'https://discord.gg/2AgcfFnRRq'), github: [...document.querySelectorAll('a')].some(a => (a.getAttribute('href') || '') === 'https://github.com/giupyyy'), about: (document.getElementById('view-root')?.innerText || '').includes('About NEXUS') })`);
+  check('Info view shows Discord, GitHub and About', info.discord && info.github && info.about, JSON.stringify(info));
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))`);
+  await sleep(400);
+  await evaluate(`(() => { const el = document.getElementById('cmd-search'); if (el) { el.value = 'Info'; el.dispatchEvent(new Event('input', { bubbles: true })); } return true; })()`);
+  await sleep(450);
+  const paletteHits = await evaluate(`[...document.querySelectorAll('#cmd-list .cmd-item')].filter(e => e.innerText.includes('Go to Info')).length`);
+  await evaluate(`[...document.querySelectorAll('#cmd-list .cmd-item')].find(e => e.innerText.includes('Go to Info'))?.click()`);
+  await sleep(600);
+  const paletteNav = await evaluate(`document.getElementById('page-title')?.textContent === 'Info' && document.querySelector('.nav-item.active')?.dataset.nav === 'info'`);
+  check('Command palette finds and opens Info', paletteHits === 1 && paletteNav, JSON.stringify({ paletteHits, paletteNav }));
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }))`);
+  await sleep(600);
+  const lightOnL = await evaluate(`document.documentElement.dataset.themeLight === '1'`);
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }))`);
+  await sleep(600);
+  const lightOffL = await evaluate(`document.documentElement.dataset.themeLight === '0'`);
+  check('L shortcut toggles light and dark theme', lightOnL && lightOffL, `on=${lightOnL} off=${lightOffL}`);
 
   // 15. The X button hides the window on the first click (prompt off, close to tray).
   await nav('settings');

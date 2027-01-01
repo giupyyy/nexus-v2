@@ -2,6 +2,24 @@
 
 Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 
+## [0.6.0] - 2027-01-01
+
+### Fixed
+
+- **Background images work again**: choosing a bundled wallpaper or your own picture in Customization now replaces the old image right away, without a restart. Adaptive colors follow the new image.
+- Bundled wallpapers are found again after an update or when the app folder moves.
+- Renaming a running session, or changing its mode or notes, is kept when the session stops.
+- Leaving Settings right after typing your name no longer saves old profile data over a newer avatar.
+
+### Added
+
+- **Shuffle** button in Customization → Background Image applies a random bundled wallpaper.
+
+### Changed
+
+- Customization keeps its scroll position and stops reloading the wallpaper list on every change.
+- Nav badges no longer disappear after a theme change (the sidebar is no longer rebuilt while you drag sliders).
+
 ## [0.5.0] - 2027-01-01
 
 ### Added

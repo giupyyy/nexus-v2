@@ -66,7 +66,7 @@ export async function saveCustomization(next, options = {}) {
   appState.customization = sanitizeCustomization(next);
   applyCustomization(appState.customization);
   document.body.classList.toggle('fx-unfocused', Boolean(appState.customization.pauseWhenUnfocused !== false && !document.hasFocus()));
-  buildSidebar();
+  syncThemeButton();
   if (appState.route === 'dashboard' && !options.skipDashboardRefresh) {
     navigate('dashboard');
   }
@@ -83,7 +83,7 @@ export async function saveCustomization(next, options = {}) {
       if (seq !== saveSeq) return;
       appState.customization = sanitizeCustomization(saved);
       applyCustomization(appState.customization);
-      buildSidebar();
+      syncThemeButton();
       await emitCustomizationStatus('Saved automatically', 'ok');
       if (typeof options.onSaved === 'function') options.onSaved(appState.customization);
     } catch (err) {
@@ -157,6 +157,15 @@ export function navigate(route, options = {}) {
   });
 }
 
+function syncThemeButton() {
+  const themeBtn = document.getElementById('topbar-theme-btn');
+  if (!themeBtn) return;
+  const light = document.documentElement.dataset.themeLight === '1';
+  themeBtn.title = light ? 'Switch to dark theme (L)' : 'Switch to light theme (L)';
+  themeBtn.setAttribute('aria-label', themeBtn.title);
+  themeBtn.onclick = toggleLightTheme;
+}
+
 export function buildSidebar() {
   const nav = document.getElementById('sidebar-nav');
   nav.innerHTML = getVisibleNavItems().map((item) => `
@@ -176,13 +185,7 @@ export function buildSidebar() {
 
   document.getElementById('cmd-trigger-label').innerHTML = `${icon('search', 13)}<span>Quick jump…</span>`;
   document.getElementById('cmd-palette-trigger').onclick = openCommandPalette;
-  const themeBtn = document.getElementById('topbar-theme-btn');
-  if (themeBtn) {
-    const light = document.documentElement.dataset.themeLight === '1';
-    themeBtn.title = light ? 'Switch to dark theme (L)' : 'Switch to light theme (L)';
-    themeBtn.setAttribute('aria-label', themeBtn.title);
-    themeBtn.onclick = toggleLightTheme;
-  }
+  syncThemeButton();
 
   document.querySelectorAll('#topbar-telemetry [data-nav]').forEach((el) => {
     el.onclick = () => navigate(el.dataset.nav);

@@ -998,7 +998,9 @@ public sealed class NexusBridge : IDisposable
         if (p?.ContainsKey("tournamentId") == true) existing.TournamentId = GetStringOrNull(p, "tournamentId");
         if (p?.ContainsKey("notes") == true) existing.Notes = GetString(p, "notes");
         _db.UpdateSession(existing);
-        return _db.GetSessionById(id);
+        var updated = _db.GetSessionById(id);
+        if (updated != null) _watcher.SyncActiveSession(updated);
+        return updated;
     }
 
     private object DeleteSession(string id)

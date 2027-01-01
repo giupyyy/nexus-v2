@@ -109,6 +109,19 @@ public sealed class ReplayWatcherService : IDisposable
         return _activeSession!;
     }
 
+    /// <summary>Keeps the running session in memory in sync when the user edits it.</summary>
+    public void SyncActiveSession(SessionRecord updated)
+    {
+        lock (_sync)
+        {
+            if (_activeSession == null || !string.Equals(_activeSession.Id, updated.Id, StringComparison.OrdinalIgnoreCase)) return;
+            _activeSession.Name = updated.Name;
+            _activeSession.Mode = updated.Mode;
+            _activeSession.TournamentId = updated.TournamentId;
+            _activeSession.Notes = updated.Notes;
+        }
+    }
+
     public SessionRecord? StopSession()
     {
         SessionRecord? stopped;

@@ -5,6 +5,7 @@ import { appState, saveCustomization } from '../app.js';
 import { PRESETS, FONT_PAIRINGS, PATTERNS, WIDGET_META, DEFAULT_CUSTOMIZATION, sanitizeCustomization, loadMyThemes, saveMyTheme, deleteMyTheme } from '../customization.js';
 
 let activeTab = 'appearance';
+let wallpapersCache = null;
 
 const rangePct = (value, min, max) => {
   const n = Number(value);
@@ -56,6 +57,12 @@ export async function renderCustomization(root, ctx) {
       <input class="cust-range" type="range" min="${min}" max="${max}" step="1" data-slider="${field}" value="${value}" style="--pct:${rangePct(value, min, max)}" />
       <div class="range-ends"><span>${min}${unit}</span><span>${max}${unit}</span></div>
     </div>`;
+
+  const wallpaperCardsHtml = (currentPath) => (wallpapersCache || []).map((w) => `
+    <button class="wallpaper-card ${currentPath && currentPath === w.path ? 'active' : ''}" type="button" data-wallpaper="${esc(w.path)}" title="${esc(w.name)}">
+      <img src="${esc(w.previewUrl)}" alt="" loading="lazy" />
+      <span>${esc(w.name)}</span>
+    </button>`).join('');
 
   const previewHtml = () => `
     <div class="np-app">
@@ -276,13 +283,14 @@ export async function renderCustomization(root, ctx) {
             <div class="card-sub">Your image is read-only — NEXUS never modifies or deletes it. A minimum 25% dim is enforced when an image is active so text stays legible.</div>
           </div>
           <div class="row-wrap">
+            <button class="btn btn-sm" id="cust-shuffle-wallpaper" type="button" title="Apply a random bundled wallpaper">${icon('refresh', 14)}<span>Shuffle</span></button>
             <button class="btn btn-sm" id="cust-pick-image" type="button">${icon('upload', 14)}<span>${c.backgroundImagePath ? 'Change Image' : 'Choose Image'}</span></button>
             ${c.backgroundImagePath ? `<button class="btn btn-sm btn-danger" id="cust-clear-image" type="button">${icon('trash', 14)}<span>Remove</span></button>` : ''}
           </div>
         </div>
         <div>
           <div class="field-label" style="margin-bottom:6px">Wallpaper Gallery</div>
-          <div class="wallpaper-grid" id="cust-wallpapers"><div class="field-hint">Loading wallpapers…</div></div>
+          <div class="wallpaper-grid" id="cust-wallpapers">${Array.isArray(wallpapersCache) ? wallpaperCardsHtml(c.backgroundImagePath) : '<div class="field-hint">Loading wallpapers…</div>'}</div>
         </div>
         ${c.backgroundImagePath
           ? `<div class="set-path mono" title="${esc(c.backgroundImagePath)}">${esc(c.backgroundImagePath)}</div>`
@@ -486,24 +494,31 @@ export async function renderCustomization(root, ctx) {
       </section>
     </div>`;
 
+  const loadWallpapers = async () => {
+    if (Array.isArray(wallpapersCache)) return wallpapersCache;
+    try {
+      const res = await invoke('wallpapers:list');
+      wallpapersCache = Array.isArray(res?.wallpapers) ? res.wallpapers : [];
+    } catch {
+      return [];
+    }
+    return wallpapersCache;
+  };
+
   const paintWallpapers = async () => {
     const holder = root.querySelector('#cust-wallpapers');
     if (!holder) return;
     try {
-      const res = await invoke('wallpapers:list');
-      const list = res?.wallpapers || [];
-      const currentPath = root.querySelector('#cust-wallpapers') ? current().backgroundImagePath : '';
-      if (list.length === 0) { holder.innerHTML = '<div class="field-hint">No bundled wallpapers found.</div>'; return; }
-      holder.innerHTML = list.map((w) => `
-        <button class="wallpaper-card ${currentPath && currentPath === w.path ? 'active' : ''}" type="button" data-wallpaper="${esc(w.path)}" title="${esc(w.name)}">
-          <img src="${esc(w.previewUrl)}" alt="" loading="lazy" />
-          <span>${esc(w.name)}</span>
-        </button>`).join('');
+      if (!Array.isArray(wallpapersCache)) {
+        const list = await loadWallpapers();
+        if (!holder.isConnected) return;
+        if (list.length === 0) { holder.innerHTML = '<div class="field-hint">No bundled wallpapers found.</div>'; return; }
+        holder.innerHTML = wallpaperCardsHtml(current().backgroundImagePath);
+      }
       holder.querySelectorAll('[data-wallpaper]').forEach((btn) => {
         btn.addEventListener('click', () => {
           commit((d) => {
             d.backgroundImagePath = btn.dataset.wallpaper;
-            d.backgroundImageUrl = 'https://nexus-media.local/bg';
             d.backgroundDim = Math.max(25, d.backgroundDim);
           });
           toast('Wallpaper applied.', 'ok');
@@ -565,6 +580,8 @@ export async function renderCustomization(root, ctx) {
 
   const render = () => {
     const c = current();
+    const keepScroll = root.dataset.custTab === activeTab ? root.scrollTop : 0;
+    root.dataset.custTab = activeTab;
     root.innerHTML = `
       <div class="stack-16">
         <div class="cust-toolbar">
@@ -584,6 +601,8 @@ export async function renderCustomization(root, ctx) {
         ${activeTab === 'layout' ? renderLayout(c) : ''}
         ${activeTab === 'data' ? renderData() : ''}
       </div>`;
+
+    root.scrollTop = keepScroll;
 
     root.querySelectorAll('[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => { activeTab = btn.dataset.tab; render(); });
@@ -621,7 +640,6 @@ export async function renderCustomization(root, ctx) {
           Object.assign(d, JSON.parse(JSON.stringify(theme.data)));
           d.preset = 'custom';
           d.backgroundImagePath = current().backgroundImagePath;
-          d.backgroundImageUrl = current().backgroundImageUrl;
         });
         toast(`Applied theme "${theme.name}".`, 'ok');
       });
@@ -736,12 +754,26 @@ export async function renderCustomization(root, ctx) {
       toast(e.target.checked ? 'Colors now follow your background image.' : 'Colors use your own theme again.', 'ok');
     });
 
+    root.querySelector('#cust-shuffle-wallpaper')?.addEventListener('click', async () => {
+      const list = await loadWallpapers();
+      const usable = list.filter((w) => w && w.path);
+      if (usable.length === 0) { toast('No bundled wallpapers found.', 'warn'); return; }
+      const cur = current().backgroundImagePath;
+      const others = usable.filter((w) => w.path !== cur);
+      const pool = others.length ? others : usable;
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      commit((d) => {
+        d.backgroundImagePath = pick.path;
+        d.backgroundDim = Math.max(25, d.backgroundDim);
+      });
+      toast(`${pick.name} wallpaper applied.`, 'ok');
+    });
+
     root.querySelector('#cust-pick-image')?.addEventListener('click', async () => {
       const p = await invoke('dialog:pickImage');
       if (p) {
         commit((d) => {
           d.backgroundImagePath = p;
-          d.backgroundImageUrl = 'https://nexus-media.local/bg';
           d.backgroundDim = Math.max(25, d.backgroundDim);
         });
         toast('Background image applied.', 'ok');

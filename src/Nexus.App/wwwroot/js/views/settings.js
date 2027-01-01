@@ -76,7 +76,7 @@ export async function renderSettings(root, ctx) {
   const queueProfileSave = () => {
     clearTimeout(profileTimer);
     setProfileStatus('Saving…', 'saving');
-    profileTimer = setTimeout(persistProfile, 500);
+    profileTimer = setTimeout(() => { profileTimer = null; persistProfile(); }, 500);
   };
 
   const persist = async (showToast = true) => {
@@ -255,7 +255,7 @@ export async function renderSettings(root, ctx) {
               ${toggleRow({ id: 'set-auto-update', title: 'Check for updates when NEXUS starts', desc: 'Open the update window when a new version is available', checked: s.autoUpdateCheck !== false })}
               <div class="set-update-row">
                 <div>
-                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.5.0')}</div>
+                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.6.0')}</div>
                   <div class="set-hint">Checks public GitHub releases only.</div>
                 </div>
                 <button class="btn btn-sm" id="btn-check-updates" type="button">${icon('refresh', 14)}<span>Check for Updates</span></button>
@@ -381,7 +381,10 @@ export async function renderSettings(root, ctx) {
   render();
 
   return () => {
-    clearTimeout(profileTimer);
-    if (profileTimer) persistProfile().catch(() => { });
+    if (profileTimer) {
+      clearTimeout(profileTimer);
+      profileTimer = null;
+      persistProfile().catch(() => { });
+    }
   };
 }

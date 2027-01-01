@@ -32,6 +32,67 @@ public sealed class CustomizationService
     };
 
     public const string BackgroundImageUrl = "https://nexus-media.local/bg";
+    private static readonly Regex WallpaperFilePattern = new("^[a-z0-9-]+\\.svg$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static string WallpapersDirectory =>
+        Path.Combine(AppContext.BaseDirectory, "wwwroot", "assets", "wallpapers");
+
+    /// <summary>
+    /// Cache-safe URL for one background image. A different path gives a different URL, so the
+    /// WebView always loads the newly chosen image instead of reusing the old one.
+    /// </summary>
+    public static string BackgroundImageUrlFor(string? path)
+    {
+        var clean = (path ?? string.Empty).Trim();
+        if (clean.Length == 0) return string.Empty;
+        uint hash = 5381;
+        foreach (var ch in clean) hash = unchecked((uint)((int)(hash * 33) ^ ch));
+        return $"{BackgroundImageUrl}?v={ToBase36(hash)}";
+    }
+
+    private static string ToBase36(uint value)
+    {
+        const string digits = "0123456789abcdefghijklmnopqrstuvwxyz";
+        if (value == 0) return "0";
+        var chars = new Stack<char>();
+        while (value > 0)
+        {
+            chars.Push(digits[(int)(value % 36)]);
+            value /= 36;
+        }
+        return new string(chars.ToArray());
+    }
+
+    /// <summary>
+    /// Turns a saved background value into a real image file path, or empty when unusable.
+    /// Bundled wallpapers are found again if the app folder moved after an update.
+    /// </summary>
+    public static string ResolveBackgroundImagePath(string? raw)
+    {
+        var path = (raw ?? string.Empty).Trim();
+        if (path.Length == 0) return string.Empty;
+
+        if (path.StartsWith("wallpaper:", StringComparison.OrdinalIgnoreCase))
+        {
+            var id = path["wallpaper:".Length..].Trim().ToLowerInvariant();
+            if (id.EndsWith(".svg", StringComparison.Ordinal)) id = id[..^4];
+            if (id.Length == 0 || !Regex.IsMatch(id, "^[a-z0-9-]+$")) return string.Empty;
+            var bundledById = Path.Combine(WallpapersDirectory, id + ".svg");
+            return File.Exists(bundledById) ? bundledById : string.Empty;
+        }
+
+        if (File.Exists(path) && ImageExtensions.Contains(Path.GetExtension(path)))
+            return path;
+
+        // Bundled gallery wallpaper saved with an older install folder.
+        var fileName = Path.GetFileName(path);
+        if (WallpaperFilePattern.IsMatch(fileName))
+        {
+            var bundled = Path.Combine(WallpapersDirectory, fileName);
+            if (File.Exists(bundled)) return bundled;
+        }
+        return string.Empty;
+    }
 
     private readonly DatabaseService _db;
     private readonly JsonSerializerOptions _jsonOpts = new()
@@ -118,13 +179,13 @@ public sealed class CustomizationService
 
     public bool HasValidBackgroundImage(CustomizationSettings settings) =>
         !string.IsNullOrWhiteSpace(settings.BackgroundImagePath) &&
-        File.Exists(settings.BackgroundImagePath) &&
-        ImageExtensions.Contains(Path.GetExtension(settings.BackgroundImagePath));
+        ResolveBackgroundImagePath(settings.BackgroundImagePath).Length > 0;
 
     public string? GetBackgroundImagePath()
     {
         var current = Load();
-        return HasValidBackgroundImage(current) ? current.BackgroundImagePath : null;
+        var resolved = ResolveBackgroundImagePath(current.BackgroundImagePath);
+        return resolved.Length > 0 ? resolved : null;
     }
 
     public CustomizationSettings Sanitize(CustomizationSettings input)
@@ -152,17 +213,15 @@ public sealed class CustomizationService
         result.BackgroundBlur = Math.Clamp(input.BackgroundBlur, 0, 24);
         result.AdaptiveBackground = input.AdaptiveBackground;
 
-        var bgPath = (input.BackgroundImagePath ?? string.Empty).Trim();
-        result.BackgroundImagePath = HasValidBackgroundImage(new CustomizationSettings { BackgroundImagePath = bgPath })
-            ? bgPath
-            : string.Empty;
+        var bgPath = ResolveBackgroundImagePath(input.BackgroundImagePath);
+        result.BackgroundImagePath = bgPath;
         result.BackgroundDim = Math.Clamp(input.BackgroundDim, 0, 90);
         if (!string.IsNullOrEmpty(result.BackgroundImagePath))
         {
             // Readability guard: never allow a nearly transparent background image.
             result.BackgroundDim = Math.Max(result.BackgroundDim, 25);
         }
-        result.BackgroundImageUrl = HasValidBackgroundImage(result) ? BackgroundImageUrl : string.Empty;
+        result.BackgroundImageUrl = BackgroundImageUrlFor(result.BackgroundImagePath);
 
         // Dashboard widgets: keep canonical set, apply user order/span/visibility.
         // Layouts saved before dashboard version 2 reset once to the multi-game defaults.
