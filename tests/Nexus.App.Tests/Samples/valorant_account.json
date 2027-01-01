@@ -1,0 +1,14 @@
+{
+  "status": 200,
+  "data": {
+    "puuid": "9f1b2c3d-1111-4222-8333-444455556666",
+    "region": "eu",
+    "account_level": 124,
+    "name": "TestPlayer",
+    "tag": "EUW",
+    "card": "small",
+    "title": "tester",
+    "platforms": ["pc"],
+    "updated_at": "2026-12-30T18:00:00Z"
+  }
+}

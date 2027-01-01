@@ -13,6 +13,7 @@ const PATHS = {
   stop: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>',
   pause: '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  minus: '<path d="M5 12h14"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>',
   refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>',
@@ -43,7 +44,21 @@ const PATHS = {
   expand: '<path d="M9 3H3v6"/><path d="M15 21h6v-6"/><path d="M3 3l7 7"/><path d="m21 21-7-7"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
-  rotate: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>'
+  rotate: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
+  target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/>',
+  radar: '<path d="M19.07 4.93A10 10 0 0 0 6.99 3.34"/><path d="M4 6h.01"/><path d="M2.29 9.62A10 10 0 1 0 21.31 8.35"/><path d="M16.24 7.76A6 6 0 1 0 8.23 16.67"/><path d="M12 18h.01"/><path d="M17.99 11.66A6 6 0 0 1 15.77 16.67"/><circle cx="12" cy="12" r="2"/><path d="m13.41 10.59 5.66-5.66"/>',
+  trendUp: '<path d="m3 17 6-6 4 4 8-8"/><path d="M15 7h6v6"/>',
+  trendDown: '<path d="m3 7 6 6 4-4 8 8"/><path d="M21 17h-6v-6"/>',
+  keyboard: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M9 15h6"/>',
+  flame: '<path d="M12 3c1 4 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 .3 1.5 1 2 2 2-.5-3 0-6 1-8z"/>',
+  zap: '<polygon points="13 2 4 14 11 14 10 22 20 10 13 10 13 2"/>',
+  share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/>',
+  discord: '<path d="M8.5 18C6.3 17.4 4.8 15.2 4.4 12.2 4 9.4 5.2 6.6 7.3 5c1.1-.8 2.6-1.1 4.7-1.1s3.6.3 4.7 1.1c2.1 1.6 3.3 4.4 2.9 7.2-.4 3-1.9 5.2-4.1 5.8"/><circle cx="9.4" cy="12.2" r="1.4" fill="currentColor" stroke="none"/><circle cx="14.6" cy="12.2" r="1.4" fill="currentColor" stroke="none"/>',
+  github: '<path d="M9 19c-4 1.2-4-2-5.5-2.5M15 21v-3.1c0-.9.3-1.6.8-2.1 2.7-.3 4.7-1.4 4.7-5.3 0-1-.3-2-1-2.7.1-.8.2-2-.3-3 0 0-1.2-.3-3.3 1.2a9.4 9.4 0 0 0-5 0C8.9 2.6 7.7 2.9 7.7 2.9c-.5 1-.4 2.2-.3 3-.7.7-1 1.7-1 2.7 0 3.9 2 5 4.7 5.3.4.4.7 1 .8 1.8V21"/>',
+  compare: '<circle cx="5" cy="6" r="2.6"/><circle cx="19" cy="18" r="2.6"/><path d="M7.6 6H15a3 3 0 0 1 3 3v2"/><path d="M16.4 18H9a3 3 0 0 1-3-3v-2"/>',
+  winMin: '<path d="M5 12h14"/>',
+  winMax: '<rect x="5.5" y="5.5" width="13" height="13" rx="1"/>',
+  winRestore: '<rect x="4.5" y="8.5" width="11" height="11" rx="1"/><path d="M8.5 8.5V6a1.5 1.5 0 0 1 1.5-1.5h8A1.5 1.5 0 0 1 19.5 6v8a1.5 1.5 0 0 1-1.5 1.5h-2.5"/>'
 };
 
 export function icon(name, size = 16, cls = '') {

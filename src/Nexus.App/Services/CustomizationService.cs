@@ -12,7 +12,7 @@ public sealed class CustomizationService
     private static readonly Regex HexColor = new("^#[0-9a-fA-F]{6}$", RegexOptions.Compiled);
     private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"
+        ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".svg"
     };
     private static readonly HashSet<string> Presets = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -21,6 +21,14 @@ public sealed class CustomizationService
     private static readonly HashSet<string> DensityValues = new(StringComparer.OrdinalIgnoreCase)
     {
         "compact", "comfortable", "spacious"
+    };
+    private static readonly HashSet<string> FontPairings = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "modern", "tactical", "technical"
+    };
+    private static readonly HashSet<string> BackgroundPatterns = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "aurora", "none", "grid", "dots", "diagonal"
     };
 
     public const string BackgroundImageUrl = "https://nexus-media.local/bg";
@@ -125,14 +133,24 @@ public sealed class CustomizationService
 
         result.Preset = Presets.Contains(input.Preset ?? "") ? input.Preset! : "custom";
         result.AccentColor = ValidHex(input.AccentColor, result.AccentColor);
+        result.Accent2Color = ValidHex(input.Accent2Color, result.Accent2Color);
         result.BackgroundColor = ValidHex(input.BackgroundColor, result.BackgroundColor);
         result.CardColor = ValidHex(input.CardColor, result.CardColor);
+        result.FontPairing = FontPairings.Contains(input.FontPairing ?? "") ? input.FontPairing!.ToLowerInvariant() : "modern";
+        result.BackgroundPattern = BackgroundPatterns.Contains(input.BackgroundPattern ?? "") ? input.BackgroundPattern!.ToLowerInvariant() : "aurora";
+        result.Glow = input.Glow;
         result.FontScale = Math.Round(Math.Clamp(input.FontScale, 0.85, 1.30), 2);
         result.Density = DensityValues.Contains(input.Density ?? "") ? input.Density!.ToLowerInvariant() : "comfortable";
         result.CornerRadius = Math.Clamp(input.CornerRadius, 0, 22);
         result.Transparency = Math.Clamp(input.Transparency, 0, 35);
         result.Animations = input.Animations;
+        result.AnimTransitions = input.AnimTransitions;
+        result.AnimHover = input.AnimHover;
+        result.AnimPulse = input.AnimPulse;
+        result.AnimBackground = input.AnimBackground;
+        result.PauseWhenUnfocused = input.PauseWhenUnfocused;
         result.BackgroundBlur = Math.Clamp(input.BackgroundBlur, 0, 24);
+        result.AdaptiveBackground = input.AdaptiveBackground;
 
         var bgPath = (input.BackgroundImagePath ?? string.Empty).Trim();
         result.BackgroundImagePath = HasValidBackgroundImage(new CustomizationSettings { BackgroundImagePath = bgPath })
@@ -146,47 +164,25 @@ public sealed class CustomizationService
         }
         result.BackgroundImageUrl = HasValidBackgroundImage(result) ? BackgroundImageUrl : string.Empty;
 
-        result.SidebarCollapsed = input.SidebarCollapsed;
-
-        // Sidebar order: canonical defaults first, then any valid extras, deduplicated.
-        var known = new HashSet<string>(CustomizationSettings.DefaultSidebarOrder, StringComparer.OrdinalIgnoreCase);
-        var ordered = new List<string>();
-        foreach (var id in input.SidebarOrder ?? new List<string>())
-        {
-            if (!string.IsNullOrWhiteSpace(id) && known.Contains(id) &&
-                !ordered.Contains(id, StringComparer.OrdinalIgnoreCase))
-            {
-                ordered.Add(id.ToLowerInvariant());
-            }
-        }
-        foreach (var id in CustomizationSettings.DefaultSidebarOrder)
-        {
-            if (!ordered.Contains(id, StringComparer.OrdinalIgnoreCase)) ordered.Add(id);
-        }
-        result.SidebarOrder = ordered;
-
-        // Settings can NEVER be hidden.
-        result.HiddenNav = (input.HiddenNav ?? new List<string>())
-            .Where(id => known.Contains(id ?? ""))
-            .Select(id => id!.ToLowerInvariant())
-            .Where(id => id != "settings")
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
         // Dashboard widgets: keep canonical set, apply user order/span/visibility.
-        var widgetMap = (input.DashboardWidgets ?? new List<WidgetLayout>())
-            .Where(w => w != null && !string.IsNullOrWhiteSpace(w.Id))
-            .GroupBy(w => w.Id, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        // Layouts saved before dashboard version 2 reset once to the multi-game defaults.
+        result.DashboardVersion = 2;
+        var useSavedLayout = input.DashboardVersion >= 2;
+        var widgetMap = useSavedLayout
+            ? (input.DashboardWidgets ?? new List<WidgetLayout>())
+                .Where(w => w != null && !string.IsNullOrWhiteSpace(w.Id))
+                .GroupBy(w => w.Id, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, WidgetLayout>(StringComparer.OrdinalIgnoreCase);
 
         result.DashboardWidgets = CustomizationSettings.DefaultWidgets
             .Select((w, idx) =>
             {
-                var user = widgetMap.GetValueOrDefault(w.Id);
+                var user = useSavedLayout ? widgetMap.GetValueOrDefault(w.Id) : null;
                 return new WidgetLayout
                 {
                     Id = w.Id,
-                    Visible = user?.Visible ?? true,
+                    Visible = user?.Visible ?? w.Visible,
                     Span = Math.Clamp(user?.Span ?? w.Span, 1, 2),
                     Order = user?.Order ?? idx
                 };
@@ -201,32 +197,27 @@ public sealed class CustomizationService
     {
         return new ProfileInfo
         {
-            DisplayName = Trim(input.DisplayName, 48),
-            Tagline = Trim(input.Tagline, 90),
-            Bio = Trim(input.Bio, 600),
-            DiscordUrl = CleanUrl(input.DiscordUrl) ?? ProfileInfo.CreateDefault().DiscordUrl,
-            GitHubUrl = CleanUrl(input.GitHubUrl) ?? ProfileInfo.CreateDefault().GitHubUrl,
-            Links = (input.Links ?? new List<ProfileLink>())
-                .Where(l => l != null)
-                .Take(12)
-                .Select(l => new ProfileLink
-                {
-                    Label = Trim(l.Label, 40),
-                    Url = CleanUrl(l.Url) ?? string.Empty
-                })
-                .Where(l => !string.IsNullOrEmpty(l.Label) && !string.IsNullOrEmpty(l.Url))
-                .ToList()
+            DisplayName = Trim(input.DisplayName, 32),
+            AvatarDataUrl = CleanAvatarDataUrl(input.AvatarDataUrl)
         };
     }
 
-    public static string? CleanUrl(string? raw)
+    private static string CleanAvatarDataUrl(string? raw)
     {
-        if (string.IsNullOrWhiteSpace(raw)) return null;
-        var value = raw.Trim();
-        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri)) return null;
-        if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return null;
-        if (string.IsNullOrWhiteSpace(uri.Host)) return null;
-        return uri.ToString();
+        var value = (raw ?? string.Empty).Trim();
+        if (value.Length == 0 || value.Length > 700_000) return string.Empty;
+        var comma = value.IndexOf(',');
+        if (comma < 0) return string.Empty;
+        var header = value[..comma].ToLowerInvariant();
+        if (header != "data:image/png;base64" && header != "data:image/jpeg;base64" && header != "data:image/webp;base64")
+            return string.Empty;
+        var payload = value[(comma + 1)..];
+        if (payload.Length == 0 || payload.Length % 4 != 0) return string.Empty;
+        foreach (var ch in payload)
+        {
+            if (!(char.IsLetterOrDigit(ch) || ch == '+' || ch == '/' || ch == '=')) return string.Empty;
+        }
+        return header + "," + payload;
     }
 
     private static string ValidHex(string? value, string fallback) =>

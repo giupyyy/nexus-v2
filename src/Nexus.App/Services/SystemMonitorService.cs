@@ -29,6 +29,11 @@ public sealed class SystemMonitorService : IDisposable
     private DateTime _prevSampleUtc = DateTime.UtcNow;
     private Timer? _timer;
     private bool _disposed;
+    private volatile bool _paused;
+    private DateTime _nexusTreeAt = DateTime.MinValue;
+    private List<int> _nexusWebViewPids = new();
+
+    public bool IsPaused => _paused;
 
     public event Action<SystemSnapshot>? SnapshotUpdated;
 
@@ -60,9 +65,58 @@ public sealed class SystemMonitorService : IDisposable
         lock (_lock) return _history.Count > 0 ? _history.Last() : Sample();
     }
 
+    /// <summary>Stops all sampling and releases performance counters while hidden in the tray or while a game runs.</summary>
+    public void Pause()
+    {
+        if (_disposed || _paused) return;
+        _paused = true;
+        try { _timer?.Dispose(); } catch { }
+        _timer = null;
+        DisposeCounters();
+    }
+
+    /// <summary>Restarts sampling after Pause(). Resets baselines so the first sample is real, then emits it.</summary>
+    public void Resume()
+    {
+        if (_disposed || !_paused) return;
+        _paused = false;
+        InitCounters();
+        (_prevNetRecv, _prevNetSent) = ReadTotalNetworkBytes();
+        if (GetSystemTimes(out var idle, out var kernel, out var user))
+        {
+            _prevCpuIdle = idle;
+            _prevCpuTotal = kernel + user;
+        }
+        _prevSampleUtc = DateTime.UtcNow;
+        try
+        {
+            var first = Sample();
+            lock (_lock)
+            {
+                _history.Enqueue(first);
+                while (_history.Count > HistoryCapacity) _history.Dequeue();
+            }
+            SnapshotUpdated?.Invoke(first);
+        }
+        catch { }
+        _timer = new Timer(_ => OnTick(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+    }
+
+    private void DisposeCounters()
+    {
+        try { _cpuCounter?.Dispose(); } catch { }
+        _cpuCounter = null;
+        try { _diskReadCounter?.Dispose(); } catch { }
+        try { _diskWriteCounter?.Dispose(); } catch { }
+        _diskReadCounter = null;
+        _diskWriteCounter = null;
+        foreach (var pc in _gpuCounters) { try { pc.Dispose(); } catch { } }
+        _gpuCounters.Clear();
+    }
+
     private void OnTick()
     {
-        if (_disposed) return;
+        if (_disposed || _paused) return;
         try
         {
             var snap = Sample();
@@ -172,6 +226,28 @@ public sealed class SystemMonitorService : IDisposable
         _prevNetRecv = recv;
         _prevNetSent = sent;
 
+        // NEXUS's own memory: main process plus its WebView2 child processes.
+        long nexusOwnWs = 0, nexusPrivate = 0, nexusWebView = 0;
+        try
+        {
+            using var self = Process.GetCurrentProcess();
+            self.Refresh();
+            nexusOwnWs = self.WorkingSet64;
+            nexusPrivate = self.PrivateMemorySize64;
+        }
+        catch { }
+        RefreshNexusWebViewTree();
+        foreach (var pid in _nexusWebViewPids)
+        {
+            try
+            {
+                using var p = Process.GetProcessById(pid);
+                p.Refresh();
+                nexusWebView += p.WorkingSet64;
+            }
+            catch { }
+        }
+
         double? diskRead = null;
         double? diskWrite = null;
         try
@@ -197,8 +273,58 @@ public sealed class SystemMonitorService : IDisposable
             DiskWriteKbps = diskWrite,
             UptimeSeconds = Environment.TickCount64 / 1000,
             Drives = ReadDrives(),
-            Hardware = _hardware
+            Hardware = _hardware,
+            NexusWorkingSetBytes = nexusOwnWs,
+            NexusPrivateBytes = nexusPrivate,
+            NexusWebViewBytes = nexusWebView,
+            NexusWebViewProcessCount = _nexusWebViewPids.Count,
+            NexusTotalBytes = nexusOwnWs + nexusWebView
         };
+    }
+
+    /// <summary>Finds WebView2 processes that descend from the current NEXUS process. The process tree is cached for 15 seconds.</summary>
+    private void RefreshNexusWebViewTree()
+    {
+        if ((DateTime.UtcNow - _nexusTreeAt).TotalSeconds < 15) return;
+        _nexusTreeAt = DateTime.UtcNow;
+        try
+        {
+            var links = new List<(int Pid, int Parent, string Name)>();
+            using var searcher = new ManagementObjectSearcher(
+                "SELECT ProcessId, ParentProcessId, Name FROM Win32_Process WHERE Name='msedgewebview2.exe' OR Name='NEXUS.exe'");
+            foreach (var obj in searcher.Get())
+            {
+                try
+                {
+                    var pid = Convert.ToInt32(obj["ProcessId"]);
+                    var ppid = Convert.ToInt32(obj["ParentProcessId"]);
+                    var name = obj["Name"]?.ToString() ?? string.Empty;
+                    links.Add((pid, ppid, name));
+                }
+                catch { }
+            }
+            var children = new List<int>();
+            var seen = new HashSet<int> { Environment.ProcessId };
+            var queue = new Queue<int>();
+            queue.Enqueue(Environment.ProcessId);
+            while (queue.Count > 0)
+            {
+                var parent = queue.Dequeue();
+                foreach (var l in links)
+                {
+                    if (l.Parent != parent || seen.Contains(l.Pid)) continue;
+                    seen.Add(l.Pid);
+                    queue.Enqueue(l.Pid);
+                    if (l.Name.Equals("msedgewebview2.exe", StringComparison.OrdinalIgnoreCase))
+                        children.Add(l.Pid);
+                }
+            }
+            _nexusWebViewPids = children;
+        }
+        catch
+        {
+            // Keep the previous cache if WMI is unavailable.
+        }
     }
 
     private static (long Total, long Used, double Pct) ReadMemoryStatus()
@@ -348,11 +474,8 @@ public sealed class SystemMonitorService : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        _timer?.Dispose();
-        _cpuCounter?.Dispose();
-        _diskReadCounter?.Dispose();
-        _diskWriteCounter?.Dispose();
-        foreach (var pc in _gpuCounters) pc.Dispose();
-        _gpuCounters.Clear();
+        try { _timer?.Dispose(); } catch { }
+        _timer = null;
+        DisposeCounters();
     }
 }

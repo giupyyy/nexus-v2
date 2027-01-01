@@ -10,24 +10,29 @@ public sealed class AppSettings
     public bool ClipsEnabled { get; set; }
     public int ClipAutoMatchWindowMinutes { get; set; } = 15;
     public bool MinimizeToTray { get; set; }
+    public bool CloseToTray { get; set; } = true;
+    // Last normal window position and size (0 = use the default centered 1440x900 window).
+    public double WindowLeft { get; set; }
+    public double WindowTop { get; set; }
+    public double WindowWidth { get; set; }
+    public double WindowHeight { get; set; }
+    public bool WindowMaximized { get; set; }
+    // Show the themed "Minimize to tray / Quit NEXUS" dialog when the window is closed.
+    public bool ClosePromptEnabled { get; set; } = true;
+    public bool StartWithWindows { get; set; }
+    public bool NotifyOnMatchSaved { get; set; } = true;
     public bool ConfirmStopSession { get; set; } = true;
     public string DefaultGameMode { get; set; } = "Ranked Solo";
-}
-
-public sealed class ProfileLink
-{
-    public string Label { get; set; } = string.Empty;
-    public string Url { get; set; } = string.Empty;
+    // True after the first-run tour has been completed or dismissed once.
+    public bool TourCompleted { get; set; }
 }
 
 public sealed class ProfileInfo
 {
+    // Simple profile: a name and a picture. Older saved profiles still load because unknown JSON fields are ignored.
     public string DisplayName { get; set; } = string.Empty;
-    public string Tagline { get; set; } = string.Empty;
-    public string Bio { get; set; } = string.Empty;
-    public string DiscordUrl { get; set; } = "https://discord.gg/y7Up9gkAuK";
-    public string GitHubUrl { get; set; } = "https://github.com/giupyyy";
-    public List<ProfileLink> Links { get; set; } = new();
+    // Small embedded picture (data URL). Keeps the profile portable and safe for exports.
+    public string AvatarDataUrl { get; set; } = string.Empty;
 
     public static ProfileInfo CreateDefault() => new();
 }
@@ -44,36 +49,46 @@ public sealed class CustomizationSettings
 {
     public string Preset { get; set; } = "obsidian";
     public string AccentColor { get; set; } = "#C8F135";
+    public string Accent2Color { get; set; } = "#22D3EE";
     public string BackgroundColor { get; set; } = "#090B0E";
     public string CardColor { get; set; } = "#12171F";
+    public string FontPairing { get; set; } = "modern"; // modern | tactical | technical
+    public string BackgroundPattern { get; set; } = "aurora"; // aurora | none | grid | dots | diagonal
+    public bool Glow { get; set; }
     public double FontScale { get; set; } = 1.0;
     public string Density { get; set; } = "comfortable"; // compact | comfortable | spacious
     public int CornerRadius { get; set; } = 11;
     public int Transparency { get; set; } = 0; // 0..35 percent card translucency
     public bool Animations { get; set; } = true;
+    // Per-effect animation toggles. All default on; master Animations still disables everything.
+    public bool AnimTransitions { get; set; } = true;
+    public bool AnimHover { get; set; } = true;
+    public bool AnimPulse { get; set; } = true;
+    public bool AnimBackground { get; set; } = true;
+    public bool PauseWhenUnfocused { get; set; } = true;
+    // Version 2 = multi-game dashboard defaults. Older layouts reset once to the new defaults.
+    public int DashboardVersion { get; set; } = 2;
     public string BackgroundImagePath { get; set; } = string.Empty;
     public int BackgroundDim { get; set; } = 55; // 0..90 percent
     public int BackgroundBlur { get; set; } = 0; // 0..24 px
-    public bool SidebarCollapsed { get; set; }
-    public List<string> SidebarOrder { get; set; } = new();
-    public List<string> HiddenNav { get; set; } = new();
+    public bool AdaptiveBackground { get; set; } = true; // accent + surface colors follow the background image
     public List<WidgetLayout> DashboardWidgets { get; set; } = new();
     [JsonIgnore]
     public string BackgroundImageUrl { get; set; } = string.Empty;
 
-    public static readonly string[] DefaultSidebarOrder =
+    // Default dashboard: multi-game tracker first. Fortnite archive widgets stay available
+    // in Customization but are hidden by default.
+    public static readonly (string Id, int Span, bool Visible)[] DefaultWidgets =
     {
-        "dashboard", "sessions", "tournaments", "matches", "customization", "monitor", "clips", "info", "settings"
-    };
-
-    public static readonly (string Id, int Span)[] DefaultWidgets =
-    {
-        ("hero", 2),
-        ("telemetry", 1),
-        ("tournaments", 1),
-        ("recentMatches", 2),
-        ("recentSessions", 1),
-        ("recentClips", 1)
+        ("hero", 2, true),
+        ("games", 2, true),
+        ("recentMatches", 2, true),
+        ("telemetry", 1, true),
+        ("trackingStatus", 1, true),
+        ("recentSessions", 1, false),
+        ("tournaments", 1, false),
+        ("insights", 2, false),
+        ("recentClips", 1, false)
     };
 
     public static CustomizationSettings CreateDefault()
@@ -82,8 +97,12 @@ public sealed class CustomizationSettings
         {
             Preset = "obsidian",
             AccentColor = "#C8F135",
+            Accent2Color = "#22D3EE",
             BackgroundColor = "#090B0E",
             CardColor = "#12171F",
+            FontPairing = "modern",
+            BackgroundPattern = "aurora",
+            Glow = false,
             FontScale = 1.0,
             Density = "comfortable",
             CornerRadius = 11,
@@ -92,14 +111,12 @@ public sealed class CustomizationSettings
             BackgroundImagePath = string.Empty,
             BackgroundDim = 55,
             BackgroundBlur = 0,
-            SidebarCollapsed = false,
-            SidebarOrder = DefaultSidebarOrder.ToList(),
-            HiddenNav = new List<string>(),
+            AdaptiveBackground = true,
             DashboardWidgets = DefaultWidgets.Select((w, i) => new WidgetLayout
             {
                 Id = w.Id,
                 Span = w.Span,
-                Visible = true,
+                Visible = w.Visible,
                 Order = i
             }).ToList()
         };
@@ -133,6 +150,8 @@ public sealed class SessionRecord
     public string Status { get; set; } = "active"; // active | completed
     public string ArchivePath { get; set; } = string.Empty;
     public string Notes { get; set; } = string.Empty;
+    public string Game { get; set; } = string.Empty;
+    public string Source { get; set; } = "manual"; // manual | auto
     public int MatchCount { get; set; }
     public int TotalElims { get; set; }
     public int Wins { get; set; }
@@ -161,6 +180,7 @@ public sealed class MatchRecord
     public string Mode { get; set; } = string.Empty;
     public int? Placement { get; set; }
     public int? Eliminations { get; set; }
+    public int? Deaths { get; set; }
     public int? Assists { get; set; }
     public int? DamageDealt { get; set; }
     public int? DamageTaken { get; set; }
@@ -263,6 +283,12 @@ public sealed class SystemSnapshot
     public long UptimeSeconds { get; set; }
     public List<DiskDriveSnapshot> Drives { get; set; } = new();
     public SystemHardwareInfo Hardware { get; set; } = new();
+    // NEXUS's own memory use (main process + its WebView2 child processes).
+    public long NexusWorkingSetBytes { get; set; }
+    public long NexusPrivateBytes { get; set; }
+    public long NexusWebViewBytes { get; set; }
+    public int NexusWebViewProcessCount { get; set; }
+    public long NexusTotalBytes { get; set; }
 }
 
 public sealed class CandidateReplayFile
@@ -305,5 +331,6 @@ public sealed class DashboardSummary
     public TournamentRecord? ActiveTournament { get; set; }
     public bool ClipsEnabled { get; set; }
     public bool DemosFolderFound { get; set; }
-    public bool RewindFolderFound { get; set; }
+    public bool ClipsFolderFound { get; set; }
+    public TrackingOverview? Tracking { get; set; }
 }

@@ -1,0 +1,47 @@
+{
+  "activePlayer": {
+    "summonerName": "TestPlayer",
+    "level": 14,
+    "currentGold": 1250.5,
+    "championStats": { "maxHealth": 2150, "attackDamage": 120 }
+  },
+  "allPlayers": [
+    {
+      "championName": "Annie",
+      "isBot": false,
+      "isDead": false,
+      "items": [],
+      "level": 14,
+      "position": "MIDDLE",
+      "rawChampionName": "game_character_displayname_Annie",
+      "summonerName": "TestPlayer",
+      "summonerSpells": {},
+      "team": "ORDER",
+      "scores": { "assists": 7, "creepScore": 182, "deaths": 4, "kills": 9, "wardScore": 12.5 }
+    },
+    {
+      "championName": "Garen",
+      "isBot": false,
+      "isDead": false,
+      "items": [],
+      "level": 13,
+      "position": "TOP",
+      "summonerName": "EnemyTop",
+      "team": "CHAOS",
+      "scores": { "assists": 2, "creepScore": 160, "deaths": 6, "kills": 3, "wardScore": 4 }
+    }
+  ],
+  "events": {
+    "Events": [
+      { "EventID": 0, "EventName": "GameStart", "EventTime": 0 },
+      { "EventID": 34, "EventName": "GameEnd", "EventTime": 1890.4, "Result": "Win" }
+    ]
+  },
+  "gameData": {
+    "gameMode": "CLASSIC",
+    "gameTime": 1890.4,
+    "mapName": "Map11",
+    "mapNumber": 11,
+    "mapTerrain": "Default"
+  }
+}

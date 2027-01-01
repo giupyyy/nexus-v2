@@ -2,6 +2,7 @@
 bin/
 obj/
 publish/
+dist/
 *.zip
 *.user
 *.suo
@@ -21,3 +22,6 @@ publish/
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# Local agent workspace
+.freebuff/

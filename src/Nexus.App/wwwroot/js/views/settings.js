@@ -1,11 +1,82 @@
 import { invoke } from '../bridge.js';
 import { icon } from '../icons.js';
 import { esc, toast } from '../ui.js';
+import { shrinkImage } from '../share.js';
 
 export async function renderSettings(root, ctx) {
-  const cfg = await invoke('settings:get');
+  const [cfg, profileLoaded] = await Promise.all([
+    invoke('settings:get'),
+    invoke('profile:get').catch(() => null)
+  ]);
   const s = JSON.parse(JSON.stringify(cfg.settings));
   let clipFolders = (s.clipFolders || []).slice();
+  let profile = {
+    displayName: profileLoaded?.displayName || '',
+    avatarDataUrl: profileLoaded?.avatarDataUrl || ''
+  };
+  let dirty = false;
+  let lastSavedAt = null;
+  let profileTimer = null;
+  let profileSaving = false;
+  let profileQueued = false;
+
+  const paintStatus = () => {
+    const el = root.querySelector('#set-status');
+    if (!el) return;
+    if (dirty) {
+      el.dataset.state = 'dirty';
+      el.innerHTML = `<span class="status-dot"></span><span>Unsaved changes</span>`;
+    } else {
+      el.dataset.state = 'ok';
+      el.innerHTML = `<span class="status-dot"></span><span>${lastSavedAt ? `Saved · ${esc(lastSavedAt)}` : 'All changes saved'}</span>`;
+    }
+  };
+
+  const setProfileStatus = (text, state = 'ok') => {
+    const el = root.querySelector('#set-profile-status');
+    if (!el) return;
+    el.dataset.state = state;
+    el.textContent = text;
+  };
+
+  const paintAvatar = () => {
+    const el = root.querySelector('#set-avatar');
+    if (el) {
+      el.innerHTML = profile.avatarDataUrl
+        ? `<img src="${esc(profile.avatarDataUrl)}" alt="Profile picture" />`
+        : icon('user', 22);
+    }
+    const rm = root.querySelector('#set-avatar-remove');
+    if (rm) rm.disabled = !profile.avatarDataUrl;
+  };
+
+  const persistProfile = async () => {
+    if (profileSaving) { profileQueued = true; return; }
+    profileSaving = true;
+    setProfileStatus('Saving…', 'saving');
+    try {
+      const saved = await invoke('profile:save', profile);
+      profile = {
+        displayName: saved?.displayName || '',
+        avatarDataUrl: saved?.avatarDataUrl || ''
+      };
+      ctx.appState.profile = saved;
+      setProfileStatus(`Saved · ${new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`, 'ok');
+    } catch (err) {
+      setProfileStatus(`Save failed: ${err.message}`, 'error');
+    }
+    profileSaving = false;
+    if (profileQueued) {
+      profileQueued = false;
+      persistProfile();
+    }
+  };
+
+  const queueProfileSave = () => {
+    clearTimeout(profileTimer);
+    setProfileStatus('Saving…', 'saving');
+    profileTimer = setTimeout(persistProfile, 500);
+  };
 
   const persist = async (showToast = true) => {
     const payload = {
@@ -15,163 +86,248 @@ export async function renderSettings(root, ctx) {
       defaultGameMode: root.querySelector('#set-mode')?.value ?? s.defaultGameMode,
       clipAutoMatchWindowMinutes: Number(root.querySelector('#set-window')?.value) || 15,
       minimizeToTray: root.querySelector('#set-tray')?.checked ?? false,
+      closeToTray: root.querySelector('#set-close-tray')?.checked ?? true,
+      closePromptEnabled: root.querySelector('#set-close-prompt')?.checked ?? true,
+      startWithWindows: root.querySelector('#set-startup')?.checked ?? false,
+      notifyOnMatchSaved: root.querySelector('#set-notify')?.checked ?? true,
       confirmStopSession: root.querySelector('#set-confirm')?.checked ?? true,
-      clipsEnabled: root.querySelector('#set-clips-enabled')?.checked ?? false,
+      clipsEnabled: true,
       clipFolders
     };
     const res = await invoke('settings:save', payload);
-    s.clipsEnabled = Boolean(res.settings?.clipsEnabled);
+    s.clipsEnabled = true;
     ctx.appState.clipsEnabled = Boolean(res.clipsEnabled);
+    dirty = false;
+    lastSavedAt = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
     if (showToast) toast('Settings saved.', 'ok');
     await ctx.refreshShellStatus();
     return res;
   };
 
+  const toggleRow = ({ id, title, desc = '', checked }) => `
+    <label class="set-row set-row-toggle">
+      <span class="set-row-text">
+        <span class="set-row-title">${esc(title)}</span>
+        ${desc ? `<span class="set-row-desc">${esc(desc)}</span>` : ''}
+      </span>
+      <span class="switch"><input type="checkbox" id="${id}" ${checked ? 'checked' : ''} /><span class="switch-track"></span></span>
+    </label>`;
+
   const render = () => {
     root.innerHTML = `
-      <div class="stack-16" style="max-width:900px">
-        <!-- Replay Safety & Paths -->
-        <section class="card stack-12">
-          <div class="card-header" style="margin-bottom:4px">
-            <div>
-              <div class="card-title">${icon('shield', 15)}<span>Fortnite Replays &amp; Archive</span></div>
-              <div class="card-sub">Original .replay files are opened read-only and never modified, moved or deleted.</div>
-            </div>
-            <span class="badge badge-ok">${cfg.demosFolderExists ? 'Demos folder found' : 'Demos folder missing'}</span>
+      <div class="stack-12 settings-page">
+        <div class="set-topbar">
+          <div class="set-topbar-text">
+            <strong>Settings</strong>
+            <span>Preferences for NEXUS on this PC.</span>
           </div>
-          <div class="field">
-            <label class="field-label">Fortnite Demos Folder (Source, Read-Only)</label>
-            <div class="input-group">
-              <input class="input mono" id="set-demos" value="${esc(s.replaySourceFolder)}" />
-              <button class="btn btn-sm" id="pick-demos" type="button">Browse</button>
-            </div>
+          <div class="row" style="gap:10px">
+            <span class="save-status" id="set-status" data-state="ok"></span>
+            <button class="btn btn-primary btn-sm" id="save-settings" type="button">${icon('check', 14)}<span>Save Settings</span></button>
           </div>
-          <div class="field">
-            <label class="field-label">NEXUS Session Archive Folder (Destination Copies)</label>
-            <div class="input-group">
-              <input class="input mono" id="set-archive" value="${esc(s.archiveFolder)}" />
-              <button class="btn btn-sm" id="pick-archive" type="button">Browse</button>
+        </div>
+
+        <section class="card settings-profile set-profile-card">
+          <div class="sp-avatar-wrap">
+            <div class="sp-avatar" id="set-avatar">${icon('user', 22)}</div>
+            <div class="sp-avatar-actions">
+              <button class="btn btn-xs" id="set-avatar-pick" type="button">${icon('upload', 12)}<span>Picture</span></button>
+              <button class="btn btn-xs btn-ghost" id="set-avatar-remove" type="button">Remove</button>
             </div>
           </div>
-          <div class="form-grid-2">
-            <div class="field">
-              <label class="field-label">Default Session Mode</label>
-              <select class="select" id="set-mode">
-                ${['Ranked Solo', 'Ranked Duo', 'Tournament Solo', 'Tournament Duo', 'Tournament Trio', 'Reload', 'Scrims', 'Creative / 1v1']
-                  .map((m) => `<option ${s.defaultGameMode === m ? 'selected' : ''}>${m}</option>`).join('')}
-              </select>
+          <div class="sp-fields">
+            <label class="field-label" for="set-profile-name">Your name</label>
+            <div class="sp-name-row">
+              <input class="input sp-name" id="set-profile-name" maxlength="32" autocomplete="off" spellcheck="false" placeholder="Enter your name" value="${esc(profile.displayName)}" />
+              <span class="save-status" id="set-profile-status" data-state="ok">Saved automatically</span>
             </div>
-            <div class="field">
-              <label class="field-label">Session Preferences</label>
-              <div class="stack-8">
-                <label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" id="set-confirm" ${s.confirmStopSession ? 'checked' : ''} /><span>Confirm before stopping an active session</span></label>
-                <label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" id="set-tray" ${s.minimizeToTray ? 'checked' : ''} /><span>Minimize to system tray</span></label>
+          </div>
+        </section>
+
+        <div class="settings-cols">
+          <div class="stack-12">
+            <section class="card set-card">
+              <div class="set-card-head">
+                <div class="set-card-title">${icon('settings', 15)}<span>General</span></div>
               </div>
-            </div>
-          </div>
-        </section>
+              <div class="set-rows">
+                ${toggleRow({ id: 'set-confirm', title: 'Confirm before stopping a session', checked: s.confirmStopSession !== false })}
+                ${toggleRow({ id: 'set-notify', title: 'Notify when a match is saved', checked: s.notifyOnMatchSaved !== false })}
+                ${toggleRow({ id: 'set-tray', title: 'Minimize button sends NEXUS to the tray', checked: s.minimizeToTray })}
+                ${toggleRow({ id: 'set-close-prompt', title: 'Ask before closing', desc: 'Minimize to tray or quit NEXUS', checked: s.closePromptEnabled !== false })}
+                ${toggleRow({ id: 'set-close-tray', title: 'Close button minimizes to tray when not asking', checked: s.closeToTray !== false })}
+                ${toggleRow({ id: 'set-startup', title: 'Start with Windows', checked: s.startWithWindows })}
+              </div>
+            </section>
 
-        <!-- Optional Clips (strictly opt-in) -->
-        <section class="card stack-12">
-          <div class="card-header" style="margin-bottom:4px">
-            <div>
-              <div class="card-title">${icon('clips', 15)}<span>Clips (Optional, Off by Default)</span></div>
-              <div class="card-sub">Nothing is scanned until you choose a clips folder and turn this on. Clip files are indexed read-only — NEXUS never modifies or deletes them.</div>
-            </div>
-            <label class="switch" title="Enable clips">
-              <input type="checkbox" id="set-clips-enabled" ${s.clipsEnabled ? 'checked' : ''} />
-              <span class="switch-track"></span>
-            </label>
-          </div>
-
-          <div class="stack-8" id="clip-folders-list">
-            ${clipFolders.length === 0
-              ? `<div style="color:var(--text-muted);font-size:12px">No clips folder chosen. Choose a folder to enable the Clips view.</div>`
-              : clipFolders.map((f, idx) => `
-                <div class="inline-list-row">
-                  <span class="mono" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(f)}</span>
-                  <button class="icon-btn rm-clip-folder" data-i="${idx}" type="button" title="Remove folder">${icon('trash', 14)}</button>
+            <section class="card set-card">
+              <div class="set-card-head">
+                <div class="set-card-title">${icon('sessions', 15)}<span>Fortnite Replay Archive</span></div>
+                <span class="badge ${cfg.demosFolderExists ? 'badge-ok' : 'badge-warn'}">${cfg.demosFolderExists ? 'Demos folder found' : 'Demos folder missing'}</span>
+              </div>
+              <div class="set-field-row">
+                <label class="set-field-label" for="set-demos">Demos folder (read-only)</label>
+                <div class="input-group">
+                  <input class="input mono" id="set-demos" value="${esc(s.replaySourceFolder)}" spellcheck="false" />
+                  <button class="btn btn-sm" id="pick-demos" type="button">Browse</button>
                 </div>
-              `).join('')}
-          </div>
-          <div class="row-wrap">
-            <button class="btn btn-sm" id="add-clip-folder" type="button">${icon('plus', 14)}<span>Choose Clips Folder</span></button>
-            ${s.clipsEnabled ? `<span class="badge badge-ok">Clips enabled · ${clipFolders.length} folder(s)</span>` : `<span class="badge">Clips hidden from sidebar &amp; dashboard</span>`}
-          </div>
-          ${s.clipsEnabled ? `
-            <div class="field" style="margin-top:4px">
-              <label class="field-label">Auto-Match Clip Window (minutes)</label>
-              <input class="input mono" type="number" min="1" max="180" id="set-window" value="${s.clipAutoMatchWindowMinutes ?? 15}" style="max-width:180px" />
-            </div>` : ''}
-        </section>
+              </div>
+              <div class="set-field-row">
+                <label class="set-field-label" for="set-archive">Archive folder</label>
+                <div class="input-group">
+                  <input class="input mono" id="set-archive" value="${esc(s.archiveFolder)}" spellcheck="false" />
+                  <button class="btn btn-sm" id="pick-archive" type="button">Browse</button>
+                </div>
+              </div>
+              <div class="form-grid-2">
+                <div class="field">
+                  <label class="field-label" for="set-mode">Default session mode</label>
+                  <select class="select" id="set-mode">
+                    ${['Ranked Solo', 'Ranked Duo', 'Tournament Solo', 'Tournament Duo', 'Tournament Trio', 'Reload', 'Scrims', 'Creative / 1v1']
+                      .map((m) => `<option ${s.defaultGameMode === m ? 'selected' : ''}>${m}</option>`).join('')}
+                  </select>
+                </div>
+              </div>
+              <div class="set-note">${icon('shield', 13)}<span>Original replays stay untouched. NEXUS only reads them and copies finished replays to the archive folder.</span></div>
+            </section>
 
-        <!-- Personalization shortcuts -->
-        <section class="card stack-12">
-          <div class="card-header" style="margin-bottom:4px">
-            <div>
-              <div class="card-title">${icon('palette', 15)}<span>Personalization &amp; Profile</span></div>
-              <div class="card-sub">Themes, colors, dashboard widgets, sidebar layout, and your editable Info profile.</div>
-            </div>
+            <section class="card set-card">
+              <div class="set-card-head">
+                <div class="set-card-title">${icon('clips', 15)}<span>Clips</span></div>
+                ${clipFolders.length > 0 ? `<span class="badge badge-ok">${clipFolders.length} folder(s)</span>` : ''}
+              </div>
+              <div class="set-note">${icon('shield', 13)}<span>Read-only clip indexing. Choose a folder to scan your clips; files are never moved or changed.</span></div>
+              <div class="stack-8" id="clip-folders-list">
+                ${clipFolders.length === 0
+                  ? `<div class="mini-empty">${icon('folder', 15)}<span>No clips folder chosen.</span></div>`
+                  : clipFolders.map((f, idx) => `
+                    <div class="inline-list-row">
+                      <span class="mono" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(f)}</span>
+                      <button class="icon-btn rm-clip-folder" data-i="${idx}" type="button" title="Remove folder">${icon('trash', 14)}</button>
+                    </div>
+                  `).join('')}
+              </div>
+              <div class="row-wrap">
+                <button class="btn btn-sm" id="add-clip-folder" type="button">${icon('plus', 14)}<span>Choose Clips Folder</span></button>
+              </div>
+              <div class="field">
+                <label class="field-label" for="set-window">Auto-match clip window (minutes)</label>
+                <input class="input mono" type="number" min="1" max="180" id="set-window" value="${s.clipAutoMatchWindowMinutes ?? 15}" style="max-width:180px" />
+              </div>
+            </section>
           </div>
-          <div class="row-wrap">
-            <button class="btn btn-sm btn-primary" id="btn-customize" type="button">${icon('palette', 14)}<span>Open Customization Studio</span></button>
-            <button class="btn btn-sm" id="btn-info" type="button">${icon('user', 14)}<span>Edit Info &amp; Profile</span></button>
-          </div>
-        </section>
 
-        <!-- Data & Backups -->
-        <section class="card stack-12">
-          <div class="card-header" style="margin-bottom:4px">
-            <div class="card-title">${icon('hardDrive', 15)}<span>Local Database &amp; Backups</span></div>
-          </div>
-          <div class="mono" style="font-size:11.5px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(cfg.databasePath)}</div>
-          <div class="row-wrap">
-            <button class="btn btn-sm" id="btn-backup" type="button">${icon('download', 14)}<span>Backup Database (.db)</span></button>
-            <button class="btn btn-sm" id="btn-copy-data" type="button">${icon('copy', 14)}<span>Copy Data Path</span></button>
-          </div>
-        </section>
+          <div class="stack-12">
+            <section class="card set-card">
+              <div class="set-card-head">
+                <div class="set-card-title">${icon('palette', 15)}<span>Appearance</span></div>
+              </div>
+              <div class="set-note">Themes, colors, wallpapers, dashboard widgets and animation effects.</div>
+              <div class="row-wrap">
+                <button class="btn btn-sm btn-primary" id="btn-customize" type="button">${icon('palette', 14)}<span>Open Customization</span></button>
+                <button class="btn btn-sm" id="btn-theme-quick" type="button">${icon('eye', 14)}<span>Light / Dark</span></button>
+              </div>
+            </section>
 
-        <div class="row" style="justify-content:flex-end">
-          <button class="btn btn-primary" id="save-settings" type="button">${icon('check', 15)}<span>Save Settings</span></button>
+            <section class="card set-card">
+              <div class="set-card-head">
+                <div class="set-card-title">${icon('hardDrive', 15)}<span>Data &amp; Backups</span></div>
+              </div>
+              <div class="set-path mono" title="${esc(cfg.databasePath)}">${esc(cfg.databasePath)}</div>
+              <div class="set-note">Automatic backups (7 kept), import/export, undo delete and repair.</div>
+              <div class="row-wrap">
+                <button class="btn btn-sm" id="btn-backup" type="button">${icon('download', 14)}<span>Backup Database</span></button>
+                <button class="btn btn-sm" id="btn-copy-data" type="button">${icon('copy', 14)}<span>Copy Path</span></button>
+                <button class="btn btn-sm" id="btn-data-repair" type="button">${icon('shield', 14)}<span>Backups &amp; Repair</span></button>
+              </div>
+            </section>
+
+            <section class="card set-card">
+              <div class="set-card-head">
+                <div class="set-card-title">${icon('sparkles', 15)}<span>Help &amp; Updates</span></div>
+              </div>
+              <div class="row-wrap">
+                <button class="btn btn-sm" id="btn-tour" type="button">${icon('play', 14)}<span>Take the Tour</span></button>
+                <button class="btn btn-sm" id="btn-shortcuts" type="button">${icon('keyboard', 14)}<span>Shortcuts</span></button>
+              </div>
+              <div class="set-update-row">
+                <div>
+                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.3.0')}</div>
+                  <div class="set-hint">Checks public GitHub releases only.</div>
+                </div>
+                <button class="btn btn-sm" id="btn-check-updates" type="button">${icon('refresh', 14)}<span>Check for Updates</span></button>
+              </div>
+              <div id="set-update-result" class="set-update-result"></div>
+            </section>
+          </div>
         </div>
       </div>
     `;
 
+    root.querySelectorAll('#set-demos, #set-archive, #set-mode, #set-window, #set-confirm, #set-tray, #set-close-prompt, #set-close-tray, #set-startup, #set-notify').forEach((el) => {
+      el.addEventListener('input', () => { dirty = true; paintStatus(); });
+      el.addEventListener('change', () => { dirty = true; paintStatus(); });
+    });
+
+    // ---- Profile (auto-save) ----
+    paintAvatar();
+    const nameInput = root.querySelector('#set-profile-name');
+    nameInput.addEventListener('input', () => {
+      profile.displayName = nameInput.value;
+      queueProfileSave();
+    });
+    nameInput.addEventListener('blur', () => {
+      if (profileTimer) {
+        clearTimeout(profileTimer);
+        profileTimer = null;
+        persistProfile();
+      }
+    });
+    root.querySelector('#set-avatar-pick').addEventListener('click', async () => {
+      try {
+        const path = await invoke('dialog:pickFile', {
+          title: 'Choose profile picture',
+          filter: 'Images (*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif'
+        });
+        if (!path) return;
+        const dataUrl = await invoke('files:readImage', { path });
+        const small = await shrinkImage(dataUrl, 256);
+        profile.avatarDataUrl = small;
+        paintAvatar();
+        await persistProfile();
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+    root.querySelector('#set-avatar-remove').addEventListener('click', async () => {
+      if (!profile.avatarDataUrl) return;
+      profile.avatarDataUrl = '';
+      paintAvatar();
+      await persistProfile();
+    });
+
     root.querySelector('#pick-demos').addEventListener('click', async () => {
       const p = await invoke('dialog:pickFolder', { title: 'Select Fortnite Demos folder' });
-      if (p) root.querySelector('#set-demos').value = p;
+      if (p) { root.querySelector('#set-demos').value = p; dirty = true; paintStatus(); }
     });
     root.querySelector('#pick-archive').addEventListener('click', async () => {
       const p = await invoke('dialog:pickFolder', { title: 'Select NEXUS archive destination folder' });
-      if (p) root.querySelector('#set-archive').value = p;
+      if (p) { root.querySelector('#set-archive').value = p; dirty = true; paintStatus(); }
     });
     root.querySelector('#add-clip-folder').addEventListener('click', async () => {
       const p = await invoke('dialog:pickFolder', { title: 'Choose a folder containing your clips' });
       if (p && !clipFolders.includes(p)) {
         clipFolders.push(p);
+        dirty = true;
         render();
       }
     });
     root.querySelectorAll('.rm-clip-folder').forEach((btn) => {
       btn.addEventListener('click', () => {
         clipFolders.splice(Number(btn.dataset.i), 1);
+        dirty = true;
         render();
       });
-    });
-    root.querySelector('#set-clips-enabled').addEventListener('change', async (e) => {
-      if (e.target.checked && clipFolders.length === 0) {
-        e.target.checked = false;
-        toast('Choose a clips folder first before enabling Clips.', 'error');
-        return;
-      }
-      try {
-        await persist(false);
-        toast(e.target.checked ? 'Clips enabled and scanned read-only.' : 'Clips disabled and hidden.', 'ok');
-        render();
-      } catch (err) {
-        toast(err.message, 'error');
-        render();
-      }
     });
     root.querySelector('#btn-backup').addEventListener('click', async () => {
       const r = await invoke('settings:backupDb');
@@ -181,17 +337,47 @@ export async function renderSettings(root, ctx) {
       await invoke('clipboard:copy', { text: cfg.dataDirectory });
       toast('Data folder path copied to clipboard.', 'ok');
     });
+    root.querySelector('#btn-data-repair').addEventListener('click', () => ctx.navigate('data'));
     root.querySelector('#btn-customize').addEventListener('click', () => ctx.navigate('customization'));
-    root.querySelector('#btn-info').addEventListener('click', () => ctx.navigate('info'));
+    root.querySelector('#btn-theme-quick').addEventListener('click', () => ctx.toggleLightTheme());
+    root.querySelector('#btn-tour').addEventListener('click', () => ctx.startTour());
+    root.querySelector('#btn-shortcuts').addEventListener('click', () => ctx.openShortcuts());
+    root.querySelector('#btn-check-updates').addEventListener('click', async () => {
+      const resultEl = root.querySelector('#set-update-result');
+      const btn = root.querySelector('#btn-check-updates');
+      btn.disabled = true;
+      resultEl.innerHTML = '<span style="color:var(--text-muted)">Checking GitHub releases…</span>';
+      try {
+        const r = await invoke('update:check');
+        if (!r?.ok) {
+          resultEl.innerHTML = `<span style="color:var(--warn)">${esc(r?.message || 'Update check failed.')}</span>`;
+        } else if (r.hasUpdate) {
+          resultEl.innerHTML = `<div class="notice-bar" style="margin:0">${icon('download', 15)}<span><strong>Version ${esc(r.latestVersion)} is available.</strong> You have v${esc(r.currentVersion)}. <a href="${esc(r.releaseUrl || cfg.releasesUrl)}" target="_blank" rel="noopener noreferrer">Open the release page</a></span></div>`;
+        } else {
+          resultEl.innerHTML = `<span style="color:var(--ok)">${esc(r.message || 'You are up to date.')}</span>`;
+        }
+      } catch (err) {
+        resultEl.innerHTML = `<span style="color:var(--warn)">${esc(err.message || 'Update check failed.')}</span>`;
+      }
+      btn.disabled = false;
+    });
 
     root.querySelector('#save-settings').addEventListener('click', async () => {
       try {
         await persist(true);
+        paintStatus();
       } catch (err) {
         toast(err.message, 'error');
       }
     });
+
+    paintStatus();
   };
 
   render();
+
+  return () => {
+    clearTimeout(profileTimer);
+    if (profileTimer) persistProfile().catch(() => { });
+  };
 }

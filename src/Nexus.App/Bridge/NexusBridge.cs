@@ -1,24 +1,35 @@
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows;
+using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using Nexus.App.Models;
 using Nexus.App.Services;
+using Nexus.App.Services.Tracking;
 
 namespace Nexus.App.Bridge;
 
-public sealed class NexusBridge
+public sealed class NexusBridge : IDisposable
 {
     private readonly Window _window;
+    private readonly Action<SystemSnapshot> _onSnapshot;
+    private readonly Action<MatchRecord> _onReplayArchived;
+    private readonly Action<WatcherStatus> _onWatcherStatus;
+    private readonly Action<TrackedMatch> _onTrackingMatch;
+    private readonly Action<TrackingOverview> _onTrackingStatus;
+    private bool _disposed;
     private readonly DatabaseService _db;
     private readonly SettingsService _settings;
     private readonly CustomizationService _customization;
     private readonly TournamentService _tournaments;
     private readonly ReplayWatcherService _watcher;
+    private readonly AutoTrackingService _tracking;
     private readonly ClipLibraryService _clips;
     private readonly SystemMonitorService _monitor;
+    private readonly DataSafetyService _dataSafety;
     private readonly Action<string> _sendEvent;
 
     public static readonly JsonSerializerOptions JsonOpts = new()
@@ -34,8 +45,10 @@ public sealed class NexusBridge
         CustomizationService customization,
         TournamentService tournaments,
         ReplayWatcherService watcher,
+        AutoTrackingService tracking,
         ClipLibraryService clips,
         SystemMonitorService monitor,
+        DataSafetyService dataSafety,
         Action<string> sendEvent)
     {
         _window = window;
@@ -44,13 +57,35 @@ public sealed class NexusBridge
         _customization = customization;
         _tournaments = tournaments;
         _watcher = watcher;
+        _tracking = tracking;
         _clips = clips;
         _monitor = monitor;
+        _dataSafety = dataSafety;
         _sendEvent = sendEvent;
 
-        _monitor.SnapshotUpdated += snap => Emit("system:snapshot", snap);
-        _watcher.ReplayArchived += match => Emit("replay:archived", match);
-        _watcher.StatusChanged += status => Emit("watcher:status", status);
+        _onSnapshot = snap => Emit("system:snapshot", snap);
+        _onReplayArchived = match => Emit("replay:archived", match);
+        _onWatcherStatus = status => Emit("watcher:status", status);
+        _onTrackingMatch = match => Emit("tracking:match", match);
+        _onTrackingStatus = overview => Emit("tracking:status", overview);
+
+        _monitor.SnapshotUpdated += _onSnapshot;
+        _watcher.ReplayArchived += _onReplayArchived;
+        _watcher.StatusChanged += _onWatcherStatus;
+        _tracking.MatchSaved += _onTrackingMatch;
+        _tracking.StatusChanged += _onTrackingStatus;
+    }
+
+    /// <summary>Unsubscribes from long-lived services when the window (and its WebView) closes.</summary>
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _monitor.SnapshotUpdated -= _onSnapshot;
+        _watcher.ReplayArchived -= _onReplayArchived;
+        _watcher.StatusChanged -= _onWatcherStatus;
+        _tracking.MatchSaved -= _onTrackingMatch;
+        _tracking.StatusChanged -= _onTrackingStatus;
     }
 
     public void Emit(string eventName, object? payload)
@@ -59,22 +94,47 @@ public sealed class NexusBridge
         _sendEvent(envelope);
     }
 
-    public Task<string> HandleMessageAsync(string rawJson)
+    public async Task<string> HandleMessageAsync(string rawJson)
     {
         string? reqId = null;
         try
         {
             var root = JsonNode.Parse(rawJson)?.AsObject();
-            if (root == null) return Task.FromResult(BuildError(null, "Invalid JSON request."));
+            if (root == null) return BuildError(null, "Invalid JSON request.");
 
             reqId = root["id"]?.GetValue<string>();
             var method = root["method"]?.GetValue<string>() ?? string.Empty;
             var p = root["params"]?.AsObject();
 
+            // Async commands that await network / process work.
+            if (method == "tracking:test")
+            {
+                var testResult = await HandleTrackingTestAsync(p).ConfigureAwait(false);
+                return JsonSerializer.Serialize(new { type = "response", id = reqId, ok = true, result = testResult }, JsonOpts);
+            }
+            if (method == "tracking:syncHistory")
+            {
+                var syncResult = await _tracking.SyncHistoryAsync(GetString(p, "game")).ConfigureAwait(false);
+                return JsonSerializer.Serialize(new { type = "response", id = reqId, ok = true, result = syncResult }, JsonOpts);
+            }
+            if (method == "update:check")
+            {
+                var updateResult = await UpdateService.CheckAsync().ConfigureAwait(false);
+                return JsonSerializer.Serialize(new { type = "response", id = reqId, ok = true, result = updateResult }, JsonOpts);
+            }
+
             object? result = method switch
             {
+                // Auto Tracking
+                "tracking:overview" => RefreshTrackingOverview(),
+                "tracking:getConfig" => GetTrackingConfig(GetString(p, "game")),
+                "tracking:saveConfig" => SaveTrackingConfig(p),
+                "tracking:stats" => _tracking.GetStats(GetStringOrNull(p, "game")),
+                "tracking:updateMatch" => UpdateTrackedMatch(p),
+                "tracking:deleteMatch" => DeleteTrackedMatch(GetString(p, "id")),
+                "tracking:cfg" => TrackingCfgAction(p),
                 // Window chrome
-                "window:minimize" => InvokeUi(() => { _window.WindowState = WindowState.Minimized; return true; }),
+                "window:minimize" => InvokeUi(() => { (_window as MainWindow)?.MinimizeWindow(); return true; }),
                 "window:maximize" => InvokeUi(() =>
                 {
                     _window.WindowState = _window.WindowState == WindowState.Maximized
@@ -84,6 +144,12 @@ public sealed class NexusBridge
                 }),
                 "window:close" => InvokeUi(() => { _window.Close(); return true; }),
                 "window:isMaximized" => InvokeUi(() => _window.WindowState == WindowState.Maximized),
+                "window:drag" => InvokeUi(() => { (_window as MainWindow)?.BeginWindowDrag(); return true; }),
+                "window:resize" => InvokeUi(() => { (_window as MainWindow)?.BeginWindowResize(GetStringOrNull(p, "edge")); return true; }),
+
+                // Compare tab
+                "compare:overview" => GetCompareOverview(),
+                "compare:run" => RunComparison(p),
                 "clipboard:copy" => CopyToClipboard(GetString(p, "text")),
 
                 // Dashboard
@@ -110,17 +176,13 @@ public sealed class NexusBridge
                 "tournaments:save" => SaveTournament(p),
                 "tournaments:delete" => DeleteTournament(GetString(p, "id")),
 
-                // Clips (strictly opt-in, read-only)
-                "clips:list" => ClipsEnabled() ? _clips.GetAllWithSuggestions() : new List<ClipRecord>(),
+                // Clips (read-only; needs at least one folder in Settings)
+                "clips:list" => _clips.GetAllWithSuggestions(),
                 "clips:scan" => ClipsEnabled()
                     ? _clips.ScanAndRefresh()
-                    : throw new InvalidOperationException("Clips are disabled. Enable them in Settings by choosing a clips folder."),
-                "clips:update" => ClipsEnabled()
-                    ? UpdateClip(p)
-                    : throw new InvalidOperationException("Clips are disabled."),
-                "clips:autoLink" => ClipsEnabled()
-                    ? new { linkedCount = _clips.AutoLinkSuggestedClips() }
-                    : throw new InvalidOperationException("Clips are disabled."),
+                    : throw new InvalidOperationException("Choose a clips folder in Settings first."),
+                "clips:update" => UpdateClip(p),
+                "clips:autoLink" => new { linkedCount = _clips.AutoLinkSuggestedClips() },
 
                 // System Monitor
                 "system:history" => _monitor.GetHistory(),
@@ -136,29 +198,397 @@ public sealed class NexusBridge
                 // Info / Profile
                 "profile:get" => _customization.LoadProfile(),
                 "profile:save" => SaveProfile(p),
+                "dialog:savePng" => SavePngBase64(GetString(p, "data"), GetStringOrNull(p, "defaultName")),
+                "clipboard:copyPng" => CopyPngBase64(GetString(p, "data")),
+                "dialog:saveHtml" => SaveHtmlFile(GetString(p, "html"), GetStringOrNull(p, "defaultName")),
+                "files:readImage" => ReadImageAsDataUrl(GetString(p, "path")),
 
                 // Settings & Native Pickers
                 "settings:get" => GetSettingsBundle(),
                 "settings:save" => SaveSettings(p),
+                "settings:completeTour" => CompleteTour(),
                 "settings:backupDb" => BackupDatabase(),
+                "wallpapers:list" => ListWallpapers(),
+
+                // Data safety: backups, import/export, undo, repair, crash log
+                "data:diagnostics" => GetDataDiagnostics(),
+                "data:createBackup" => _dataSafety.CreateBackup("manual"),
+                "data:exportBackup" => BackupDatabase(),
+                "data:pickBackupFile" => PickBackupFile(),
+                "data:restoreBackup" => RestoreBackup(p),
+                "data:repair" => _db.Repair(),
+                "data:listDeleted" => _db.ListDeleted(),
+                "data:restoreDeleted" => RestoreDeleted(GetString(p, "id")),
+                "data:openFolder" => OpenDataFolder(GetStringOrNull(p, "which")),
+                "data:clearCrashLog" => ClearCrashLog(),
                 "dialog:pickFolder" => PickFolder(GetStringOrNull(p, "title")),
                 "dialog:pickFile" => PickFile(GetStringOrNull(p, "title"), GetStringOrNull(p, "filter")),
-                "dialog:pickImage" => PickImage(),
+                "dialog:pickImage" => PickImage(GetStringOrNull(p, "title")),
                 "dialog:saveJson" => SaveJsonFile(GetStringOrNull(p, "title"), GetStringOrNull(p, "defaultName")),
                 "dialog:openJson" => OpenJsonFile(GetStringOrNull(p, "title")),
 
                 _ => throw new InvalidOperationException($"Unknown command: {method}")
             };
 
-            return Task.FromResult(JsonSerializer.Serialize(new { type = "response", id = reqId, ok = true, result }, JsonOpts));
+            return JsonSerializer.Serialize(new { type = "response", id = reqId, ok = true, result }, JsonOpts);
         }
         catch (Exception ex)
         {
-            return Task.FromResult(BuildError(reqId, ex.Message));
+            return BuildError(reqId, ex.Message);
         }
     }
 
-    private bool ClipsEnabled() => _settings.Current.ClipsEnabled && _settings.HasValidClipFolders();
+    // ---------- Auto Tracking ----------
+
+    private TrackingOverview RefreshTrackingOverview()
+    {
+        _tracking.RefreshOverview();
+        return _tracking.CurrentOverview;
+    }
+
+    private object GetTrackingConfig(string game)
+    {
+        if (!GameCatalog.IsKnown(game)) throw new InvalidOperationException("Unknown game.");
+        return BuildTrackingConfigView(game, _tracking.Configs.GetRecord(game));
+    }
+
+    private TrackingGameConfigView BuildTrackingConfigView(string game, TrackingConfigRecord rec)
+    {
+        object? cfgObj = null;
+        try
+        {
+            cfgObj = JsonSerializer.Deserialize<JsonElement>(string.IsNullOrWhiteSpace(rec.ConfigJson) ? "{}" : rec.ConfigJson, JsonOpts);
+        }
+        catch { }
+
+        string? cfgFile = null;
+        bool cfgExists = false;
+        if (game == GameCatalog.Cs2 || game == GameCatalog.Dota2 || game == GameCatalog.RocketLeague)
+        {
+            var raw = ParseConfigObject(rec) is { } obj && obj["configPath"] is JsonNode node ? node.GetValue<string>() : string.Empty;
+            cfgFile = ResolveTrackingCfgFile(game, raw, detectWhenEmpty: true);
+            cfgExists = !string.IsNullOrWhiteSpace(cfgFile) && File.Exists(cfgFile);
+        }
+
+        return new TrackingGameConfigView
+        {
+            Game = game,
+            Enabled = rec.Enabled,
+            Config = cfgObj,
+            HasSecret = !string.IsNullOrWhiteSpace(rec.SecretProtected),
+            Status = _tracking.CurrentOverview.Games.FirstOrDefault(g => g.Game == game),
+            ConfigFilePath = cfgFile,
+            ConfigFileExists = cfgExists
+        };
+    }
+
+    private static JsonObject? ParseConfigObject(TrackingConfigRecord rec)
+    {
+        try { return JsonNode.Parse(string.IsNullOrWhiteSpace(rec.ConfigJson) ? "{}" : rec.ConfigJson) as JsonObject; }
+        catch { return null; }
+    }
+
+    private object SaveTrackingConfig(JsonObject? p)
+    {
+        var game = GetString(p, "game");
+        if (!GameCatalog.IsKnown(game)) throw new InvalidOperationException("Unknown game.");
+
+        var rec = _tracking.Configs.GetRecord(game);
+        var cfg = ParseConfigObject(rec) ?? new JsonObject();
+        var oldValorant = game == GameCatalog.Valorant ? Deserialize<ValorantTrackingConfig>(cfg) : null;
+
+        // Merge the non-secret fields sent by the wizard (shallow, key by key).
+        if (p?["config"] is JsonObject incoming)
+        {
+            foreach (var kv in incoming.ToList())
+            {
+                cfg[kv.Key] = kv.Value?.DeepClone();
+            }
+        }
+
+        // Secret: encrypted with DPAPI, never logged and never echoed back.
+        var clearSecret = GetBool(p, "clearSecret") ?? false;
+        var secretPlain = GetStringOrNull(p, "secret");
+        if (clearSecret) rec.SecretProtected = string.Empty;
+        else if (!string.IsNullOrWhiteSpace(secretPlain)) rec.SecretProtected = SecretProtector.Protect(secretPlain.Trim());
+
+        var wasEnabled = rec.Enabled;
+        rec.Enabled = GetBool(p, "enabled") ?? rec.Enabled;
+        var nowIso = DateTime.UtcNow.ToString("O");
+
+        switch (game)
+        {
+            case GameCatalog.Fortnite:
+            {
+                var typed = Deserialize<FortniteTrackingConfig>(cfg);
+                typed.TournamentParseOnly = GetBoolFrom(cfg, "tournamentParseOnly") ?? typed.TournamentParseOnly;
+                cfg = JsonSerializer.SerializeToNode(typed, JsonOpts)!.AsObject();
+                break;
+            }
+            case GameCatalog.Valorant:
+            {
+                var typed = Deserialize<ValorantTrackingConfig>(cfg);
+                typed.RiotName = (GetStrFrom(cfg, "riotName") ?? typed.RiotName).Trim();
+                typed.RiotTag = (GetStrFrom(cfg, "riotTag") ?? typed.RiotTag).Trim().TrimStart('#');
+                typed.Affinity = NormalizeChoice(GetStrFrom(cfg, "affinity") ?? typed.Affinity, new[] { "na", "eu", "ap", "kr", "br", "latam" }, "eu");
+                typed.Platform = NormalizeChoice(GetStrFrom(cfg, "platform") ?? typed.Platform, new[] { "pc", "console" }, "pc");
+                var nameChanged = oldValorant != null &&
+                    !(string.Equals(oldValorant.RiotName, typed.RiotName, StringComparison.OrdinalIgnoreCase) &&
+                      string.Equals(oldValorant.RiotTag, typed.RiotTag, StringComparison.OrdinalIgnoreCase));
+                if (nameChanged) typed.Puuid = string.Empty;
+                if (string.IsNullOrWhiteSpace(typed.BaselineUtc)) typed.BaselineUtc = nowIso;
+                cfg = JsonSerializer.SerializeToNode(typed, JsonOpts)!.AsObject();
+                break;
+            }
+            case GameCatalog.Cs2:
+            case GameCatalog.Dota2:
+            {
+                var token = GetStrFrom(cfg, "authToken") ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(token)) token = Guid.NewGuid().ToString("N");
+                var rawPath = (GetStrFrom(cfg, "configPath") ?? string.Empty).Trim();
+                var resolved = string.IsNullOrWhiteSpace(rawPath)
+                    ? string.Empty
+                    : (game == GameCatalog.Cs2 ? GameConfigService.ResolveCs2CfgFile(rawPath) : GameConfigService.ResolveDota2CfgFile(rawPath));
+                var outCfg = new JsonObject { ["configPath"] = resolved, ["authToken"] = token };
+                cfg = outCfg;
+                break;
+            }
+            case GameCatalog.RocketLeague:
+            {
+                var typed = Deserialize<RocketLeagueTrackingConfig>(cfg);
+                typed.PlayerName = (GetStrFrom(cfg, "playerName") ?? typed.PlayerName).Trim();
+                var rlRaw = (GetStrFrom(cfg, "configPath") ?? typed.ConfigPath ?? string.Empty).Trim();
+                typed.ConfigPath = string.IsNullOrWhiteSpace(rlRaw) ? string.Empty : GameConfigService.ResolveRlIniFile(rlRaw);
+                cfg = JsonSerializer.SerializeToNode(typed, JsonOpts)!.AsObject();
+                break;
+            }
+            case GameCatalog.Lol:
+            {
+                var typed = Deserialize<LolTrackingConfig>(cfg);
+                if (string.IsNullOrWhiteSpace(typed.BaselineUtc)) typed.BaselineUtc = nowIso;
+                cfg = JsonSerializer.SerializeToNode(typed, JsonOpts)!.AsObject();
+                break;
+            }
+            case GameCatalog.Pubg:
+            {
+                var typed = Deserialize<PubgTrackingConfig>(cfg);
+                var oldName = typed.PlayerName;
+                typed.PlayerName = (GetStrFrom(cfg, "playerName") ?? typed.PlayerName).Trim();
+                typed.Shard = NormalizeChoice(GetStrFrom(cfg, "shard") ?? typed.Shard, new[] { "steam", "kakao", "psn", "xbox" }, "steam");
+                if (!string.Equals(oldName, typed.PlayerName, StringComparison.OrdinalIgnoreCase)) typed.PlayerId = string.Empty;
+                if (string.IsNullOrWhiteSpace(typed.BaselineUtc)) typed.BaselineUtc = nowIso;
+                cfg = JsonSerializer.SerializeToNode(typed, JsonOpts)!.AsObject();
+                break;
+            }
+        }
+
+        rec.ConfigJson = cfg.ToJsonString();
+        _tracking.Configs.Save(rec);
+        _tracking.OnConfigSaved(game);
+
+        // Turning tracking off clears pending retries of this game (they would otherwise retry forever).
+        if (wasEnabled && !rec.Enabled) _tracking.Store.DeletePendingForGame(game);
+
+        return BuildTrackingConfigView(game, rec);
+    }
+
+    private static T Deserialize<T>(JsonObject cfg) where T : new()
+    {
+        try { return JsonSerializer.Deserialize<T>(cfg.ToJsonString(), JsonOpts) ?? new T(); }
+        catch { return new T(); }
+    }
+
+    private static string NormalizeChoice(string? value, string[] allowed, string fallback)
+    {
+        var v = (value ?? string.Empty).Trim().ToLowerInvariant();
+        return allowed.Contains(v) ? v : fallback;
+    }
+
+    private static string? GetStrFrom(JsonObject cfg, string key) =>
+        cfg.TryGetPropertyValue(key, out var node) && node != null ? node.GetValue<string>() : null;
+
+    private static bool? GetBoolFrom(JsonObject cfg, string key)
+    {
+        if (!cfg.TryGetPropertyValue(key, out var node) || node == null) return null;
+        try { return node.GetValue<bool>(); } catch { return null; }
+    }
+
+    private async Task<TestResult> HandleTrackingTestAsync(JsonObject? p)
+    {
+        await Task.Yield();
+        var game = GetString(p, "game");
+        if (!GameCatalog.IsKnown(game)) return new TestResult { Ok = false, Message = "Unknown game." };
+
+        var rec = _tracking.Configs.GetRecord(game);
+        var cfg = ParseConfigObject(rec) ?? new JsonObject();
+        if (p?["config"] is JsonObject incoming)
+        {
+            foreach (var kv in incoming.ToList()) cfg[kv.Key] = kv.Value?.DeepClone();
+        }
+
+        var secretPlain = GetStringOrNull(p, "secret");
+        if (string.IsNullOrWhiteSpace(secretPlain)) secretPlain = SecretProtector.Unprotect(rec.SecretProtected);
+
+        var temp = new TrackingConfigRecord
+        {
+            Game = game,
+            Enabled = true,
+            ConfigJson = cfg.ToJsonString(),
+            SecretProtected = rec.SecretProtected
+        };
+
+        // For CS2 / Dota 2 / Rocket League, make sure the test sees the resolved config path (and a token for GSI games).
+        if (game == GameCatalog.Cs2 || game == GameCatalog.Dota2 || game == GameCatalog.RocketLeague)
+        {
+            var raw = GetStrFrom(cfg, "configPath") ?? string.Empty;
+            if (game == GameCatalog.RocketLeague)
+            {
+                cfg["configPath"] = ResolveTrackingCfgFile(game, raw, detectWhenEmpty: true);
+            }
+            else
+            {
+                var token = GetStrFrom(cfg, "authToken") ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(token)) token = rec.SecretProtected.Length > 0 ? SecretProtector.Unprotect(rec.SecretProtected) : string.Empty;
+                if (string.IsNullOrWhiteSpace(token)) token = Guid.NewGuid().ToString("N");
+                cfg["configPath"] = ResolveTrackingCfgFile(game, raw, detectWhenEmpty: true);
+                cfg["authToken"] = token;
+            }
+            if (game != GameCatalog.RocketLeague && cfg["authToken"] == null)
+                cfg["authToken"] = Guid.NewGuid().ToString("N");
+            temp.ConfigJson = cfg.ToJsonString();
+        }
+
+        return await _tracking.TestAsync(game, temp, secretPlain ?? string.Empty).ConfigureAwait(false);
+    }
+
+    private object TrackingCfgAction(JsonObject? p)
+    {
+        var game = GetString(p, "game");
+        var action = GetString(p, "action").ToLowerInvariant();
+        if (game != GameCatalog.Cs2 && game != GameCatalog.Dota2 && game != GameCatalog.RocketLeague)
+            throw new InvalidOperationException("This game does not use a config file.");
+
+        var rec = _tracking.Configs.GetRecord(game);
+        var cfg = ParseConfigObject(rec) ?? new JsonObject();
+        var raw = (GetStrFrom(cfg, "configPath") ?? string.Empty).Trim();
+
+        switch (action)
+        {
+            case "detect":
+            {
+                var detected = ResolveTrackingCfgFile(game, string.Empty, detectWhenEmpty: true);
+                var folder = game == GameCatalog.RocketLeague ? GameConfigService.RlFolderFromIni(detected) : SafeDir(detected);
+                return new { path = detected, exists = !string.IsNullOrWhiteSpace(detected) && File.Exists(detected), folder };
+            }
+            case "write":
+            {
+                if (string.IsNullOrWhiteSpace(raw)) throw new InvalidOperationException("Choose the game folder first, then save the setup.");
+                var cfgFile = ResolveTrackingCfgFile(game, raw, detectWhenEmpty: false);
+                if (game == GameCatalog.RocketLeague)
+                {
+                    // Merge into an existing ini so other user settings stay intact.
+                    var existing = File.Exists(cfgFile) ? File.ReadAllText(cfgFile) : string.Empty;
+                    GameConfigService.WriteCfgFile(cfgFile, GameConfigService.MergeRlIni(existing));
+                }
+                else
+                {
+                    var token = GetStrFrom(cfg, "authToken") ?? string.Empty;
+                    if (string.IsNullOrWhiteSpace(token)) throw new InvalidOperationException("Save the setup first (a local token is generated automatically).");
+                    var content = game == GameCatalog.Cs2
+                        ? GameConfigService.Cs2CfgContent(token, GameCatalog.Cs2GsiPort)
+                        : GameConfigService.Dota2CfgContent(token, GameCatalog.Dota2GsiPort);
+                    GameConfigService.WriteCfgFile(cfgFile, content);
+                }
+                _tracking.OnConfigSaved(game);
+                return new { path = cfgFile, exists = true, written = true };
+            }
+            case "remove":
+            {
+                if (game == GameCatalog.RocketLeague)
+                {
+                    // Never delete the game's ini blindly: turn the NEXUS Stats API settings off instead.
+                    if (string.IsNullOrWhiteSpace(raw)) return new { path = string.Empty, exists = false, removed = false };
+                    var iniFile = ResolveTrackingCfgFile(game, raw, detectWhenEmpty: false);
+                    if (!File.Exists(iniFile)) return new { path = iniFile, exists = false, removed = false };
+                    var existing = File.ReadAllText(iniFile);
+                    GameConfigService.WriteCfgFile(iniFile, GameConfigService.MergeRlIni(existing, enabled: false));
+                    _tracking.OnConfigSaved(game);
+                    return new { path = iniFile, exists = true, removed = true };
+                }
+                if (string.IsNullOrWhiteSpace(raw)) return new { path = string.Empty, exists = false, removed = false };
+                var cfgFile = ResolveTrackingCfgFile(game, raw, detectWhenEmpty: false);
+                var removed = GameConfigService.RemoveCfgFile(cfgFile);
+                _tracking.OnConfigSaved(game);
+                return new { path = cfgFile, exists = File.Exists(cfgFile), removed };
+            }
+            default:
+                throw new InvalidOperationException($"Unknown config action: {action}");
+        }
+    }
+
+    private static string ResolveTrackingCfgFile(string game, string raw, bool detectWhenEmpty)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            if (!detectWhenEmpty) return string.Empty;
+            return game switch
+            {
+                GameCatalog.Cs2 => GameConfigService.DetectCs2CfgFile() ?? string.Empty,
+                GameCatalog.Dota2 => GameConfigService.DetectDota2CfgFile() ?? string.Empty,
+                GameCatalog.RocketLeague => GameConfigService.DetectRlIniFile() ?? string.Empty,
+                _ => string.Empty
+            };
+        }
+        return game switch
+        {
+            GameCatalog.Cs2 => GameConfigService.ResolveCs2CfgFile(raw),
+            GameCatalog.Dota2 => GameConfigService.ResolveDota2CfgFile(raw),
+            GameCatalog.RocketLeague => GameConfigService.ResolveRlIniFile(raw),
+            _ => string.Empty
+        };
+    }
+
+    private static string SafeDir(string path)
+    {
+        try { return string.IsNullOrWhiteSpace(path) ? string.Empty : Path.GetDirectoryName(path) ?? string.Empty; }
+        catch { return string.Empty; }
+    }
+
+    private TrackedMatch? UpdateTrackedMatch(JsonObject? p)
+    {
+        var id = GetString(p, "id");
+        var m = _tracking.Store.GetTrackedMatchById(id);
+        if (m == null) return null;
+
+        if (p?.ContainsKey("mode") == true) m.Mode = GetString(p, "mode").Trim();
+        if (p?.ContainsKey("map") == true) m.Map = GetString(p, "map").Trim();
+        if (p?.ContainsKey("agent") == true) m.Agent = GetString(p, "agent").Trim();
+        if (p?.ContainsKey("kills") == true) m.Kills = GetInt(p, "kills");
+        if (p?.ContainsKey("deaths") == true) m.Deaths = GetInt(p, "deaths");
+        if (p?.ContainsKey("assists") == true) m.Assists = GetInt(p, "assists");
+        if (p?.ContainsKey("damage") == true) m.Damage = GetInt(p, "damage");
+        if (p?.ContainsKey("placement") == true) m.Placement = GetInt(p, "placement");
+        if (p?.ContainsKey("durationSeconds") == true) m.DurationSeconds = GetInt(p, "durationSeconds");
+        if (p?.ContainsKey("notes") == true) m.Notes = GetString(p, "notes");
+        if (p?.ContainsKey("win") == true)
+        {
+            if (p["win"] == null) m.Win = null;
+            else m.Win = GetBool(p, "win");
+        }
+        m.Corrected = true;
+        _tracking.Store.UpdateTrackedMatch(m);
+        _tracking.RefreshOverview();
+        return _tracking.Store.GetTrackedMatchById(id);
+    }
+
+    private object DeleteTrackedMatch(string id)
+    {
+        var undoId = _db.DeleteTrackedMatchWithUndo(id);
+        _tracking.RefreshOverview();
+        return new { ok = true, undoId };
+    }
+
+    private bool ClipsEnabled() => _settings.HasValidClipFolders();
 
     private object GetSettingsBundle() => new
     {
@@ -168,8 +598,56 @@ public sealed class NexusBridge
         dataDirectory = _db.DataDirectory,
         databasePath = _db.DatabasePath,
         demosFolderExists = Directory.Exists(_settings.Current.ReplaySourceFolder),
-        clipsEnabled = ClipsEnabled()
+        clipsEnabled = ClipsEnabled(),
+        appVersion = UpdateService.CurrentVersion,
+        releasesUrl = UpdateService.ReleasesPage
     };
+
+    private object CompleteTour()
+    {
+        var current = _settings.Current;
+        var json = JsonSerializer.Serialize(current, JsonOpts);
+        var copy = JsonSerializer.Deserialize<AppSettings>(json, JsonOpts) ?? new AppSettings();
+        copy.TourCompleted = true;
+        var saved = _settings.Save(copy);
+        return new { ok = true, settings = saved };
+    }
+
+    private object ListWallpapers()
+    {
+        var dir = Path.Combine(AppContext.BaseDirectory, "wwwroot", "assets", "wallpapers");
+        if (!Directory.Exists(dir))
+        {
+            var devDir = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "assets", "wallpapers");
+            if (Directory.Exists(devDir)) dir = devDir;
+        }
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["aurora"] = "Aurora",
+            ["ember"] = "Ember",
+            ["ocean"] = "Deep Ocean",
+            ["violet"] = "Nightfall",
+            ["mint"] = "Mint Core",
+            ["dusk"] = "Dusk"
+        };
+        var list = new List<object>();
+        if (Directory.Exists(dir))
+        {
+            foreach (var file in Directory.GetFiles(dir, "*.svg").OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+            {
+                var id = Path.GetFileName(file);
+                var key = Path.GetFileNameWithoutExtension(file);
+                list.Add(new
+                {
+                    id = key,
+                    name = names.TryGetValue(key, out var n) ? n : key,
+                    path = file,
+                    previewUrl = $"https://nexus-media.local/wallpaper?id={Uri.EscapeDataString(id)}"
+                });
+            }
+        }
+        return new { wallpapers = list };
+    }
 
     private object GetDashboard()
     {
@@ -199,7 +677,8 @@ public sealed class NexusBridge
             ActiveTournament = activeTournament,
             ClipsEnabled = clipsOn,
             DemosFolderFound = Directory.Exists(_settings.Current.ReplaySourceFolder),
-            RewindFolderFound = clipsOn
+            ClipsFolderFound = clipsOn,
+            Tracking = _tracking.CurrentOverview
         };
     }
 
@@ -229,7 +708,231 @@ public sealed class NexusBridge
         if (session == null) return null;
         var matches = GetMatches(id, null);
         session.TotalPoints = Math.Round(matches.Sum(m => m.ComputedPoints), 2);
-        return new { session, matches };
+        // Fortnite replays keep a tracked copy of the same replay hash. Keep the archived row as the single source.
+        var archivedHashes = new HashSet<string>(
+            matches.Where(m => !string.IsNullOrWhiteSpace(m.FileHash)).Select(m => m.FileHash),
+            StringComparer.OrdinalIgnoreCase);
+        var tracked = _tracking.Store.GetTrackedMatches(null, 5000)
+            .Where(m => string.Equals(m.SessionId, id, StringComparison.OrdinalIgnoreCase))
+            .Where(m => string.IsNullOrWhiteSpace(m.ExternalId) || !archivedHashes.Contains(m.ExternalId))
+            .ToList();
+        return new { session, matches, tracked };
+    }
+
+    // ---------- Compare tab ----------
+
+    private sealed class ComparisonData
+    {
+        public List<SessionRecord> Sessions { get; init; } = new();
+        public List<ComparisonInputMatch> Matches { get; init; } = new();
+    }
+
+    private static DateTime ParseUtc(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return DateTime.MinValue;
+        return DateTime.TryParse(value, CultureInfo.InvariantCulture,
+            DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var dt)
+            ? dt
+            : DateTime.MinValue;
+    }
+
+    private static SessionRecord? FindSessionForMatch(List<SessionRecord> sessions, string game, DateTime startedUtc)
+    {
+        if (startedUtc == DateTime.MinValue) return null;
+        foreach (var s in sessions)
+        {
+            if (!string.Equals(s.Source, "auto", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!string.IsNullOrWhiteSpace(s.Game) && !string.Equals(s.Game, game, StringComparison.OrdinalIgnoreCase)) continue;
+            var start = ParseUtc(s.StartedAtUtc);
+            if (start == DateTime.MinValue) continue;
+            if (startedUtc < start.AddMinutes(-2)) continue;
+            if (!string.IsNullOrWhiteSpace(s.EndedAtUtc))
+            {
+                var end = ParseUtc(s.EndedAtUtc);
+                if (end != DateTime.MinValue && startedUtc > end.AddMinutes(2)) continue;
+            }
+            else if (startedUtc > DateTime.UtcNow.AddMinutes(5)) continue;
+            return s;
+        }
+        return null;
+    }
+
+    private ComparisonData LoadComparisonData()
+    {
+        var sessions = _db.GetSessions();
+        var byId = sessions.ToDictionary(s => s.Id, StringComparer.OrdinalIgnoreCase);
+        var tracked = _tracking.Store.GetTrackedMatches(null, 5000);
+        var archived = _db.GetMatches();
+        var trackedHashes = new HashSet<string>(
+            tracked.Where(m => !string.IsNullOrWhiteSpace(m.ExternalId)).Select(m => m.ExternalId),
+            StringComparer.OrdinalIgnoreCase);
+
+        var matches = new List<ComparisonInputMatch>();
+        foreach (var m in tracked)
+        {
+            var dt = ParseUtc(m.StartedAtUtc);
+            var sid = m.SessionId;
+            // Matches saved shortly after a game closes (Valorant polling window, deferred replays)
+            // have no session id yet; place them in the auto session that was open when they started.
+            if (string.IsNullOrWhiteSpace(sid) || !byId.ContainsKey(sid))
+                sid = FindSessionForMatch(sessions, m.Game, dt)?.Id;
+            // Older LoL/Dota 2 saves stored CS/GPM in the generic score field; keep them as extras.
+            var extra = m.Extra != null ? new Dictionary<string, double>(m.Extra) : new Dictionary<string, double>();
+            var score = m.Score;
+            if (string.Equals(m.Game, GameCatalog.Lol, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!extra.ContainsKey("cs") && score.HasValue) extra["cs"] = score.Value;
+                score = null;
+            }
+            else if (string.Equals(m.Game, GameCatalog.Dota2, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!extra.ContainsKey("gpm") && score.HasValue) extra["gpm"] = score.Value;
+                score = null;
+            }
+            matches.Add(new ComparisonInputMatch
+            {
+                Id = m.Id,
+                Label = string.IsNullOrWhiteSpace(m.Label) ? GameStatsCalculator.Describe(m) : m.Label,
+                Game = m.Game,
+                SessionId = sid,
+                StartedAtUtc = dt,
+                Kills = m.Kills,
+                Deaths = GameStatsCalculator.ResolveDeaths(m.Game, m.Deaths, m.Placement),
+                Assists = m.Assists,
+                Damage = m.Damage,
+                Placement = m.Placement,
+                Win = m.Win,
+                Map = m.Map,
+                Agent = m.Agent,
+                Mode = m.Mode,
+                Score = score,
+                DurationSeconds = m.DurationSeconds,
+                Extra = extra
+            });
+        }
+
+        // Replay-archive sessions (manual Fortnite imports) have no tracked rows. Use their archived
+        // matches when no tracked match has the same replay hash, so every session can be compared.
+        foreach (var m in archived)
+        {
+            if (!string.IsNullOrWhiteSpace(m.FileHash) && trackedHashes.Contains(m.FileHash)) continue;
+            byId.TryGetValue(m.SessionId ?? string.Empty, out var session);
+            var game = session != null && !string.IsNullOrWhiteSpace(session.Game) ? session.Game : GameCatalog.Fortnite;
+            matches.Add(new ComparisonInputMatch
+            {
+                Id = m.Id,
+                Label = string.IsNullOrWhiteSpace(m.Label) ? "Replay" : m.Label,
+                Game = game,
+                SessionId = m.SessionId,
+                StartedAtUtc = ParseUtc(m.RecordedAtUtc),
+                Kills = m.Eliminations,
+                Deaths = GameStatsCalculator.ResolveDeaths(game, null, m.Placement),
+                Assists = m.Assists,
+                Damage = m.DamageDealt,
+                Placement = m.Placement,
+                Win = null,
+                Map = string.Empty,
+                Agent = string.Empty,
+                Mode = m.Mode,
+                Score = null,
+                DurationSeconds = m.DurationSeconds
+            });
+        }
+
+        return new ComparisonData { Sessions = sessions, Matches = matches };
+    }
+
+    private object GetCompareOverview()
+    {
+        var data = LoadComparisonData();
+        var sessions = data.Sessions;
+        var bySession = data.Matches
+            .Where(m => !string.IsNullOrWhiteSpace(m.SessionId))
+            .GroupBy(m => m.SessionId!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+        var sessionNames = sessions.ToDictionary(s => s.Id, s => s.Name, StringComparer.OrdinalIgnoreCase);
+
+        var list = sessions.Select(s =>
+        {
+            bySession.TryGetValue(s.Id, out var sessionMatches);
+            var metrics = ComparisonCalculator.Compute(sessionMatches ?? new List<ComparisonInputMatch>());
+            return new
+            {
+                s.Id,
+                s.Name,
+                s.Game,
+                s.StartedAtUtc,
+                s.EndedAtUtc,
+                s.Status,
+                s.Source,
+                trackedCount = metrics.Matches,
+                stats = new
+                {
+                    matches = metrics.Matches,
+                    wins = metrics.Wins,
+                    losses = metrics.Losses,
+                    decided = metrics.Decided,
+                    winRate = metrics.WinRate,
+                    kd = metrics.Kd,
+                    kda = metrics.Kda,
+                    kills = metrics.Kills,
+                    deaths = metrics.Deaths,
+                    assists = metrics.Assists,
+                    damage = metrics.Damage,
+                    score = metrics.Score,
+                    placement = metrics.Placement
+                }
+            };
+        }).Where(x => x.trackedCount > 0).ToList();
+
+        var matches = data.Matches
+            .OrderByDescending(m => m.StartedAtUtc)
+            .Take(400)
+            .Select(m => new
+            {
+                m.Id,
+                m.Game,
+                label = m.Label,
+                startedAtUtc = m.StartedAtUtc,
+                sessionId = m.SessionId,
+                sessionName = m.SessionId != null && sessionNames.TryGetValue(m.SessionId, out var sn) ? sn : null
+            }).ToList();
+        return new { sessions = list, matches, totalTracked = data.Matches.Count };
+    }
+
+    private ComparisonResult RunComparison(JsonObject? p)
+    {
+        var data = LoadComparisonData();
+        var byId = data.Matches
+            .GroupBy(m => m.Id, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        var sessionLabels = data.Sessions.ToDictionary(s => s.Id, s => s.Name, StringComparer.OrdinalIgnoreCase);
+
+        var a = ParseComparisonSide(p?["a"]?.AsObject());
+        var b = ParseComparisonSide(p?["b"]?.AsObject());
+        if (a.Type == "session") a.Label = a.SessionId != null && sessionLabels.TryGetValue(a.SessionId, out var an) ? an : "Session";
+        if (b.Type == "session") b.Label = b.SessionId != null && sessionLabels.TryGetValue(b.SessionId, out var bn) ? bn : "Session";
+        if (a.Type == "match")
+            a.Label = a.MatchId != null && byId.TryGetValue(a.MatchId, out var am) ? am.Label : "Match";
+        if (b.Type == "match")
+            b.Label = b.MatchId != null && byId.TryGetValue(b.MatchId, out var bm) ? bm.Label : "Match";
+        if (string.IsNullOrEmpty(a.Label)) a.Label = ComparisonCalculator.PresetLabel(a.Preset);
+        if (string.IsNullOrEmpty(b.Label)) b.Label = ComparisonCalculator.PresetLabel(b.Preset);
+
+        return ComparisonCalculator.Run(data.Matches, a, b, DateTime.UtcNow, GetStringOrNull(p, "game"));
+    }
+
+    private static ComparisonSide ParseComparisonSide(JsonObject? o)
+    {
+        var side = new ComparisonSide
+        {
+            Type = (GetStringOrNull(o, "type") ?? "period").ToLowerInvariant(),
+            SessionId = GetStringOrNull(o, "sessionId"),
+            MatchId = GetStringOrNull(o, "matchId"),
+            Preset = (GetStringOrNull(o, "preset") ?? "30d").ToLowerInvariant()
+        };
+        if (side.Type != "session" && side.Type != "match") side.Type = "period";
+        return side;
     }
 
     private SessionRecord StartSession(JsonObject? p)
@@ -254,11 +957,11 @@ public sealed class NexusBridge
         return _db.GetSessionById(id);
     }
 
-    private bool DeleteSession(string id)
+    private object DeleteSession(string id)
     {
         if (_db.GetActiveSession()?.Id == id) _watcher.StopSession();
-        _db.DeleteSession(id);
-        return true;
+        var undoId = _db.DeleteSession(id);
+        return new { ok = true, undoId };
     }
 
     private object ImportReplays(JsonObject? p)
@@ -272,8 +975,14 @@ public sealed class NexusBridge
                 if (!string.IsNullOrWhiteSpace(s)) paths.Add(s);
             }
         }
-        var imported = _watcher.ImportReplays(paths, GetStringOrNull(p, "sessionId"));
-        return new { importedCount = imported.Count, matches = imported };
+        var imported = _watcher.ImportReplays(paths, GetStringOrNull(p, "sessionId"), out var duplicates);
+        return new
+        {
+            importedCount = imported.Count,
+            matches = imported,
+            duplicateCount = duplicates.Count,
+            duplicates
+        };
     }
 
     private List<MatchRecord> GetMatches(string? sessionId, string? tournamentId)
@@ -295,6 +1004,7 @@ public sealed class NexusBridge
         if (p?.ContainsKey("mode") == true) m.Mode = GetString(p, "mode");
         if (p?.ContainsKey("placement") == true) m.Placement = GetInt(p, "placement");
         if (p?.ContainsKey("eliminations") == true) m.Eliminations = GetInt(p, "eliminations");
+        if (p?.ContainsKey("deaths") == true) m.Deaths = GetInt(p, "deaths");
         if (p?.ContainsKey("assists") == true) m.Assists = GetInt(p, "assists");
         if (p?.ContainsKey("damageDealt") == true) m.DamageDealt = GetInt(p, "damageDealt");
         if (p?.ContainsKey("damageTaken") == true) m.DamageTaken = GetInt(p, "damageTaken");
@@ -312,10 +1022,10 @@ public sealed class NexusBridge
         return updated;
     }
 
-    private bool DeleteMatch(string id)
+    private object DeleteMatch(string id)
     {
-        _db.DeleteMatch(id);
-        return true;
+        var undoId = _db.DeleteMatch(id);
+        return new { ok = true, undoId };
     }
 
     private object ExportMatchesCsv()
@@ -332,13 +1042,13 @@ public sealed class NexusBridge
 
             var matches = GetMatches(null, null);
             var sb = new StringBuilder();
-            sb.AppendLine("Label,Session,Tournament,RecordedAtUTC,Mode,Placement,Eliminations,Assists,DamageDealt,DamageTaken,DurationSec,Points,DropSpot,Tags,Notes,OriginalFile");
+            sb.AppendLine("Label,Session,Tournament,RecordedAtUTC,Mode,Placement,Eliminations,Deaths,Assists,DamageDealt,DamageTaken,DurationSec,Points,DropSpot,Tags,Notes,OriginalFile");
             foreach (var m in matches)
             {
                 sb.AppendLine(string.Join(",",
                     Csv(m.Label), Csv(m.SessionName), Csv(m.TournamentName), Csv(m.RecordedAtUtc),
                     Csv(m.Mode), m.Placement?.ToString() ?? "", m.Eliminations?.ToString() ?? "",
-                    m.Assists?.ToString() ?? "", m.DamageDealt?.ToString() ?? "", m.DamageTaken?.ToString() ?? "",
+                    m.Deaths?.ToString() ?? "", m.Assists?.ToString() ?? "", m.DamageDealt?.ToString() ?? "", m.DamageTaken?.ToString() ?? "",
                     m.DurationSeconds?.ToString() ?? "", m.ComputedPoints.ToString("0.##"),
                     Csv(m.DropSpot), Csv(m.Tags), Csv(m.Notes), Csv(m.OriginalFileName)));
             }
@@ -354,10 +1064,10 @@ public sealed class NexusBridge
         return _tournaments.Save(model);
     }
 
-    private bool DeleteTournament(string id)
+    private object DeleteTournament(string id)
     {
-        _tournaments.Delete(id);
-        return true;
+        var undoId = _tournaments.Delete(id);
+        return new { ok = true, undoId };
     }
 
     private object UpdateClip(JsonObject? p)
@@ -422,9 +1132,12 @@ public sealed class NexusBridge
     {
         if (p == null) throw new ArgumentException("Missing settings.");
         var updated = p.Deserialize<AppSettings>(JsonOpts) ?? throw new ArgumentException("Invalid settings payload.");
+        if (p["tourCompleted"] == null) updated.TourCompleted = _settings.Current.TourCompleted;
         var saved = _settings.Save(updated);
         _watcher.Reconfigure();
-        if (saved.ClipsEnabled)
+        StartupService.Apply(saved.StartWithWindows);
+        _tracking.RefreshOverview();
+        if (_settings.HasValidClipFolders())
         {
             _ = Task.Run(() => _clips.ScanAndRefresh());
         }
@@ -445,6 +1158,98 @@ public sealed class NexusBridge
                 return (object)new { ok = false, message = ex.Message };
             }
         });
+    }
+
+    private object GetDataDiagnostics()
+    {
+        return new
+        {
+            database = _db.GetDiagnostics(),
+            backups = _dataSafety.ListBackups(),
+            backupDirectory = _dataSafety.BackupDirectory,
+            autoBackupKeep = DataSafetyService.AutoBackupKeep,
+            deleted = _db.ListDeleted(50),
+            dataDirectory = _db.DataDirectory,
+            databasePath = _db.DatabasePath,
+            crashLog = new
+            {
+                path = CrashLogger.LogFilePath,
+                directory = CrashLogger.LogDirectory,
+                sizeBytes = CrashLogger.GetSizeBytes(),
+                text = CrashLogger.ReadTail(200)
+            }
+        };
+    }
+
+    private object PickBackupFile()
+    {
+        return InvokeUi(() =>
+        {
+            var ofd = new OpenFileDialog
+            {
+                Title = "Import NEXUS Backup",
+                Filter = "NEXUS database backup (*.db)|*.db|All files (*.*)|*.*"
+            };
+            if (ofd.ShowDialog(_window) != true) return (object)new { ok = false, cancelled = true };
+            return _dataSafety.InspectBackupFile(ofd.FileName);
+        });
+    }
+
+    private object RestoreBackup(JsonObject? p)
+    {
+        var path = GetString(p, "path");
+        if (string.IsNullOrWhiteSpace(path)) throw new InvalidOperationException("Choose a backup to restore.");
+        if (_db.GetActiveSession() != null)
+        {
+            try { _watcher.StopSession(); } catch { }
+        }
+        var result = _dataSafety.RestoreFromFile(path);
+        try
+        {
+            foreach (var def in GameCatalog.All)
+            {
+                try { _tracking.OnConfigSaved(def.Id); } catch { }
+            }
+            _tracking.RefreshOverview();
+        }
+        catch { }
+        return result;
+    }
+
+    private object RestoreDeleted(string id)
+    {
+        var result = _db.RestoreDeleted(id);
+        if (result.Ok)
+        {
+            try { _tracking.RefreshOverview(); } catch { }
+        }
+        return result;
+    }
+
+    private object OpenDataFolder(string? which)
+    {
+        var dir = which switch
+        {
+            "logs" => CrashLogger.LogDirectory,
+            "backups" => _dataSafety.BackupDirectory,
+            _ => _db.DataDirectory
+        };
+        Directory.CreateDirectory(dir);
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{dir}\"")
+            {
+                UseShellExecute = true
+            });
+        }
+        catch { }
+        return new { ok = true, path = dir };
+    }
+
+    private bool ClearCrashLog()
+    {
+        CrashLogger.Clear();
+        return true;
     }
 
     private object BackupDatabase()
@@ -489,17 +1294,117 @@ public sealed class NexusBridge
         });
     }
 
-    private string? PickImage()
+    private string? PickImage(string? title = null)
     {
         return InvokeUi(() =>
         {
             var dialog = new OpenFileDialog
             {
-                Title = "Choose background image",
+                Title = string.IsNullOrWhiteSpace(title) ? "Choose background image" : title,
                 Filter = "Images (*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif"
             };
             return dialog.ShowDialog(_window) == true ? dialog.FileName : null;
         });
+    }
+
+    private object SavePngBase64(string? data, string? defaultName)
+    {
+        var bytes = DecodeDataUrl(data, "image/png");
+        if (bytes.Length == 0) throw new ArgumentException("Missing or invalid PNG data.");
+        return InvokeUi(() =>
+        {
+            var sfd = new SaveFileDialog
+            {
+                Title = "Save PNG image",
+                Filter = "PNG image (*.png)|*.png",
+                FileName = string.IsNullOrWhiteSpace(defaultName) ? $"NEXUS-card-{DateTime.Now:yyyy-MM-dd}.png" : SafeName(defaultName!)
+            };
+            if (sfd.ShowDialog(_window) != true) return (object)new { ok = false, cancelled = true };
+            File.WriteAllBytes(sfd.FileName, bytes);
+            return new { ok = true, path = sfd.FileName };
+        });
+    }
+
+    private object CopyPngBase64(string? data)
+    {
+        var bytes = DecodeDataUrl(data, "image/png");
+        if (bytes.Length == 0) return new { ok = false, message = "Missing or invalid PNG data." };
+        return InvokeUi(() =>
+        {
+            try
+            {
+                using var ms = new MemoryStream(bytes);
+                var image = new BitmapImage();
+                image.BeginInit();
+                image.CacheOption = BitmapCacheOption.OnLoad;
+                image.StreamSource = ms;
+                image.EndInit();
+                image.Freeze();
+                Clipboard.SetImage(image);
+                return (object)new { ok = true };
+            }
+            catch (Exception ex)
+            {
+                return new { ok = false, message = ex.Message };
+            }
+        });
+    }
+
+    private object SaveHtmlFile(string html, string? defaultName)
+    {
+        if (string.IsNullOrWhiteSpace(html)) throw new ArgumentException("Missing HTML content.");
+        return InvokeUi(() =>
+        {
+            var sfd = new SaveFileDialog
+            {
+                Title = "Save standalone HTML page",
+                Filter = "HTML page (*.html)|*.html",
+                FileName = string.IsNullOrWhiteSpace(defaultName) ? "NEXUS-profile.html" : SafeName(defaultName!)
+            };
+            if (sfd.ShowDialog(_window) != true) return (object)new { ok = false, cancelled = true };
+            File.WriteAllText(sfd.FileName, html, new UTF8Encoding(false));
+            return new { ok = true, path = sfd.FileName };
+        });
+    }
+
+    private string ReadImageAsDataUrl(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            throw new InvalidOperationException("Image file not found.");
+        var ext = Path.GetExtension(path).ToLowerInvariant();
+        var mime = ext switch
+        {
+            ".png" => "image/png",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".webp" => "image/webp",
+            ".bmp" => "image/bmp",
+            ".gif" => "image/gif",
+            _ => throw new InvalidOperationException("Choose a PNG, JPG, WEBP, BMP or GIF image.")
+        };
+        var info = new FileInfo(path);
+        if (info.Length <= 0 || info.Length > 12 * 1024 * 1024)
+            throw new InvalidOperationException("Choose an image smaller than 12 MB.");
+        return $"data:{mime};base64,{Convert.ToBase64String(File.ReadAllBytes(path))}";
+    }
+
+    private static byte[] DecodeDataUrl(string? data, string mime)
+    {
+        if (string.IsNullOrWhiteSpace(data)) return Array.Empty<byte>();
+        var comma = data.IndexOf(',');
+        if (comma < 0) return Array.Empty<byte>();
+        var header = data[..comma].ToLowerInvariant();
+        if (!header.StartsWith($"data:{mime}", StringComparison.Ordinal) || !header.EndsWith(";base64", StringComparison.Ordinal))
+            return Array.Empty<byte>();
+        try { return Convert.FromBase64String(data[(comma + 1)..]); }
+        catch { return Array.Empty<byte>(); }
+    }
+
+    private static string SafeName(string name)
+    {
+        var clean = Path.GetFileName(name);
+        foreach (var c in Path.GetInvalidFileNameChars()) clean = clean.Replace(c, '_');
+        if (string.IsNullOrWhiteSpace(clean)) clean = "NEXUS-export";
+        return clean.Length > 80 ? clean[..80] : clean;
     }
 
     private string? SaveJsonFile(string? title, string? defaultName)

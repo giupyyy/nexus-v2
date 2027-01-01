@@ -126,5 +126,5 @@ public sealed class TournamentService
         return GetWithStats(t.Id) ?? t;
     }
 
-    public void Delete(string id) => _db.DeleteTournament(id);
+    public string? Delete(string id) => _db.DeleteTournament(id);
 }

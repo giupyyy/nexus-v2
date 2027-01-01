@@ -1,6 +1,7 @@
 import { invoke } from '../bridge.js';
 import { icon } from '../icons.js';
 import { esc, fmtBytes, fmtDateTime, emptyState, openModal, toast } from '../ui.js';
+import { hydrateClipThumbs } from '../clip-thumbs.js';
 
 export async function renderClips(root, ctx) {
   let [clips, matches] = await Promise.all([
@@ -11,8 +12,11 @@ export async function renderClips(root, ctx) {
   let folderFilter = 'ALL';
   let search = '';
   let favOnly = false;
+  let searchTimer = 0;
 
   const render = () => {
+    const searchWasFocused = document.activeElement?.id === 'cl-search';
+    const caret = searchWasFocused ? { start: document.activeElement.selectionStart, end: document.activeElement.selectionEnd } : null;
     const groups = Array.from(new Set(clips.map((c) => c.folderGroup))).sort();
     const filtered = clips.filter((c) => {
       if (folderFilter !== 'ALL' && c.folderGroup !== folderFilter) return false;
@@ -52,13 +56,13 @@ export async function renderClips(root, ctx) {
           ? emptyState({
               iconName: 'clips',
               title: clips.length === 0 ? 'No video clips indexed yet' : 'No clips match your filters',
-              desc: 'Click Rescan Folders to index .mp4/.mkv/.mov files from your Rewind folder (and any extra folders configured in Settings).',
-              actionHtml: `<button class="btn btn-primary btn-sm" id="cl-empty-scan" type="button">${icon('refresh', 14)}<span>Scan Rewind Folder</span></button>`
+              desc: 'Choose a clips folder in Settings, then rescan to index .mp4/.mkv/.mov files from your folders.',
+              actionHtml: `<button class="btn btn-primary btn-sm" id="cl-empty-scan" type="button">${icon('refresh', 14)}<span>Rescan Folders</span></button><button class="btn btn-sm" id="cl-empty-settings" type="button">${icon('settings', 14)}<span>Clips Settings</span></button>`
             })
           : `<div class="clips-grid">
               ${filtered.map((c) => `
                 <article class="clip-card">
-                  <div class="clip-thumb cl-play" data-id="${esc(c.id)}">
+                  <div class="clip-thumb cl-play" data-id="${esc(c.id)}" data-clip-id="${esc(c.id)}">
                     <div class="clip-thumb-top">
                       <span class="badge">${esc(c.folderGroup)}</span>
                       ${c.isFavorite ? `<span class="badge badge-volt">${icon('star', 10)}</span>` : ''}
@@ -87,7 +91,22 @@ export async function renderClips(root, ctx) {
       </div>
     `;
 
-    root.querySelector('#cl-search')?.addEventListener('input', (e) => { search = e.target.value; render(); });
+    if (searchWasFocused) {
+      const el = root.querySelector('#cl-search');
+      if (el) {
+        el.focus();
+        const len = el.value.length;
+        const start = Math.min(caret?.start ?? len, len);
+        const end = Math.min(caret?.end ?? len, len);
+        el.setSelectionRange(start, end);
+      }
+    }
+    root.querySelector('#cl-search')?.addEventListener('input', (e) => {
+      search = e.target.value;
+      // Debounce the re-render so fast typing never lands on a replaced input.
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => { searchTimer = 0; if (root.isConnected) render(); }, 160);
+    });
     root.querySelector('#cl-folder')?.addEventListener('change', (e) => { folderFilter = e.target.value; render(); });
     root.querySelector('#cl-fav')?.addEventListener('click', () => { favOnly = !favOnly; render(); });
 
@@ -99,6 +118,7 @@ export async function renderClips(root, ctx) {
     };
     root.querySelector('#cl-rescan')?.addEventListener('click', doScan);
     root.querySelector('#cl-empty-scan')?.addEventListener('click', doScan);
+    root.querySelector('#cl-empty-settings')?.addEventListener('click', () => ctx.navigate('settings'));
 
     root.querySelector('#cl-autolink')?.addEventListener('click', async () => {
       const r = await invoke('clips:autoLink');
@@ -144,6 +164,8 @@ export async function renderClips(root, ctx) {
         toast('Clip path copied to clipboard.', 'ok');
       });
     });
+
+    hydrateClipThumbs(root, filtered);
   };
 
   render();
@@ -174,12 +196,10 @@ export function openClipPlayerModal(clip, matches, onUpdated) {
           <input class="input" id="cp-tags" value="${esc(clip.tags || '')}" placeholder="1v2, headshot, endgame" />
         </div>
       </div>
-      <div class="row-between">
-        <label class="row" style="cursor:pointer;font-size:12.5px">
-          <input type="checkbox" id="cp-fav" ${clip.isFavorite ? 'checked' : ''} />
-          <span>Mark as Favorite</span>
-        </label>
-      </div>
+      <label class="row-between cp-fav-row">
+        <span style="font-size:12.5px;color:var(--text-secondary)">Mark as Favorite</span>
+        <span class="switch"><input type="checkbox" id="cp-fav" ${clip.isFavorite ? 'checked' : ''} /><span class="switch-track"></span></span>
+      </label>
       <div class="field">
         <label class="field-label">Notes</label>
         <textarea class="textarea" id="cp-notes" style="min-height:54px">${esc(clip.notes || '')}</textarea>

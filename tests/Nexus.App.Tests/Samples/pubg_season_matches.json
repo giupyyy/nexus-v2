@@ -1,0 +1,16 @@
+{
+  "data": {
+    "type": "playerSeason",
+    "id": "account.5f0a1b2c3d4e5f60718293a4/division.bro.official.pc-2018-36",
+    "attributes": { "gameModeStats": {} },
+    "relationships": {
+      "season": { "data": { "type": "season", "id": "division.bro.official.pc-2018-36" } },
+      "matches": {
+        "data": [
+          { "type": "match", "id": "9c8b7a6d5e4f3a2b1c0d9e8f" },
+          { "type": "match", "id": "1a2b3c4d5e6f7a8b9c0d1e2f" }
+        ]
+      }
+    }
+  }
+}

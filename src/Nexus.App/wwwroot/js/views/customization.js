@@ -1,10 +1,16 @@
 import { invoke } from '../bridge.js';
 import { icon } from '../icons.js';
-import { esc, toast } from '../ui.js';
-import { appState, saveCustomization, NAV_ITEMS } from '../app.js';
-import { PRESETS, WIDGET_META, sanitizeCustomization } from '../customization.js';
+import { esc, toast, openModal } from '../ui.js';
+import { appState, saveCustomization } from '../app.js';
+import { PRESETS, FONT_PAIRINGS, PATTERNS, WIDGET_META, DEFAULT_CUSTOMIZATION, sanitizeCustomization, loadMyThemes, saveMyTheme, deleteMyTheme } from '../customization.js';
 
 let activeTab = 'appearance';
+
+const rangePct = (value, min, max) => {
+  const n = Number(value);
+  if (!Number.isFinite(n) || max === min) return '50%';
+  return `${Math.max(0, Math.min(100, ((n - min) / (max - min)) * 100))}%`;
+};
 
 export async function renderCustomization(root, ctx) {
   let statusText = 'Saved automatically';
@@ -41,7 +47,76 @@ export async function renderCustomization(root, ctx) {
       <span>${esc(statusText)}</span>
     </span>`;
 
-  const renderAppearance = (c) => `
+  const rangeField = ({ field, label, min, max, value, unit = '' }) => `
+    <div class="range-field">
+      <div class="range-head">
+        <span class="range-label">${esc(label)}</span>
+        <span class="range-value mono" id="lbl-${field}">${value}${unit}</span>
+      </div>
+      <input class="cust-range" type="range" min="${min}" max="${max}" step="1" data-slider="${field}" value="${value}" style="--pct:${rangePct(value, min, max)}" />
+      <div class="range-ends"><span>${min}${unit}</span><span>${max}${unit}</span></div>
+    </div>`;
+
+  const previewHtml = () => `
+    <div class="np-app">
+      <div class="np-side">
+        <div class="np-brand"><span class="np-logo"></span><span>NEXUS</span></div>
+        <div class="np-nav active"><span class="np-nav-dot"></span><span class="np-nav-bar"></span></div>
+        <div class="np-nav"><span class="np-nav-dot"></span><span class="np-nav-bar"></span></div>
+        <div class="np-nav"><span class="np-nav-dot"></span><span class="np-nav-bar"></span></div>
+        <div class="np-nav"><span class="np-nav-dot"></span><span class="np-nav-bar"></span></div>
+        <div class="np-side-foot"></div>
+      </div>
+      <div class="np-main">
+        <div class="np-top">
+          <div class="np-top-text"><strong>Dashboard</strong><span>Your games at a glance</span></div>
+          <span class="badge badge-volt">LIVE</span>
+        </div>
+        <div class="np-hero">
+          <div>
+            <div class="np-hero-title">Good evening</div>
+            <div class="np-hero-sub">NEXUS tracks your games automatically. Set up a game once, then just play.</div>
+          </div>
+          <span class="np-btn np-btn-primary">Set up Auto Tracking</span>
+        </div>
+        <div class="np-grid">
+          <div class="np-widget np-span-2">
+            <div class="np-w-head"><span>Your Games</span><span class="np-chip">3 tracked</span></div>
+            <div class="np-games">
+              <div class="np-game"><span class="np-game-ic"></span><div><strong>Valorant</strong><small>67% win rate · 1.50 K/D</small></div></div>
+              <div class="np-game"><span class="np-game-ic cyan"></span><div><strong>Counter-Strike 2</strong><small>50% win rate · 1.38 K/D</small></div></div>
+              <div class="np-game"><span class="np-game-ic soft"></span><div><strong>Rocket League</strong><small>100% win rate · 2 goals</small></div></div>
+            </div>
+          </div>
+          <div class="np-widget">
+            <div class="np-w-head"><span>Recent Matches</span><span class="np-chip">Live</span></div>
+            <div class="np-rows">
+              <div class="np-row"><span class="np-dot ok"></span><span class="np-bar wide"></span><span class="np-tag win">Win</span></div>
+              <div class="np-row"><span class="np-dot ok"></span><span class="np-bar"></span><span class="np-tag win">Win</span></div>
+              <div class="np-row"><span class="np-dot bad"></span><span class="np-bar wide"></span><span class="np-tag loss">Loss</span></div>
+              <div class="np-row"><span class="np-dot ok"></span><span class="np-bar"></span><span class="np-tag win">Win</span></div>
+            </div>
+          </div>
+          <div class="np-widget">
+            <div class="np-w-head"><span>Tracking Status</span></div>
+            <div class="np-rows">
+              <div class="np-row"><span class="np-dot ok"></span><span class="np-bar"></span><span class="np-tag">Armed</span></div>
+              <div class="np-row"><span class="np-dot"></span><span class="np-bar wide"></span><span class="np-tag">Off</span></div>
+              <div class="np-row"><span class="np-dot ok"></span><span class="np-bar"></span><span class="np-tag">Armed</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="np-actions">
+          <span class="np-btn np-btn-primary">Open Auto Tracking</span>
+          <span class="np-btn">Compare</span>
+          <span class="np-tag cyan">Cyan accent</span>
+        </div>
+      </div>
+    </div>`;
+
+  const renderAppearance = (c) => {
+    const myThemes = loadMyThemes();
+    return `
     <div class="stack-16">
       <section class="card stack-12">
         <div class="card-header" style="margin-bottom:2px">
@@ -49,6 +124,7 @@ export async function renderCustomization(root, ctx) {
             <div class="card-title">${icon('sparkles', 15)}<span>Theme Presets</span></div>
             <div class="card-sub">Start from a curated look, then fine-tune every control below. ${c.preset === 'custom' ? '<span class="badge badge-volt" style="margin-left:6px">CUSTOM</span>' : ''}</div>
           </div>
+          <button class="btn btn-sm" id="cust-save-theme" type="button">${icon('plus', 14)}<span>Save Current as Theme</span></button>
         </div>
         <div class="preset-grid">
           ${Object.entries(PRESETS).map(([key, p]) => `
@@ -57,6 +133,7 @@ export async function renderCustomization(root, ctx) {
                 <span class="preset-swatch" style="background:${p.background}"></span>
                 <span class="preset-swatch" style="background:${p.card}"></span>
                 <span class="preset-swatch" style="background:${p.accent}"></span>
+                <span class="preset-swatch" style="background:${p.accent2}"></span>
               </div>
               <span class="preset-name">${esc(p.name)}</span>
               <span class="preset-desc">${esc(p.desc)}</span>
@@ -65,16 +142,44 @@ export async function renderCustomization(root, ctx) {
         </div>
       </section>
 
+      ${myThemes.length > 0 ? `
+      <section class="card stack-12">
+        <div class="card-header" style="margin-bottom:2px">
+          <div>
+            <div class="card-title">${icon('star', 15)}<span>My Saved Themes</span></div>
+            <div class="card-sub">Your own looks saved on this PC. Background image is not saved with a theme.</div>
+          </div>
+        </div>
+        <div class="preset-grid">
+          ${myThemes.map((t) => `
+            <div class="preset-card my-theme" data-my-theme="${esc(t.id)}" role="button" tabindex="0">
+              <div class="row-between">
+                <div class="preset-swatches">
+                  <span class="preset-swatch" style="background:${t.data.backgroundColor}"></span>
+                  <span class="preset-swatch" style="background:${t.data.cardColor}"></span>
+                  <span class="preset-swatch" style="background:${t.data.accentColor}"></span>
+                </div>
+                <button class="icon-btn my-theme-del" data-del-theme="${esc(t.id)}" type="button" title="Delete theme">${icon('trash', 13)}</button>
+              </div>
+              <span class="preset-name">${esc(t.name)}</span>
+              <span class="preset-desc">${esc((FONT_PAIRINGS[t.data.fontPairing] || {}).label || 'Modern')} · ${esc((PATTERNS[t.data.backgroundPattern] || {}).label || 'Aurora')}</span>
+            </div>
+          `).join('')}
+        </div>
+      </section>` : ''}
+
       <section class="card stack-12">
         <div class="card-header" style="margin-bottom:2px">
           <div>
             <div class="card-title">${icon('palette', 15)}<span>Custom Colors</span></div>
-            <div class="card-sub">Accent, background and card colors — text contrast and accent readability are adjusted automatically.</div>
+            <div class="card-sub">Accent, secondary accent, background and card colors — contrast is adjusted automatically.</div>
           </div>
+          ${c.backgroundImagePath && c.adaptiveBackground ? `<span class="badge badge-cyan" title="Turn off Match colors to background image to use your own colors">ADAPTIVE FROM IMAGE</span>` : ''}
         </div>
         <div class="color-row">
           ${[
             ['accentColor', 'Accent Color'],
+            ['accent2Color', 'Secondary Accent'],
             ['backgroundColor', 'Background Color'],
             ['cardColor', 'Card Color']
           ].map(([field, label]) => `
@@ -97,18 +202,9 @@ export async function renderCustomization(root, ctx) {
           </div>
         </div>
         <div class="form-grid-2">
-          <div class="slider-field">
-            <div class="slider-head"><span>Font Size</span><span class="mono" id="lbl-fontScale">${Math.round(c.fontScale * 100)}%</span></div>
-            <input class="cust-range" type="range" min="85" max="130" step="1" data-slider="fontScale" value="${Math.round(c.fontScale * 100)}" />
-          </div>
-          <div class="slider-field">
-            <div class="slider-head"><span>Corner Radius</span><span class="mono" id="lbl-cornerRadius">${c.cornerRadius}px</span></div>
-            <input class="cust-range" type="range" min="0" max="22" step="1" data-slider="cornerRadius" value="${c.cornerRadius}" />
-          </div>
-          <div class="slider-field">
-            <div class="slider-head"><span>Card Transparency</span><span class="mono" id="lbl-transparency">${c.transparency}%</span></div>
-            <input class="cust-range" type="range" min="0" max="35" step="1" data-slider="transparency" value="${c.transparency}" />
-          </div>
+          ${rangeField({ field: 'fontScale', label: 'Font Size', min: 85, max: 130, value: Math.round(c.fontScale * 100), unit: '%' })}
+          ${rangeField({ field: 'cornerRadius', label: 'Corner Radius', min: 0, max: 22, value: c.cornerRadius, unit: 'px' })}
+          ${rangeField({ field: 'transparency', label: 'Card Transparency', min: 0, max: 35, value: c.transparency, unit: '%' })}
           <div class="field">
             <label class="field-label">Interface Density</label>
             <div class="segmented">
@@ -118,13 +214,59 @@ export async function renderCustomization(root, ctx) {
             </div>
           </div>
         </div>
-        <div class="toggle-row">
-          <div>
-            <div style="font-weight:600">Animations</div>
-            <div style="font-size:11.5px;color:var(--text-muted)">Smooth view transitions, pulsing live indicators and hover motion.</div>
+        <div class="form-grid-2">
+          <div class="field">
+            <label class="field-label">Font Style</label>
+            <div class="segmented">
+              ${Object.entries(FONT_PAIRINGS).map(([id, f]) => `
+                <button type="button" data-font="${id}" class="${c.fontPairing === id ? 'active' : ''}" title="${esc(f.desc)}">${esc(f.label)}</button>
+              `).join('')}
+            </div>
+            <div class="field-hint">${esc((FONT_PAIRINGS[c.fontPairing] || FONT_PAIRINGS.modern).desc)}</div>
           </div>
-          <label class="switch"><input type="checkbox" id="cust-animations" ${c.animations ? 'checked' : ''} /><span class="switch-track"></span></label>
+          <div class="field">
+            <label class="field-label">Background Pattern</label>
+            <div class="segmented">
+              ${Object.entries(PATTERNS).map(([id, p]) => `
+                <button type="button" data-pattern="${id}" class="${c.backgroundPattern === id ? 'active' : ''}" title="${esc(p.desc)}">${esc(p.label)}</button>
+              `).join('')}
+            </div>
+            <div class="field-hint">${esc((PATTERNS[c.backgroundPattern] || PATTERNS.aurora).desc)}</div>
+          </div>
         </div>
+        <div class="set-rows">
+          <label class="set-row set-row-toggle">
+            <span class="set-row-text">
+              <span class="set-row-title">Accent Glow</span>
+              <span class="set-row-desc">Adds a soft glow to primary buttons, active nav items and cards.</span>
+            </span>
+            <span class="switch"><input type="checkbox" id="cust-glow" ${c.glow ? 'checked' : ''} /><span class="switch-track"></span></span>
+          </label>
+          <label class="set-row set-row-toggle">
+            <span class="set-row-text">
+              <span class="set-row-title">Animations</span>
+              <span class="set-row-desc">Smooth view transitions, pulsing live indicators and hover motion.</span>
+            </span>
+            <span class="switch"><input type="checkbox" id="cust-animations" ${c.animations ? 'checked' : ''} /><span class="switch-track"></span></span>
+          </label>
+        </div>
+        <div class="anim-options ${c.animations ? '' : 'anim-options-off'}">
+          <label class="anim-opt"><input type="checkbox" data-anim="animTransitions" ${c.animTransitions ? 'checked' : ''} /><span>View &amp; panel transitions</span></label>
+          <label class="anim-opt"><input type="checkbox" data-anim="animHover" ${c.animHover ? 'checked' : ''} /><span>Hover motion</span></label>
+          <label class="anim-opt"><input type="checkbox" data-anim="animPulse" ${c.animPulse ? 'checked' : ''} /><span>Live pulse indicators</span></label>
+          <label class="anim-opt"><input type="checkbox" data-anim="animBackground" ${c.animBackground ? 'checked' : ''} /><span>Ambient background motion</span></label>
+          <label class="anim-opt"><input type="checkbox" data-anim="pauseWhenUnfocused" ${c.pauseWhenUnfocused ? 'checked' : ''} /><span>Pause animations when NEXUS is not focused</span></label>
+        </div>
+      </section>
+
+      <section class="card stack-12">
+        <div class="card-header" style="margin-bottom:2px">
+          <div>
+            <div class="card-title">${icon('eye', 15)}<span>Live Preview</span></div>
+            <div class="card-sub">Sample dashboard using your current colors, fonts, radius and pattern.</div>
+          </div>
+        </div>
+        ${previewHtml()}
       </section>
 
       <section class="card stack-12">
@@ -138,117 +280,188 @@ export async function renderCustomization(root, ctx) {
             ${c.backgroundImagePath ? `<button class="btn btn-sm btn-danger" id="cust-clear-image" type="button">${icon('trash', 14)}<span>Remove</span></button>` : ''}
           </div>
         </div>
-        ${c.backgroundImagePath
-          ? `<div class="mono" style="font-size:11.5px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.backgroundImagePath)}</div>`
-          : `<div style="font-size:12px;color:var(--text-muted)">No background image selected.</div>`}
-        <div class="form-grid-2">
-          <div class="slider-field">
-            <div class="slider-head"><span>Image Dim</span><span class="mono" id="lbl-backgroundDim">${c.backgroundDim}%</span></div>
-            <input class="cust-range" type="range" min="0" max="90" step="1" data-slider="backgroundDim" value="${c.backgroundDim}" />
-          </div>
-          <div class="slider-field">
-            <div class="slider-head"><span>Image Blur</span><span class="mono" id="lbl-backgroundBlur">${c.backgroundBlur}px</span></div>
-            <input class="cust-range" type="range" min="0" max="24" step="1" data-slider="backgroundBlur" value="${c.backgroundBlur}" />
-          </div>
+        <div>
+          <div class="field-label" style="margin-bottom:6px">Wallpaper Gallery</div>
+          <div class="wallpaper-grid" id="cust-wallpapers"><div class="field-hint">Loading wallpapers…</div></div>
         </div>
+        ${c.backgroundImagePath
+          ? `<div class="set-path mono" title="${esc(c.backgroundImagePath)}">${esc(c.backgroundImagePath)}</div>`
+          : `<div class="set-hint">No background image selected.</div>`}
+        <div class="form-grid-2">
+          ${rangeField({ field: 'backgroundDim', label: 'Image Dim', min: 0, max: 90, value: c.backgroundDim, unit: '%' })}
+          ${rangeField({ field: 'backgroundBlur', label: 'Image Blur', min: 0, max: 24, value: c.backgroundBlur, unit: 'px' })}
+        </div>
+        <div class="set-rows">
+          <label class="set-row set-row-toggle">
+            <span class="set-row-text">
+              <span class="set-row-title">Match colors to background image</span>
+              <span class="set-row-desc">Picks the main colors of your image for accents and glass surfaces, and keeps the image clear (at most 24% dim).</span>
+            </span>
+            <span class="switch" title="Match colors to background image"><input type="checkbox" id="cust-adaptive" ${c.adaptiveBackground ? 'checked' : ''} ${c.backgroundImagePath ? '' : 'disabled'} /><span class="switch-track"></span></span>
+          </label>
+        </div>
+        ${!c.backgroundImagePath ? '<div class="set-hint">Choose a background image first to turn on adaptive colors.</div>' : ''}
       </section>
     </div>`;
+  };
+
+  const mockWidget = (w) => {
+    switch (w.id) {
+      case 'hero':
+        return `<div class="dw-hero"><div><div class="dw-hero-title">Good evening</div><div class="dw-hero-sub">NEXUS tracks your games automatically.</div></div><span class="dw-btn-primary">Auto Tracking</span></div>`;
+      case 'games':
+        return `<div class="dw-widget">
+          <div class="dw-w-head"><span>Your Games</span><span class="dw-chip">3 tracked</span></div>
+          <div class="dw-games">
+            <div class="dw-game"><span class="dw-game-dot"></span><div><strong>Valorant</strong><small>67% WR · 1.50 K/D</small></div></div>
+            <div class="dw-game"><span class="dw-game-dot cyan"></span><div><strong>Counter-Strike 2</strong><small>50% WR · 1.38 K/D</small></div></div>
+            <div class="dw-game"><span class="dw-game-dot soft"></span><div><strong>Rocket League</strong><small>100% WR · 2 goals</small></div></div>
+          </div>
+        </div>`;
+      case 'recentMatches':
+        return `<div class="dw-widget">
+          <div class="dw-w-head"><span>Recent Matches</span><span class="dw-chip">All games</span></div>
+          <div class="dw-rows">
+            <div class="dw-row"><span class="dw-dot ok"></span><span class="dw-row-main">Valorant · Ascent</span><span class="dw-badge win">Win</span></div>
+            <div class="dw-row"><span class="dw-dot ok"></span><span class="dw-row-main">CS2 · Mirage</span><span class="dw-badge win">Win</span></div>
+            <div class="dw-row"><span class="dw-dot bad"></span><span class="dw-row-main">Valorant · Haven</span><span class="dw-badge loss">Loss</span></div>
+          </div>
+        </div>`;
+      case 'telemetry':
+        return `<div class="dw-widget">
+          <div class="dw-w-head"><span>System</span><span class="dw-chip">Live</span></div>
+          <div class="dw-telemetry">
+            <div class="dw-stat"><small>CPU</small><strong>12%</strong><span class="dw-track"><span style="width:34%"></span></span></div>
+            <div class="dw-stat"><small>RAM</small><strong>43%</strong><span class="dw-track accent"><span style="width:43%"></span></span></div>
+            <div class="dw-stat"><small>NET</small><strong>3 KB/s</strong><span class="dw-track cyan"><span style="width:22%"></span></span></div>
+            <div class="dw-stat"><small>GPU</small><strong>4%</strong><span class="dw-track violet"><span style="width:12%"></span></span></div>
+          </div>
+        </div>`;
+      case 'trackingStatus':
+        return `<div class="dw-widget">
+          <div class="dw-w-head"><span>Tracking Status</span></div>
+          <div class="dw-rows">
+            <div class="dw-row"><span class="dw-dot ok"></span><span class="dw-row-main">Valorant</span><span class="dw-badge win">Armed</span></div>
+            <div class="dw-row"><span class="dw-dot"></span><span class="dw-row-main">Counter-Strike 2</span><span class="dw-badge">Off</span></div>
+            <div class="dw-row"><span class="dw-dot"></span><span class="dw-row-main">Rocket League</span><span class="dw-badge">Off</span></div>
+          </div>
+        </div>`;
+      case 'tournaments':
+        return `<div class="dw-widget">
+          <div class="dw-w-head"><span>Tournament Snapshot</span></div>
+          <div class="dw-tourney"><div><strong>Solo Cash Cup</strong><small>6 games · EU</small></div><span class="dw-points">128</span></div>
+        </div>`;
+      case 'insights':
+        return `<div class="dw-widget">
+          <div class="dw-w-head"><span>Fortnite Match Insights</span></div>
+          <div class="dw-telemetry three">
+            <div class="dw-stat"><small>Avg place</small><strong>#6.2</strong></div>
+            <div class="dw-stat"><small>Avg elims</small><strong>7.4</strong></div>
+            <div class="dw-stat"><small>Best spot</small><strong>Lazy Lake</strong></div>
+          </div>
+        </div>`;
+      case 'recentSessions':
+        return `<div class="dw-widget">
+          <div class="dw-w-head"><span>Fortnite Sessions</span></div>
+          <div class="dw-rows">
+            <div class="dw-row"><span class="dw-dot ok"></span><span class="dw-row-main">Ranked grind</span><span class="dw-chip">6 games</span></div>
+            <div class="dw-row"><span class="dw-dot ok"></span><span class="dw-row-main">Cash cup</span><span class="dw-chip">4 games</span></div>
+          </div>
+        </div>`;
+      case 'recentClips':
+        return `<div class="dw-widget">
+          <div class="dw-w-head"><span>Recent Clips</span></div>
+          <div class="dw-clips"><span class="dw-clip"></span><span class="dw-clip b"></span></div>
+        </div>`;
+      default:
+        return `<div class="dw-widget"><div class="dw-w-head"><span>${esc((WIDGET_META[w.id] || {}).label || w.id)}</span></div></div>`;
+    }
+  };
 
   const renderLayout = (c) => {
     const widgets = c.dashboardWidgets.slice().sort((a, b) => a.order - b.order);
+    const visible = widgets.filter((w) => w.visible);
     return `
-      <div class="stack-16">
-        <section class="card stack-12">
-          <div class="card-header" style="margin-bottom:2px">
+      <div class="layout-studio">
+        <section class="card layout-editor-card">
+          <div class="layout-editor-head">
             <div>
-              <div class="card-title">${icon('layout', 15)}<span>Dashboard Widgets</span></div>
-              <div class="card-sub">Drag to reorder, toggle full/half width, or hide widgets you don't need. Changes apply live on your Dashboard.</div>
+              <div class="card-title">${icon('layout', 15)}<span>Dashboard widgets</span></div>
+              <div class="card-sub">Drag cards or widgets in the live preview to move them. Press − on a preview widget to hide it. Changes save and apply live.</div>
             </div>
-            <button class="btn btn-sm btn-ghost" type="button" id="cust-open-dashboard">${icon('dashboard', 14)}<span>View Dashboard</span></button>
+            <div class="row-wrap">
+              <span class="layout-count"><strong>${visible.length}</strong> shown · ${widgets.length - visible.length} hidden</span>
+              <button class="btn btn-sm btn-primary" id="cust-add-widget" type="button">${icon('plus', 14)}<span>Add widget</span></button>
+              <button class="btn btn-xs btn-ghost" id="cust-reset-layout" type="button">${icon('rotate', 12)}<span>Reset layout</span></button>
+              <button class="btn btn-xs btn-ghost" id="cust-open-dashboard" type="button">${icon('dashboard', 13)}<span>View Dashboard</span></button>
+            </div>
           </div>
-          <div class="stack-8" id="widget-list">
+          <div class="widget-cards" id="widget-list">
             ${widgets.map((w, i) => {
-              const meta = WIDGET_META[w.id] || { label: w.id, desc: '' };
-              const disabledClips = w.id === 'recentClips' && !appState.clipsEnabled;
+              const meta = WIDGET_META[w.id] || { label: w.id, desc: '', icon: 'layout' };
+              const optional = ['recentSessions', 'tournaments', 'insights'].includes(w.id);
               return `
-                <div class="layout-row" draggable="true" data-widget-row="${w.id}" data-idx="${i}">
-                  <span class="drag-handle" title="Drag to reorder">${icon('grip', 15)}</span>
-                  <div style="min-width:0;flex:1">
-                    <div class="layout-name">${esc(meta.label)} ${disabledClips ? '<span class="badge" style="margin-left:6px">Clips off</span>' : ''}</div>
-                    <div class="layout-hint">${esc(meta.desc)}</div>
-                  </div>
-                  <div class="layout-actions">
-                    <button class="icon-btn" data-w-up="${i}" type="button" title="Move up" ${i === 0 ? 'disabled' : ''}>${icon('arrowUp', 14)}</button>
-                    <button class="icon-btn" data-w-down="${i}" type="button" title="Move down" ${i === widgets.length - 1 ? 'disabled' : ''}>${icon('arrowDown', 14)}</button>
-                    <button class="btn btn-xs" data-w-span="${w.id}" type="button" title="Toggle widget width">${w.span === 2 ? 'Full' : 'Half'}</button>
-                    <button class="btn btn-xs ${w.visible ? '' : 'btn-ghost'}" data-w-vis="${w.id}" type="button" title="Show / hide widget">${icon(w.visible ? 'eye' : 'eyeOff', 13)}</button>
-                  </div>
-                </div>`;
-            }).join('')}
-          </div>
-        </section>
-
-        <section class="card stack-12">
-          <div class="card-title">${icon('sparkles', 15)}<span>Live Layout Preview</span></div>
-          <div class="mini-preview">
-            ${widgets.filter((w) => w.visible).map((w) => `
-              <div class="mini-widget span-${w.span}" style="opacity:${w.id === 'recentClips' && !appState.clipsEnabled ? 0.45 : 1}">
-                ${icon((WIDGET_META[w.id] && WIDGET_META[w.id].icon) || 'layout', 13)}
-                <span>${esc((WIDGET_META[w.id] || {}).label || w.id)}</span>
-              </div>
-            `).join('')}
-          </div>
-        </section>
-      </div>`;
-  };
-
-  const renderSidebar = (c) => {
-    const items = c.sidebarOrder.map((id) => NAV_ITEMS.find((n) => n.id === id)).filter(Boolean);
-    return `
-      <div class="stack-16">
-        <section class="card stack-12">
-          <div class="card-header" style="margin-bottom:2px">
-            <div>
-              <div class="card-title">${icon('layout', 15)}<span>Sidebar Order &amp; Visibility</span></div>
-              <div class="card-sub">Reorder or hide navigation entries. Settings is always visible so you can never lose access.</div>
-            </div>
-          </div>
-          <div class="stack-8">
-            ${items.map((item, i) => {
-              const hidden = c.hiddenNav.includes(item.id);
-              const clipsOff = item.id === 'clips' && !appState.clipsEnabled;
-              return `
-                <div class="layout-row" draggable="true" data-nav-row="${item.id}" data-idx="${i}">
-                  <span class="drag-handle" title="Drag to reorder">${icon('grip', 15)}</span>
-                  <span style="color:var(--text-secondary)">${icon(item.icon, 15)}</span>
-                  <div style="min-width:0;flex:1">
-                    <div class="layout-name">${esc(item.label)}
-                      ${item.locked ? '<span class="badge badge-ok" style="margin-left:6px">Always visible</span>' : ''}
-                      ${clipsOff ? '<span class="badge" style="margin-left:6px">Enable clips in Settings</span>' : ''}
+                <div class="widget-card ${w.visible ? '' : 'is-hidden'}" draggable="true" data-widget-row="${w.id}" data-idx="${i}">
+                  <span class="widget-drag" title="Drag to reorder">${icon('grip', 15)}</span>
+                  <div class="widget-main">
+                    <div class="widget-top">
+                      <span class="widget-ic">${icon(meta.icon || 'layout', 16)}</span>
+                      <div class="widget-title"><span class="widget-title-text">${esc(meta.label)}</span>${optional ? '<span class="widget-tag">Optional</span>' : ''}</div>
+                      <label class="switch widget-switch" title="${w.visible ? 'Hide widget' : 'Show widget'}">
+                        <input type="checkbox" data-w-vis="${w.id}" ${w.visible ? 'checked' : ''} />
+                        <span class="switch-track"></span>
+                      </label>
                     </div>
-                    <div class="layout-hint">${esc(item.subtitle)}</div>
-                  </div>
-                  <div class="layout-actions">
-                    <button class="icon-btn" data-n-up="${i}" type="button" title="Move up" ${i === 0 ? 'disabled' : ''}>${icon('arrowUp', 14)}</button>
-                    <button class="icon-btn" data-n-down="${i}" type="button" title="Move down" ${i === items.length - 1 ? 'disabled' : ''}>${icon('arrowDown', 14)}</button>
-                    ${item.locked
-                      ? `<span class="icon-btn" style="opacity:0.4;cursor:not-allowed" title="Settings cannot be hidden">${icon('lock', 14)}</span>`
-                      : `<button class="btn btn-xs ${hidden ? '' : 'btn-ghost'}" data-n-vis="${item.id}" type="button" title="Show / hide">${icon(hidden ? 'eyeOff' : 'eye', 13)}</button>`}
+                    <div class="widget-bottom">
+                      <div class="widget-desc" title="${esc(meta.desc)}">${esc(meta.desc)}</div>
+                      <div class="widget-controls">
+                        <div class="segmented seg-sm" role="group" aria-label="Widget width">
+                          <button type="button" class="${w.span === 1 ? 'active' : ''}" data-w-span="${w.id}" data-span="1" title="Half width">Half</button>
+                          <button type="button" class="${w.span === 2 ? 'active' : ''}" data-w-span="${w.id}" data-span="2" title="Full width">Full</button>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>`;
             }).join('')}
           </div>
         </section>
 
-        <section class="card stack-12">
-          <div class="toggle-row">
-            <div>
-              <div style="font-weight:600">Collapse sidebar by default</div>
-              <div style="font-size:11.5px;color:var(--text-muted)">Compact icon rail with tooltips. You can also toggle this from the sidebar header at any time.</div>
-            </div>
-            <label class="switch"><input type="checkbox" id="cust-collapse" ${c.sidebarCollapsed ? 'checked' : ''} /><span class="switch-track"></span></label>
+        <aside class="layout-preview-col">
+          <div class="layout-preview-head">
+            <div class="card-title">${icon('eye', 15)}<span>Live preview</span></div>
+            <span class="badge badge-volt">LIVE</span>
           </div>
-        </section>
+          <div class="dash-mock">
+            <div class="dash-mock-side">
+              <div class="dash-mock-brand"><span class="dash-mock-logo"></span><span>NEXUS</span></div>
+              <div class="dash-mock-nav active"></div>
+              <div class="dash-mock-nav"></div>
+              <div class="dash-mock-nav"></div>
+              <div class="dash-mock-nav short"></div>
+              <div class="dash-mock-side-foot"></div>
+            </div>
+            <div class="dash-mock-main">
+              <div class="dash-mock-top">
+                <span class="dash-mock-title">Dashboard</span>
+                <span class="dash-mock-pill"></span>
+                <span class="dash-mock-pill accent"></span>
+              </div>
+              <div class="dash-mock-grid">
+                ${visible.length
+                  ? visible.map((w) => {
+                      const label = (WIDGET_META[w.id] || {}).label || w.id;
+                      return `<div class="dash-mock-w span-${w.span === 2 ? 2 : 1}" data-widget-id="${w.id}" title="Drag to move">
+                        ${mockWidget(w)}
+                        <button class="mock-hide-btn" type="button" data-w-hide="${w.id}" title="Hide ${esc(label)}" aria-label="Hide ${esc(label)}">${icon('minus', 12)}</button>
+                      </div>`;
+                    }).join('')
+                  : `<div class="dash-mock-empty">${icon('layout', 16)}<span>No widgets visible — add one with Add widget</span></div>`}
+              </div>
+            </div>
+          </div>
+          <div class="layout-preview-hint">${icon('info', 12)}<span>Drag preview widgets to move them. Press − on a widget to hide it. Hidden widgets stay saved and do not appear on the Dashboard.</span></div>
+        </aside>
       </div>`;
   };
 
@@ -273,38 +486,109 @@ export async function renderCustomization(root, ctx) {
       </section>
     </div>`;
 
+  const paintWallpapers = async () => {
+    const holder = root.querySelector('#cust-wallpapers');
+    if (!holder) return;
+    try {
+      const res = await invoke('wallpapers:list');
+      const list = res?.wallpapers || [];
+      const currentPath = root.querySelector('#cust-wallpapers') ? current().backgroundImagePath : '';
+      if (list.length === 0) { holder.innerHTML = '<div class="field-hint">No bundled wallpapers found.</div>'; return; }
+      holder.innerHTML = list.map((w) => `
+        <button class="wallpaper-card ${currentPath && currentPath === w.path ? 'active' : ''}" type="button" data-wallpaper="${esc(w.path)}" title="${esc(w.name)}">
+          <img src="${esc(w.previewUrl)}" alt="" loading="lazy" />
+          <span>${esc(w.name)}</span>
+        </button>`).join('');
+      holder.querySelectorAll('[data-wallpaper]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          commit((d) => {
+            d.backgroundImagePath = btn.dataset.wallpaper;
+            d.backgroundImageUrl = 'https://nexus-media.local/bg';
+            d.backgroundDim = Math.max(25, d.backgroundDim);
+          });
+          toast('Wallpaper applied.', 'ok');
+        });
+      });
+    } catch {
+      holder.innerHTML = '';
+    }
+  };
+
+  const openAddWidgetModal = () => {
+    openModal({
+      title: 'Add Widget',
+      bodyHtml: `
+        <div class="add-widget-list" id="add-widget-list"></div>
+        <div class="field-hint" style="margin-top:10px">Hidden widgets stay saved. You can hide any widget again with the − button in the live preview.</div>
+      `,
+      footerHtml: `<button class="btn btn-ghost" id="add-widget-close" type="button">Close</button>`,
+      onMount: (el, close) => {
+        const listEl = el.querySelector('#add-widget-list');
+        const paint = () => {
+          const hidden = current().dashboardWidgets
+            .slice()
+            .sort((a, b) => a.order - b.order)
+            .filter((w) => !w.visible);
+          if (hidden.length === 0) {
+            listEl.innerHTML = `<div class="add-widget-empty">${icon('check', 15)}<span>All widgets are on your dashboard.</span></div>`;
+            return;
+          }
+          listEl.innerHTML = hidden.map((w) => {
+            const meta = WIDGET_META[w.id] || { label: w.id, desc: '', icon: 'layout' };
+            return `
+              <div class="add-widget-row" data-add-row="${w.id}">
+                <span class="widget-ic">${icon(meta.icon || 'layout', 16)}</span>
+                <div class="widget-info">
+                  <div class="widget-title">${esc(meta.label)}</div>
+                  <div class="widget-desc">${esc(meta.desc)}</div>
+                </div>
+                <button class="btn btn-sm btn-primary" type="button" data-w-add="${w.id}">${icon('plus', 14)}<span>Add</span></button>
+              </div>`;
+          }).join('');
+          listEl.querySelectorAll('[data-w-add]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const id = btn.dataset.wAdd;
+              commit((d) => {
+                const w = d.dashboardWidgets.find((x) => x.id === id);
+                if (w) w.visible = true;
+              });
+              toast(`${(WIDGET_META[id] || {}).label || id} added to the dashboard.`, 'ok');
+              paint();
+            });
+          });
+        };
+        paint();
+        el.querySelector('#add-widget-close')?.addEventListener('click', close);
+      }
+    });
+  };
+
   const render = () => {
     const c = current();
     root.innerHTML = `
       <div class="stack-16">
-        <div class="cust-header">
-          <div>
-            <h2 style="font-family:var(--font-display);font-size:20px;font-weight:700">Customization Studio</h2>
-            <div style="font-size:12.5px;color:var(--text-muted)">Make NEXUS yours — every change previews live and saves automatically.</div>
+        <div class="cust-toolbar">
+          <div class="cust-tabs">
+            ${[
+              ['appearance', 'palette', 'Appearance'],
+              ['layout', 'layout', 'Dashboard Layout'],
+              ['data', 'download', 'Export & Reset']
+            ].map(([id, ic, label]) => `
+              <button class="cust-tab ${activeTab === id ? 'active' : ''}" type="button" data-tab="${id}">${icon(ic, 15)}<span>${label}</span></button>
+            `).join('')}
           </div>
           ${statusHtml()}
         </div>
 
-        <div class="cust-tabs">
-          ${[
-            ['appearance', 'palette', 'Appearance'],
-            ['layout', 'layout', 'Dashboard Layout'],
-            ['sidebar', 'sessions', 'Sidebar'],
-            ['data', 'download', 'Export & Reset']
-          ].map(([id, ic, label]) => `
-            <button class="cust-tab ${activeTab === id ? 'active' : ''}" type="button" data-tab="${id}">${icon(ic, 15)}<span>${label}</span></button>
-          `).join('')}
-        </div>
-
         ${activeTab === 'appearance' ? renderAppearance(c) : ''}
         ${activeTab === 'layout' ? renderLayout(c) : ''}
-        ${activeTab === 'sidebar' ? renderSidebar(c) : ''}
         ${activeTab === 'data' ? renderData() : ''}
       </div>`;
 
     root.querySelectorAll('[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => { activeTab = btn.dataset.tab; render(); });
     });
+    paintWallpapers();
 
     // --- Appearance events ---
     root.querySelectorAll('[data-preset]').forEach((btn) => {
@@ -313,14 +597,72 @@ export async function renderCustomization(root, ctx) {
         commit((d) => {
           d.preset = btn.dataset.preset;
           d.accentColor = p.accent;
+          d.accent2Color = p.accent2 || d.accent2Color;
           d.backgroundColor = p.background;
           d.cardColor = p.card;
           d.cornerRadius = p.radius;
           d.density = p.density;
           d.transparency = p.transparency;
+          d.backgroundPattern = p.pattern || 'aurora';
+          d.fontPairing = p.font || 'modern';
+          d.glow = Boolean(p.glow);
         });
       });
     });
+
+    // --- My saved themes ---
+    root.querySelector('#cust-save-theme')?.addEventListener('click', () => openSaveThemeModal());
+    root.querySelectorAll('[data-my-theme]').forEach((card) => {
+      card.addEventListener('click', (e) => {
+        if (e.target.closest('[data-del-theme]')) return;
+        const theme = loadMyThemes().find((t) => t.id === card.dataset.myTheme);
+        if (!theme) return;
+        commit((d) => {
+          Object.assign(d, JSON.parse(JSON.stringify(theme.data)));
+          d.preset = 'custom';
+          d.backgroundImagePath = current().backgroundImagePath;
+          d.backgroundImageUrl = current().backgroundImageUrl;
+        });
+        toast(`Applied theme "${theme.name}".`, 'ok');
+      });
+    });
+    root.querySelectorAll('[data-del-theme]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        deleteMyTheme(btn.dataset.delTheme);
+        render();
+        toast('Saved theme deleted.', 'ok');
+      });
+    });
+
+    const openSaveThemeModal = () => {
+      openModal({
+        title: 'Save Current Look as Theme',
+        bodyHtml: `
+          <div class="field">
+            <label class="field-label" for="theme-name">Theme Name</label>
+            <input class="input" id="theme-name" maxlength="40" placeholder="e.g. My Tournament Look" value="" />
+          </div>
+          <div class="field-hint">Saves colors, fonts, pattern, glow, radius, density and transparency on this PC. Saving with an existing name replaces it.</div>
+        `,
+        footerHtml: `<button class="btn btn-ghost" id="theme-cancel" type="button">Cancel</button><button class="btn btn-primary" id="theme-save" type="button">${icon('check', 14)}<span>Save Theme</span></button>`,
+        onMount: (el, close) => {
+          const input = el.querySelector('#theme-name');
+          const save = () => {
+            const name = input.value.trim();
+            if (!name) { toast('Enter a theme name.', 'warn'); return; }
+            saveMyTheme(name, current());
+            close();
+            toast(`Theme "${name}" saved.`, 'ok');
+            render();
+          };
+          el.querySelector('#theme-cancel').addEventListener('click', close);
+          el.querySelector('#theme-save').addEventListener('click', save);
+          input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+          setTimeout(() => input.focus(), 30);
+        }
+      });
+    };
 
     root.querySelectorAll('[data-color]').forEach((el) => {
       el.addEventListener('input', () => {
@@ -351,11 +693,15 @@ export async function renderCustomization(root, ctx) {
         const label = root.querySelector(`#lbl-${field}`);
         const suffix = field === 'fontScale' ? '%' : field === 'cornerRadius' || field === 'backgroundBlur' ? 'px' : '%';
         if (label) label.textContent = `${val}${suffix}`;
+        el.style.setProperty('--pct', rangePct(val, Number(el.min), Number(el.max)));
         live((d) => { d[field] = field === 'fontScale' ? val / 100 : val; }, (applied) => {
           if (label) label.textContent = `${field === 'fontScale' ? Math.round(applied.fontScale * 100) : applied[field]}${suffix}`;
           if (field === 'backgroundDim') {
             const slider = root.querySelector('[data-slider="backgroundDim"]');
-            if (slider && Number(slider.value) !== applied.backgroundDim) slider.value = String(applied.backgroundDim);
+            if (slider && Number(slider.value) !== applied.backgroundDim) {
+              slider.value = String(applied.backgroundDim);
+              slider.style.setProperty('--pct', rangePct(applied.backgroundDim, 0, 90));
+            }
           }
         });
       });
@@ -364,9 +710,30 @@ export async function renderCustomization(root, ctx) {
     root.querySelectorAll('[data-density]').forEach((btn) => {
       btn.addEventListener('click', () => commit((d) => { d.density = btn.dataset.density; }));
     });
+    root.querySelectorAll('[data-font]').forEach((btn) => {
+      btn.addEventListener('click', () => commit((d) => { d.fontPairing = btn.dataset.font; d.preset = 'custom'; }));
+    });
+    root.querySelectorAll('[data-pattern]').forEach((btn) => {
+      btn.addEventListener('click', () => commit((d) => { d.backgroundPattern = btn.dataset.pattern; d.preset = 'custom'; }));
+    });
 
+    root.querySelector('#cust-glow')?.addEventListener('change', (e) => {
+      commit((d) => { d.glow = e.target.checked; });
+    });
     root.querySelector('#cust-animations')?.addEventListener('change', (e) => {
       commit((d) => { d.animations = e.target.checked; });
+    });
+    root.querySelectorAll('[data-anim]').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        commit((d) => { d[cb.dataset.anim] = cb.checked; });
+        if (cb.dataset.anim === 'pauseWhenUnfocused') {
+          document.body.classList.toggle('fx-unfocused', Boolean(cb.checked && !document.hasFocus()));
+        }
+      });
+    });
+    root.querySelector('#cust-adaptive')?.addEventListener('change', (e) => {
+      commit((d) => { d.adaptiveBackground = e.target.checked; });
+      toast(e.target.checked ? 'Colors now follow your background image.' : 'Colors use your own theme again.', 'ok');
     });
 
     root.querySelector('#cust-pick-image')?.addEventListener('click', async () => {
@@ -376,7 +743,6 @@ export async function renderCustomization(root, ctx) {
           d.backgroundImagePath = p;
           d.backgroundImageUrl = 'https://nexus-media.local/bg';
           d.backgroundDim = Math.max(25, d.backgroundDim);
-          d.preset = d.preset === 'custom' ? 'custom' : d.preset;
         });
         toast('Background image applied.', 'ok');
       }
@@ -388,59 +754,58 @@ export async function renderCustomization(root, ctx) {
     });
 
     // --- Dashboard layout events ---
-    const moveWidget = (idx, delta) => commit((d) => {
+    const applyOrder = (d, orderedIds) => {
       const list = d.dashboardWidgets.slice().sort((a, b) => a.order - b.order);
-      const target = idx + delta;
-      if (target < 0 || target >= list.length) return;
-      [list[idx], list[target]] = [list[target], list[idx]];
-      list.forEach((w, i) => { w.order = i; });
-      d.dashboardWidgets = list;
-    });
+      const byId = new Map(list.map((w) => [w.id, w]));
+      const seen = new Set();
+      const ordered = [];
+      orderedIds.forEach((id) => {
+        const w = byId.get(id);
+        if (w && !seen.has(id)) { ordered.push(w); seen.add(id); }
+      });
+      list.forEach((w) => { if (!seen.has(w.id)) ordered.push(w); });
+      ordered.forEach((w, i) => { w.order = i; });
+      d.dashboardWidgets = ordered;
+    };
 
-    root.querySelectorAll('[data-w-up]').forEach((b) => b.addEventListener('click', () => moveWidget(Number(b.dataset.wUp), -1)));
-    root.querySelectorAll('[data-w-down]').forEach((b) => b.addEventListener('click', () => moveWidget(Number(b.dataset.wDown), 1)));
     root.querySelectorAll('[data-w-span]').forEach((b) => b.addEventListener('click', () => {
       commit((d) => {
         const w = d.dashboardWidgets.find((x) => x.id === b.dataset.wSpan);
-        if (w) w.span = w.span === 2 ? 1 : 2;
+        if (w) w.span = Number(b.dataset.span) === 2 ? 2 : 1;
       });
     }));
-    root.querySelectorAll('[data-w-vis]').forEach((b) => b.addEventListener('click', () => {
+    root.querySelectorAll('[data-w-vis]').forEach((cb) => cb.addEventListener('change', () => {
       commit((d) => {
-        const w = d.dashboardWidgets.find((x) => x.id === b.dataset.wVis);
-        if (w) w.visible = !w.visible;
+        const w = d.dashboardWidgets.find((x) => x.id === cb.dataset.wVis);
+        if (w) w.visible = cb.checked;
       });
     }));
+    root.querySelectorAll('[data-w-hide]').forEach((b) => b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const label = (WIDGET_META[b.dataset.wHide] || {}).label || 'Widget';
+      commit((d) => {
+        const w = d.dashboardWidgets.find((x) => x.id === b.dataset.wHide);
+        if (w) w.visible = false;
+      });
+      toast(`${label} hidden. Add it again with Add widget.`, 'info');
+    }));
+    root.querySelector('#cust-add-widget')?.addEventListener('click', () => openAddWidgetModal());
+    root.querySelector('#cust-reset-layout')?.addEventListener('click', () => {
+      commit((d) => {
+        d.dashboardWidgets = DEFAULT_CUSTOMIZATION.dashboardWidgets.map((w) => ({ ...w }));
+      });
+      toast('Dashboard layout reset.', 'ok');
+    });
     root.querySelector('#cust-open-dashboard')?.addEventListener('click', () => ctx.navigate('dashboard'));
 
-    // --- Sidebar events ---
-    const moveNav = (idx, delta) => commit((d) => {
-      const target = idx + delta;
-      if (target < 0 || target >= d.sidebarOrder.length) return;
-      [d.sidebarOrder[idx], d.sidebarOrder[target]] = [d.sidebarOrder[target], d.sidebarOrder[idx]];
-    });
-
-    root.querySelectorAll('[data-n-up]').forEach((b) => b.addEventListener('click', () => moveNav(Number(b.dataset.nUp), -1)));
-    root.querySelectorAll('[data-n-down]').forEach((b) => b.addEventListener('click', () => moveNav(Number(b.dataset.nDown), 1)));
-    root.querySelectorAll('[data-n-vis]').forEach((b) => b.addEventListener('click', () => {
-      const id = b.dataset.nVis;
-      if (id === 'settings') return;
-      commit((d) => {
-        d.hiddenNav = d.hiddenNav.includes(id) ? d.hiddenNav.filter((x) => x !== id) : [...d.hiddenNav, id];
-      });
-    }));
-    root.querySelector('#cust-collapse')?.addEventListener('change', (e) => {
-      commit((d) => { d.sidebarCollapsed = e.target.checked; });
-    });
-
-    // --- Drag & drop (widgets + sidebar) ---
+    // --- Drag & drop (widget cards in the editor list) ---
     let dragSource = null;
-    root.querySelectorAll('[draggable="true"]').forEach((row) => {
+    root.querySelectorAll('.widget-card[draggable="true"]').forEach((row) => {
       row.addEventListener('dragstart', (e) => {
         dragSource = row;
         row.classList.add('dragging');
         e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/plain', row.dataset.idx || '');
+        e.dataTransfer.setData('text/plain', row.dataset.widgetRow || '');
       });
       row.addEventListener('dragend', () => {
         row.classList.remove('dragging');
@@ -457,24 +822,97 @@ export async function renderCustomization(root, ctx) {
         e.preventDefault();
         row.classList.remove('drag-over');
         if (!dragSource || dragSource === row || dragSource.parentElement !== row.parentElement) return;
-        const from = Number(dragSource.dataset.idx);
-        const to = Number(row.dataset.idx);
-        if (row.dataset.widgetRow) {
-          commit((d) => {
-            const list = d.dashboardWidgets.slice().sort((a, b) => a.order - b.order);
-            const [moved] = list.splice(from, 1);
-            list.splice(to, 0, moved);
-            list.forEach((w, i) => { w.order = i; });
-            d.dashboardWidgets = list;
-          });
-        } else if (row.dataset.navRow) {
-          commit((d) => {
-            const [moved] = d.sidebarOrder.splice(from, 1);
-            d.sidebarOrder.splice(to, 0, moved);
-          });
-        }
+        const fromId = dragSource.dataset.widgetRow;
+        const toId = row.dataset.widgetRow;
+        dragSource = null;
+        root.querySelectorAll('.widget-card').forEach((el) => el.classList.remove('dragging', 'drag-over'));
+        if (!fromId || !toId || fromId === toId) return;
+        commit((d) => {
+          const ids = d.dashboardWidgets.slice().sort((a, b) => a.order - b.order).map((w) => w.id);
+          const from = ids.indexOf(fromId);
+          const to = ids.indexOf(toId);
+          if (from < 0 || to < 0) return;
+          ids.splice(from, 1);
+          ids.splice(to, 0, fromId);
+          applyOrder(d, ids);
+        });
       });
     });
+
+    // --- Drag & drop (widgets in the live preview, window-style) ---
+    const previewGrid = root.querySelector('.dash-mock-grid');
+    if (previewGrid) {
+      let drag = null;
+      const stopDrag = () => {
+        if (!drag) return;
+        window.removeEventListener('pointermove', onDragMove);
+        window.removeEventListener('pointerup', onDragEnd);
+        window.removeEventListener('pointercancel', onDragEnd);
+        if (drag.ghost) drag.ghost.remove();
+        drag.el.classList.remove('mock-drag-source');
+        document.body.classList.remove('mock-dragging');
+        const active = drag.active;
+        const el = drag.el;
+        const initial = drag.initialIds;
+        drag = null;
+        if (!active || !el.isConnected) return;
+        const ids = [...previewGrid.querySelectorAll('.dash-mock-w')].map((n) => n.dataset.widgetId);
+        if (ids.join('|') === initial.join('|')) return;
+        const hiddenIds = current().dashboardWidgets
+          .slice()
+          .sort((a, b) => a.order - b.order)
+          .filter((w) => !w.visible)
+          .map((w) => w.id);
+        commit((d) => applyOrder(d, [...ids, ...hiddenIds]));
+      };
+      const onDragMove = (e) => {
+        if (!drag) return;
+        if (!drag.el.isConnected) { stopDrag(); return; }
+        if (!drag.active) {
+          if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 6) return;
+          drag.active = true;
+          const rect = drag.el.getBoundingClientRect();
+          const ghost = drag.el.cloneNode(true);
+          ghost.classList.add('mock-drag-ghost');
+          ghost.removeAttribute('data-widget-id');
+          ghost.querySelector('.mock-hide-btn')?.remove();
+          ghost.style.width = `${rect.width}px`;
+          ghost.style.height = `${rect.height}px`;
+          ghost.style.left = `${rect.left}px`;
+          ghost.style.top = `${rect.top}px`;
+          document.body.appendChild(ghost);
+          drag.ghost = ghost;
+          drag.offsetX = drag.startX - rect.left;
+          drag.offsetY = drag.startY - rect.top;
+          drag.el.classList.add('mock-drag-source');
+          document.body.classList.add('mock-dragging');
+        }
+        e.preventDefault();
+        drag.ghost.style.left = `${e.clientX - drag.offsetX}px`;
+        drag.ghost.style.top = `${e.clientY - drag.offsetY}px`;
+        const under = document.elementsFromPoint(e.clientX, e.clientY)
+          .find((n) => n instanceof Element && n.classList.contains('dash-mock-w') && n !== drag.el);
+        if (under && under.parentElement === previewGrid) {
+          const r = under.getBoundingClientRect();
+          const dStart = (e.clientX - r.left) ** 2 + (e.clientY - r.top) ** 2;
+          const dEnd = (e.clientX - r.right) ** 2 + (e.clientY - r.bottom) ** 2;
+          if (dStart < dEnd) previewGrid.insertBefore(drag.el, under);
+          else previewGrid.insertBefore(drag.el, under.nextSibling);
+        }
+      };
+      const onDragEnd = () => stopDrag();
+      root.querySelectorAll('.dash-mock-w').forEach((el) => {
+        el.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0 || e.target.closest('.mock-hide-btn')) return;
+          const initialIds = [...previewGrid.querySelectorAll('.dash-mock-w')].map((n) => n.dataset.widgetId);
+          drag = { el, startX: e.clientX, startY: e.clientY, active: false, ghost: null, offsetX: 0, offsetY: 0, initialIds };
+          try { el.setPointerCapture(e.pointerId); } catch { }
+          window.addEventListener('pointermove', onDragMove, { passive: false });
+          window.addEventListener('pointerup', onDragEnd);
+          window.addEventListener('pointercancel', onDragEnd);
+        });
+      });
+    }
 
     // --- Export / Import / Reset ---
     root.querySelector('#cust-export')?.addEventListener('click', async () => {

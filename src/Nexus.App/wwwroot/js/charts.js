@@ -1,5 +1,13 @@
 // Crisp high-DPI HTML5 Canvas charts — zero external CDN libraries
 
+function cssVar(name, fallback) {
+  try {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 function prepCanvas(canvas) {
   const rect = canvas.getBoundingClientRect();
   const w = Math.max(1, Math.floor(rect.width));
@@ -15,13 +23,13 @@ function prepCanvas(canvas) {
   return { ctx, w, h };
 }
 
-export function drawSparkline(canvas, values, color = '#22D3EE', maxVal = 100) {
+export function drawSparkline(canvas, values, color = cssVar('--accent-2', '#22D3EE'), maxVal = 100) {
   if (!canvas) return;
   const { ctx, w, h } = prepCanvas(canvas);
   const clean = values.map((v) => (typeof v === 'number' && !Number.isNaN(v) ? v : null));
   const nonNull = clean.filter((v) => v !== null);
   if (nonNull.length < 2) {
-    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.strokeStyle = cssVar('--border-default', 'rgba(255,255,255,0.08)');
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(0, h - 6);
@@ -70,6 +78,26 @@ export function drawSparkline(canvas, values, color = '#22D3EE', maxVal = 100) {
   ctx.fill();
 }
 
+// Pick axis ticks that are easy to read (1, 2, 2.5 or 5 times a power of ten).
+// Whole-number data (kills, placements, counts) never gets fractional ticks.
+function niceStep(rawStep, integerOnly = false) {
+  const safe = Math.max(rawStep, 1e-9);
+  const exp = Math.floor(Math.log10(safe));
+  const fraction = safe / Math.pow(10, exp);
+  const candidates = integerOnly ? [1, 2, 5, 10] : [1, 2, 2.5, 5, 10];
+  const nice = candidates.find((c) => fraction <= c + 1e-9) ?? 10;
+  const step = nice * Math.pow(10, exp);
+  if (integerOnly && step < 1) return 1;
+  return step;
+}
+
+function axisScale(maxValue, { steps = 4, integerOnly = false, headroom = 1.08 } = {}) {
+  const target = Math.max(maxValue * headroom, integerOnly ? 1 : 1e-9);
+  const step = niceStep(target / steps, integerOnly);
+  const count = Math.max(1, Math.ceil(target / step - 1e-9));
+  return { max: step * count, step, count };
+}
+
 export function drawLineChart(canvas, seriesList, options = {}) {
   if (!canvas) return;
   const { ctx, w, h } = prepCanvas(canvas);
@@ -78,29 +106,36 @@ export function drawLineChart(canvas, seriesList, options = {}) {
   const plotH = Math.max(10, h - pad.top - pad.bottom);
 
   const allVals = seriesList.flatMap((s) => s.values.filter((v) => typeof v === 'number' && !Number.isNaN(v)));
-  const maxY = options.maxY ?? Math.max(1, ...(allVals.length ? allVals : [1])) * 1.15;
   const unit = options.unit ?? '';
   const labels = options.labels ?? [];
+  let maxY = options.maxY;
+  let ticks;
+  if (typeof maxY === 'number' && maxY > 0) {
+    ticks = Array.from({ length: 5 }, (_, i) => (i / 4) * maxY);
+  } else {
+    const integerOnly = options.integer ?? allVals.every((v) => Number.isInteger(v));
+    const scale = axisScale(Math.max(0, ...allVals), { steps: 4, integerOnly });
+    maxY = scale.max;
+    ticks = Array.from({ length: scale.count + 1 }, (_, i) => i * scale.step);
+  }
 
   // Horizontal gridlines
+  const gridColor = cssVar('--grid-line', 'rgba(255,255,255,0.055)');
+  const axisColor = cssVar('--chart-axis', '#657285');
   ctx.font = '10.5px "Cascadia Mono", Consolas, monospace';
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
-  const gridSteps = 4;
-  for (let i = 0; i <= gridSteps; i++) {
-    const ratio = i / gridSteps;
-    const y = pad.top + ratio * plotH;
-    ctx.strokeStyle = 'rgba(255,255,255,0.055)';
+  ticks.forEach((val) => {
+    const y = pad.top + (1 - val / maxY) * plotH;
+    ctx.strokeStyle = gridColor;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(pad.left, y);
     ctx.lineTo(pad.left + plotW, y);
     ctx.stroke();
-
-    const val = (1 - ratio) * maxY;
-    ctx.fillStyle = '#657285';
+    ctx.fillStyle = axisColor;
     ctx.fillText(`${formatAxis(val)}${unit}`, pad.left - 8, y);
-  }
+  });
 
   // X labels
   if (labels.length > 0) {
@@ -111,7 +146,7 @@ export function drawLineChart(canvas, seriesList, options = {}) {
     labels.forEach((lbl, idx) => {
       if (idx % stride !== 0 && idx !== labels.length - 1) return;
       const x = pad.left + (labels.length > 1 ? (idx / (labels.length - 1)) * plotW : plotW / 2);
-      ctx.fillStyle = '#657285';
+      ctx.fillStyle = axisColor;
       ctx.fillText(lbl, x, pad.top + plotH + 8);
     });
   }
@@ -153,7 +188,7 @@ export function drawLineChart(canvas, seriesList, options = {}) {
       pts.forEach((p) => {
         ctx.beginPath();
         ctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
-        ctx.fillStyle = '#090B0E';
+        ctx.fillStyle = cssVar('--bg-base', '#090B0E');
         ctx.fill();
         ctx.lineWidth = 1.8;
         ctx.strokeStyle = series.color;
@@ -163,28 +198,32 @@ export function drawLineChart(canvas, seriesList, options = {}) {
   });
 }
 
-export function drawBarChart(canvas, labels, values, color = '#C8F135', unit = '') {
+export function drawBarChart(canvas, labels, values, color = cssVar('--accent', '#C8F135'), unit = '') {
   if (!canvas) return;
   const { ctx, w, h } = prepCanvas(canvas);
   const pad = { top: 16, right: 14, bottom: 28, left: 38 };
   const plotW = Math.max(10, w - pad.left - pad.right);
   const plotH = Math.max(10, h - pad.top - pad.bottom);
 
-  const maxY = Math.max(1, ...values.map((v) => v || 0)) * 1.15;
+  const integerOnly = values.every((v) => Number.isInteger(v || 0));
+  const scale = axisScale(Math.max(0, ...values.map((v) => v || 0)), { steps: 4, integerOnly });
+  const maxY = scale.max;
+  const gridColor = cssVar('--grid-line', 'rgba(255,255,255,0.055)');
+  const axisColor = cssVar('--chart-axis', '#657285');
 
   ctx.font = '10.5px "Cascadia Mono", Consolas, monospace';
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
-  for (let i = 0; i <= 4; i++) {
-    const ratio = i / 4;
-    const y = pad.top + ratio * plotH;
-    ctx.strokeStyle = 'rgba(255,255,255,0.055)';
+  for (let i = 0; i <= scale.count; i++) {
+    const val = i * scale.step;
+    const y = pad.top + (1 - val / maxY) * plotH;
+    ctx.strokeStyle = gridColor;
     ctx.beginPath();
     ctx.moveTo(pad.left, y);
     ctx.lineTo(pad.left + plotW, y);
     ctx.stroke();
-    ctx.fillStyle = '#657285';
-    ctx.fillText(`${formatAxis((1 - ratio) * maxY)}${unit}`, pad.left - 8, y);
+    ctx.fillStyle = axisColor;
+    ctx.fillText(`${formatAxis(val)}${unit}`, pad.left - 8, y);
   }
 
   if (values.length === 0) return;
@@ -207,7 +246,7 @@ export function drawBarChart(canvas, labels, values, color = '#C8F135', unit = '
     ctx.fill();
 
     if (labels.length <= 16 || idx % Math.ceil(labels.length / 12) === 0) {
-      ctx.fillStyle = '#657285';
+      ctx.fillStyle = axisColor;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
       ctx.fillText(labels[idx] || '', x + barW / 2, pad.top + plotH + 8);
@@ -228,9 +267,15 @@ function roundTopRect(ctx, x, y, w, h, r) {
 }
 
 function formatAxis(v) {
-  if (v >= 1000) return `${(v / 1000).toFixed(1)}k`;
-  if (v >= 10) return Math.round(v).toString();
-  return v.toFixed(v % 1 === 0 ? 0 : 1);
+  if (!Number.isFinite(v)) return '0';
+  const rounded = Math.round(v);
+  const isInt = Math.abs(v - rounded) < 1e-9;
+  if (v >= 1000) {
+    const k = v / 1000;
+    return `${Math.abs(k - Math.round(k)) < 1e-9 ? Math.round(k) : k.toFixed(1)}k`;
+  }
+  if (isInt) return String(rounded);
+  return v >= 10 ? String(rounded) : v.toFixed(1);
 }
 
 function hexAlpha(hex, alpha) {

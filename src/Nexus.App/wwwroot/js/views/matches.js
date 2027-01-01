@@ -1,7 +1,7 @@
 import { invoke } from '../bridge.js';
 import { icon } from '../icons.js';
 import { drawBarChart, drawLineChart } from '../charts.js';
-import { esc, fmtDuration, fmtDateTime, emptyState, openModal, toast } from '../ui.js';
+import { esc, fmtDuration, fmtDateTime, emptyState, openModal, toast, makeTableSortable } from '../ui.js';
 import { accentColor, accent2Color } from '../customization.js';
 
 export async function renderMatches(root, ctx, options = {}) {
@@ -13,20 +13,55 @@ export async function renderMatches(root, ctx, options = {}) {
   let activeTab = options.tab || 'library';
   let filterTourney = options.tournamentId || '';
   let filterMissing = false;
-  let search = '';
+  let search = options.search || '';
+  let sortBy = options.sort || 'newest';
+  let searchTimer = 0;
 
-  const getFiltered = () => matches.filter((m) => {
-    if (filterTourney && m.tournamentId !== filterTourney) return false;
-    if (filterMissing && m.statsComplete) return false;
-    if (search) {
-      const q = search.toLowerCase();
-      const hay = `${m.label} ${m.sessionName || ''} ${m.mode} ${m.dropSpot} ${m.tags} ${m.originalFileName}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
+  const SORT_LABELS = {
+    newest: 'Newest first',
+    oldest: 'Oldest first',
+    placement: 'Best placement',
+    elims: 'Most eliminations',
+    damage: 'Most damage',
+    points: 'Most points'
+  };
+
+  const getFiltered = () => {
+    const list = matches.filter((m) => {
+      if (filterTourney && m.tournamentId !== filterTourney) return false;
+      if (filterMissing && m.statsComplete) return false;
+      if (search) {
+        const q = search.toLowerCase();
+        const hay = `${m.label} ${m.sessionName || ''} ${m.mode} ${m.dropSpot} ${m.tags} ${m.originalFileName}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    const numDesc = (pick) => (a, b) => {
+      const av = pick(a);
+      const bv = pick(b);
+      if (av === null || av === undefined) return bv === null || bv === undefined ? 0 : 1;
+      if (bv === null || bv === undefined) return -1;
+      return bv - av;
+    };
+    const numAsc = (pick) => (a, b) => {
+      const av = pick(a);
+      const bv = pick(b);
+      if (av === null || av === undefined) return bv === null || bv === undefined ? 0 : 1;
+      if (bv === null || bv === undefined) return -1;
+      return av - bv;
+    };
+    if (sortBy === 'oldest') return list.slice().reverse();
+    if (sortBy === 'placement') return list.slice().sort(numAsc((m) => m.placement));
+    if (sortBy === 'elims') return list.slice().sort(numDesc((m) => m.eliminations));
+    if (sortBy === 'damage') return list.slice().sort(numDesc((m) => m.damageDealt));
+    if (sortBy === 'points') return list.slice().sort(numDesc((m) => m.tournamentId ? m.computedPoints : null));
+    return list;
+  };
 
   const render = () => {
+    const searchWasFocused = document.activeElement?.id === 'm-search';
+    const caret = searchWasFocused ? { start: document.activeElement.selectionStart, end: document.activeElement.selectionEnd } : null;
     const filtered = getFiltered();
     const withPlace = filtered.filter((m) => m.placement !== null && m.placement !== undefined);
     const withElims = filtered.filter((m) => m.eliminations !== null && m.eliminations !== undefined);
@@ -53,9 +88,12 @@ export async function renderMatches(root, ctx, options = {}) {
           <div style="position:relative;flex:1;min-width:200px;max-width:340px">
             <input class="input" id="m-search" value="${esc(search)}" placeholder="Search game, session, drop spot, tag…" />
           </div>
-          <select class="select" id="m-tourney-filter" style="width:200px">
+          <select class="select" id="m-tourney-filter" style="width:190px">
             <option value="">All Tournaments</option>
             ${tournaments.map((t) => `<option value="${esc(t.id)}" ${t.id === filterTourney ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
+          </select>
+          <select class="select" id="m-sort" style="width:170px" title="Sort matches">
+            ${Object.entries(SORT_LABELS).map(([k, label]) => `<option value="${k}" ${sortBy === k ? 'selected' : ''}>Sort: ${label}</option>`).join('')}
           </select>
           <button class="btn btn-sm ${filterMissing ? 'btn-cyan' : ''}" id="m-missing-toggle" type="button">Missing Stats Only</button>
         </div>
@@ -98,39 +136,43 @@ export async function renderMatches(root, ctx, options = {}) {
                     : ''
                 })
               : `<div class="table-wrap">
-                  <table class="data-table">
+                  <table class="data-table" id="matches-table">
                     <thead>
                       <tr>
-                        <th>Game</th>
-                        <th>Session / Tourney</th>
-                        <th>Recorded</th>
-                        <th>Place</th>
-                        <th>Elims</th>
-                        <th>Dmg</th>
-                        <th>Dur</th>
-                        <th>Pts</th>
-                        <th>Clips</th>
+                        <th data-sort="game" data-sort-type="text">Game</th>
+                        <th data-sort="session" data-sort-type="text">Session / Tourney</th>
+                        <th data-sort="recorded" data-sort-type="text">Recorded</th>
+                        <th data-sort="place" data-sort-type="num">Place</th>
+                        <th data-sort="elims" data-sort-type="num">Elims</th>
+                        <th data-sort="deaths" data-sort-type="num">Deaths</th>
+                        <th data-sort="assists" data-sort-type="num">Assists</th>
+                        <th data-sort="dmg" data-sort-type="num">Dmg</th>
+                        <th data-sort="dur" data-sort-type="num">Dur</th>
+                        <th data-sort="pts" data-sort-type="num">Pts</th>
+                        <th data-sort="clips" data-sort-type="num">Clips</th>
                         <th></th>
                       </tr>
                     </thead>
                     <tbody>
                       ${filtered.map((m) => `
                         <tr>
-                          <td>
+                          <td data-sort-value="${esc(m.label)}">
                             <div style="font-weight:700">${esc(m.label)}</div>
                             <div style="font-size:11px;color:var(--text-muted)">${esc(m.dropSpot || m.mode || '—')}</div>
                           </td>
-                          <td>
+                          <td data-sort-value="${esc(m.sessionName || '')}">
                             <div>${esc(m.sessionName || '—')}</div>
                             ${m.tournamentName ? `<div style="font-size:11px;color:var(--accent-cyan)">${esc(m.tournamentName)}</div>` : ''}
                           </td>
-                          <td style="font-size:11.5px;color:var(--text-secondary)">${fmtDateTime(m.recordedAtUtc)}</td>
-                          <td class="mono">${m.placement ? `<span class="${m.placement === 1 ? 'badge badge-volt' : ''}">#${m.placement}</span>` : `<span class="badge badge-warn">Edit</span>`}</td>
-                          <td class="mono">${m.eliminations ?? '—'}</td>
-                          <td class="mono">${m.damageDealt ?? '—'}</td>
-                          <td class="mono" style="color:var(--text-secondary)">${fmtDuration(m.durationSeconds)}</td>
-                          <td class="mono" style="color:var(--accent-volt);font-weight:700">${m.tournamentId ? m.computedPoints : '—'}</td>
-                          <td class="mono" style="color:var(--text-secondary)">${m.clipCount || '—'}</td>
+                          <td style="font-size:11.5px;color:var(--text-secondary)" data-sort-value="${esc(m.recordedAtUtc || '')}">${fmtDateTime(m.recordedAtUtc)}</td>
+                          <td class="mono" data-sort-value="${m.placement ?? ''}">${m.placement ? `<span class="${m.placement === 1 ? 'badge badge-volt' : ''}">#${m.placement}</span>` : `<span class="badge badge-warn">Edit</span>`}</td>
+                          <td class="mono" data-sort-value="${m.eliminations ?? ''}">${m.eliminations ?? '—'}</td>
+                          <td class="mono" data-sort-value="${m.deaths ?? ''}">${m.deaths ?? '—'}</td>
+                          <td class="mono" data-sort-value="${m.assists ?? ''}">${m.assists ?? '—'}</td>
+                          <td class="mono" data-sort-value="${m.damageDealt ?? ''}">${m.damageDealt ?? '—'}</td>
+                          <td class="mono" style="color:var(--text-secondary)" data-sort-value="${m.durationSeconds ?? ''}">${fmtDuration(m.durationSeconds)}</td>
+                          <td class="mono" style="color:var(--accent-volt);font-weight:700" data-sort-value="${m.tournamentId ? m.computedPoints : ''}">${m.tournamentId ? m.computedPoints : '—'}</td>
+                          <td class="mono" style="color:var(--text-secondary)" data-sort-value="${m.clipCount || ''}">${m.clipCount || '—'}</td>
                           <td style="text-align:right;white-space:nowrap">
                             <button class="icon-btn m-edit" data-id="${esc(m.id)}" title="Edit stats">${icon('edit', 14)}</button>
                             <button class="icon-btn m-reveal" data-path="${esc(m.archivedFilePath)}" title="Copy archived copy path">${icon('copy', 14)}</button>
@@ -178,8 +220,25 @@ export async function renderMatches(root, ctx, options = {}) {
     root.querySelectorAll('.tab-btn').forEach((btn) => {
       btn.addEventListener('click', () => { activeTab = btn.dataset.tab; render(); });
     });
-    root.querySelector('#m-search')?.addEventListener('input', (e) => { search = e.target.value; render(); });
+    makeTableSortable(root.querySelector('#matches-table'));
+    if (searchWasFocused) {
+      const el = root.querySelector('#m-search');
+      if (el) {
+        el.focus();
+        const len = el.value.length;
+        const start = Math.min(caret?.start ?? len, len);
+        const end = Math.min(caret?.end ?? len, len);
+        el.setSelectionRange(start, end);
+      }
+    }
+    root.querySelector('#m-search')?.addEventListener('input', (e) => {
+      search = e.target.value;
+      // Debounce the re-render so fast typing never lands on a replaced input.
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => { searchTimer = 0; if (root.isConnected) render(); }, 160);
+    });
     root.querySelector('#m-tourney-filter')?.addEventListener('change', (e) => { filterTourney = e.target.value; render(); });
+    root.querySelector('#m-sort')?.addEventListener('change', (e) => { sortBy = e.target.value; render(); });
     root.querySelector('#m-missing-toggle')?.addEventListener('click', () => { filterMissing = !filterMissing; render(); });
     root.querySelector('#m-import')?.addEventListener('click', () => ctx.navigate('sessions', { openImport: true }));
     root.querySelector('#m-empty-import')?.addEventListener('click', () => ctx.navigate('sessions', { openImport: true }));
@@ -191,7 +250,7 @@ export async function renderMatches(root, ctx, options = {}) {
     root.querySelectorAll('.m-edit').forEach((btn) => {
       btn.addEventListener('click', () => {
         const m = matches.find((x) => x.id === btn.dataset.id);
-        if (m) openEditMatchModal(m, tournaments, () => ctx.navigate('matches', { tab: activeTab, tournamentId: filterTourney }));
+        if (m) openEditMatchModal(m, tournaments, () => ctx.navigate('matches', { tab: activeTab, tournamentId: filterTourney, search, sort: sortBy }));
       });
     });
 
@@ -213,9 +272,17 @@ export async function renderMatches(root, ctx, options = {}) {
           onMount: (el, close) => {
             el.querySelector('#md-no').addEventListener('click', close);
             el.querySelector('#md-yes').addEventListener('click', async () => {
-              await invoke('matches:delete', { id: m.id });
+              const res = await invoke('matches:delete', { id: m.id });
               close();
-              toast('Match entry removed.', 'ok');
+              toast('Match entry removed.', 'ok', res?.undoId ? {
+                label: 'Undo',
+                onClick: async () => {
+                  const r = await invoke('data:restoreDeleted', { id: res.undoId });
+                  toast(r?.message || (r?.ok ? 'Match restored.' : 'Could not restore match.'), r?.ok ? 'ok' : 'error');
+                  await ctx.refreshShellStatus();
+                  ctx.navigate('matches', { tab: activeTab, tournamentId: filterTourney, search, sort: sortBy });
+                }
+              } : null);
               await ctx.refreshShellStatus();
               ctx.navigate('matches', { tab: activeTab, tournamentId: filterTourney });
             });
@@ -287,6 +354,7 @@ export function openEditMatchModal(match, tournaments, onSaved) {
       <div class="form-grid-4">
         <div class="field"><label class="field-label">Placement (#)</label><input class="input mono" type="number" min="1" max="100" id="em-place" value="${match.placement ?? ''}" placeholder="1–100" /></div>
         <div class="field"><label class="field-label">Eliminations</label><input class="input mono" type="number" min="0" id="em-elims" value="${match.eliminations ?? ''}" placeholder="0" /></div>
+        <div class="field"><label class="field-label">Deaths</label><input class="input mono" type="number" min="0" id="em-deaths" value="${match.deaths ?? ''}" placeholder="0" /></div>
         <div class="field"><label class="field-label">Assists</label><input class="input mono" type="number" min="0" id="em-assists" value="${match.assists ?? ''}" placeholder="0" /></div>
         <div class="field"><label class="field-label">Duration (sec)</label><input class="input mono" type="number" min="0" id="em-dur" value="${match.durationSeconds ?? ''}" placeholder="sec" /></div>
       </div>
@@ -314,6 +382,7 @@ export function openEditMatchModal(match, tournaments, onSaved) {
             tournamentId: el.querySelector('#em-tourney').value || null,
             placement: numOrNull('#em-place'),
             eliminations: numOrNull('#em-elims'),
+            deaths: numOrNull('#em-deaths'),
             assists: numOrNull('#em-assists'),
             durationSeconds: numOrNull('#em-dur'),
             damageDealt: numOrNull('#em-dmgd'),

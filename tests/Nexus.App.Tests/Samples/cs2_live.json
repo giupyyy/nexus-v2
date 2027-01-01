@@ -1,0 +1,20 @@
+{
+  "auth": { "token": "test-token" },
+  "provider": { "name": "Counter-Strike: Global Offensive", "appid": 730, "version": 1400, "steamid": "76561198000000001", "timestamp": 1767200000 },
+  "map": {
+    "mode": "competitive",
+    "name": "de_mirage",
+    "phase": "live",
+    "round": 6,
+    "team_ct": { "score": 4, "name": "CT" },
+    "team_t": { "score": 1, "name": "T" }
+  },
+  "round": { "phase": "live", "win_team": "CT" },
+  "player": {
+    "steamid": "76561198000000001",
+    "name": "TestPlayer",
+    "team": "CT",
+    "state": { "health": 100 },
+    "match_stats": { "kills": 7, "assists": 2, "deaths": 2, "mvps": 2, "score": 520 }
+  }
+}

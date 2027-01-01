@@ -1,0 +1,63 @@
+{
+  "data": {
+    "type": "match",
+    "id": "9c8b7a6d5e4f3a2b1c0d9e8f",
+    "attributes": {
+      "createdAt": "2026-12-30T21:12:00Z",
+      "duration": 1812,
+      "gameMode": "squad-fpp",
+      "mapName": "Baltic_Main",
+      "isCustomMatch": false,
+      "matchType": "official",
+      "seasonState": "progress",
+      "titleId": "pubg"
+    }
+  },
+  "included": [
+    {
+      "type": "participant",
+      "id": "participant.0001",
+      "attributes": {
+        "stats": {
+          "DBNOs": 3,
+          "assists": 2,
+          "boosts": 5,
+          "damageDealt": 745.6,
+          "deathType": "byplayer",
+          "headshotKills": 2,
+          "heals": 6,
+          "killPlace": 3,
+          "killStreaks": 2,
+          "kills": 6,
+          "longestKill": 82.5,
+          "name": "TestPlayer",
+          "playerId": "account.5f0a1b2c3d4e5f60718293a4",
+          "revives": 1,
+          "rideDistance": 3200.5,
+          "roadKills": 0,
+          "swimDistance": 0,
+          "teamKills": 0,
+          "timeSurvived": 1760.4,
+          "vehicleDestroys": 0,
+          "walkDistance": 4300.2,
+          "weaponsAcquired": 14,
+          "winPlace": 3
+        }
+      }
+    },
+    {
+      "type": "participant",
+      "id": "participant.0002",
+      "attributes": {
+        "stats": {
+          "kills": 1,
+          "damageDealt": 95.0,
+          "name": "SomeoneElse",
+          "playerId": "account.000000000000000000000000",
+          "timeSurvived": 300.0,
+          "winPlace": 20
+        }
+      }
+    }
+  ]
+}

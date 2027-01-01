@@ -1,0 +1,48 @@
+{
+  "metadata": {
+    "match_id": "a1b2c3d4-0001-4000-8000-aaaaaaaaaaaa",
+    "map": { "id": "7eaecc1b-4337-bbf6-6ab9-04b8f06b3319", "name": "Ascent" },
+    "game_length_in_ms": 2013000,
+    "started_at": "2026-12-30T19:05:00Z",
+    "is_completed": true,
+    "queue": { "id": "competitive", "name": "Competitive", "mode_type": "competitive" },
+    "season": { "id": "s1", "short": "V26A1" },
+    "platform": "pc",
+    "region": "eu",
+    "game_version": "10.08.00.00",
+    "mvp": { "puuid": "9f1b2c3d-1111-4222-8333-444455556666" }
+  },
+  "players": [
+    {
+      "puuid": "9f1b2c3d-1111-4222-8333-444455556666",
+      "name": "TestPlayer",
+      "tag": "EUW",
+      "team_id": "Blue",
+      "agent": { "id": "agent-jett", "name": "Jett" },
+      "stats": {
+        "score": 5120,
+        "kills": 24,
+        "deaths": 12,
+        "assists": 5,
+        "headshots": 9,
+        "bodyshots": 30,
+        "legshots": 3,
+        "damage": { "dealt": 3560, "received": 1880 }
+      }
+    },
+    {
+      "puuid": "ffffffff-1111-4222-8333-444455556666",
+      "name": "Other",
+      "tag": "ONE",
+      "team_id": "Red",
+      "agent": { "id": "agent-reyna", "name": "Reyna" },
+      "stats": { "score": 3800, "kills": 15, "deaths": 17, "assists": 2, "damage": { "dealt": 2400, "received": 2100 } }
+    }
+  ],
+  "teams": [
+    { "team_id": "Blue", "won": true, "rounds": { "won": 13, "lost": 7 } },
+    { "team_id": "Red", "won": false, "rounds": { "won": 7, "lost": 13 } }
+  ],
+  "rounds": [],
+  "kills": []
+}

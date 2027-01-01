@@ -2,14 +2,14 @@ import { on } from '../bridge.js';
 import { icon } from '../icons.js';
 import { drawLineChart } from '../charts.js';
 import { esc, fmtBytes, fmtKbps, fmtDuration } from '../ui.js';
-import { accentColor, accent2Color } from '../customization.js';
+import { accentColor, accent2Color, cssVar } from '../customization.js';
 
 export async function renderMonitor(root, ctx) {
   root.innerHTML = `
     <div class="stack-16">
       <div class="notice-bar">
         ${icon('info', 16)}
-        <span>All telemetry is sampled live from Windows APIs &amp; Performance Counters (1 Hz, 120s window). CPU/GPU die temperatures report <strong>N/A</strong> because standard user-mode Windows APIs do not expose them reliably without a kernel sensor driver.</span>
+        <span>Live from Windows performance counters (1 Hz, last 120 seconds). CPU and GPU temperatures show <strong>N/A</strong> because Windows does not expose them to normal desktop apps.</span>
       </div>
 
       <!-- Hardware Overview Strip -->
@@ -45,7 +45,7 @@ export async function renderMonitor(root, ctx) {
             <div class="card-title">${icon('cpu', 15)}<span>CPU &amp; GPU 3D Utilization</span></div>
             <div class="row" style="gap:8px">
               <span class="badge badge-cyan" id="mon-cpu-pct">CPU —</span>
-              <span class="badge" style="color:#a78bfa" id="mon-gpu-pct">GPU —</span>
+              <span class="badge" style="color:var(--violet)" id="mon-gpu-pct">GPU —</span>
             </div>
           </div>
           <div class="chart-box"><canvas class="chart-canvas" id="mon-chart-cpu"></canvas></div>
@@ -82,6 +82,36 @@ export async function renderMonitor(root, ctx) {
         </div>
       </section>
 
+      <!-- NEXUS's own memory -->
+      <section class="card">
+        <div class="card-header">
+          <div class="card-title">${icon('cpu', 15)}<span>NEXUS Memory</span></div>
+          <span class="badge badge-cyan" id="mon-nexus-total">—</span>
+        </div>
+        <div class="form-grid-4">
+          <div>
+            <div style="font-size:10.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.06em">NEXUS App Process</div>
+            <div class="mono" style="font-weight:600;margin-top:2px" id="mon-nexus-app">—</div>
+            <div style="font-size:11px;color:var(--text-muted)" id="mon-nexus-private">—</div>
+          </div>
+          <div>
+            <div style="font-size:10.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.06em">WebView2 UI Processes</div>
+            <div class="mono" style="font-weight:600;margin-top:2px" id="mon-nexus-wv">—</div>
+            <div style="font-size:11px;color:var(--text-muted)" id="mon-nexus-wv-count">—</div>
+          </div>
+          <div>
+            <div style="font-size:10.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.06em">NEXUS Total</div>
+            <div class="mono" style="font-weight:600;margin-top:2px;color:var(--accent)" id="mon-nexus-line">—</div>
+            <div style="font-size:11px;color:var(--text-muted)">App + WebView2 working set</div>
+          </div>
+          <div>
+            <div style="font-size:10.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.06em">When in the Tray</div>
+            <div style="font-weight:600;margin-top:2px">0 WebView2 processes</div>
+            <div style="font-size:11px;color:var(--text-muted)">The window and WebView2 close when hidden in the tray.</div>
+          </div>
+        </div>
+      </section>
+
       <!-- Storage Drives -->
       <section class="card">
         <div class="card-header">
@@ -106,6 +136,13 @@ export async function renderMonitor(root, ctx) {
     root.querySelector('#mon-os').textContent = hw.osVersion || 'Windows';
     root.querySelector('#mon-uptime').textContent = fmtDuration(latest.uptimeSeconds);
     root.querySelector('#mon-host').textContent = hw.machineName || '';
+    const nxTotal = Number(latest.nexusTotalBytes || 0);
+    root.querySelector('#mon-nexus-total').textContent = nxTotal > 0 ? fmtBytes(nxTotal) : '—';
+    root.querySelector('#mon-nexus-app').textContent = fmtBytes(latest.nexusWorkingSetBytes || 0);
+    root.querySelector('#mon-nexus-private').textContent = `Private ${fmtBytes(latest.nexusPrivateBytes || 0)}`;
+    root.querySelector('#mon-nexus-wv').textContent = fmtBytes(latest.nexusWebViewBytes || 0);
+    root.querySelector('#mon-nexus-wv-count').textContent = `${latest.nexusWebViewProcessCount || 0} process${latest.nexusWebViewProcessCount === 1 ? '' : 'es'}`;
+    root.querySelector('#mon-nexus-line').textContent = nxTotal > 0 ? fmtBytes(nxTotal) : '—';
 
     root.querySelector('#mon-cpu-pct').textContent = `CPU ${latest.cpuPercent !== null && latest.cpuPercent !== undefined ? `${latest.cpuPercent.toFixed(1)}%` : 'N/A'}`;
     root.querySelector('#mon-gpu-pct').textContent = `GPU ${latest.gpuPercent !== null && latest.gpuPercent !== undefined ? `${latest.gpuPercent.toFixed(1)}%` : 'N/A'}`;
@@ -117,7 +154,7 @@ export async function renderMonitor(root, ctx) {
 
     drawLineChart(root.querySelector('#mon-chart-cpu'), [
       { color: accent2Color(), fill: true, values: hist.map((x) => x.cpuPercent) },
-      { color: '#A78BFA', fill: false, width: 1.6, values: hist.map((x) => x.gpuPercent) }
+      { color: cssVar('--violet', '#A78BFA'), fill: false, width: 1.6, values: hist.map((x) => x.gpuPercent) }
     ], { maxY: 100, unit: '%' });
 
     drawLineChart(root.querySelector('#mon-chart-ram'), [
@@ -126,12 +163,12 @@ export async function renderMonitor(root, ctx) {
 
     drawLineChart(root.querySelector('#mon-chart-net'), [
       { color: accent2Color(), fill: true, values: hist.map((x) => x.netDownKbps) },
-      { color: '#60A5FA', fill: false, width: 1.5, values: hist.map((x) => x.netUpKbps) }
+      { color: cssVar('--info', '#60A5FA'), fill: false, width: 1.5, values: hist.map((x) => x.netUpKbps) }
     ]);
 
     drawLineChart(root.querySelector('#mon-chart-disk'), [
-      { color: '#34D399', fill: true, values: hist.map((x) => x.diskReadKbps) },
-      { color: '#F59E0B', fill: false, width: 1.5, values: hist.map((x) => x.diskWriteKbps) }
+      { color: cssVar('--ok', '#34D399'), fill: true, values: hist.map((x) => x.diskReadKbps) },
+      { color: cssVar('--warn', '#F59E0B'), fill: false, width: 1.5, values: hist.map((x) => x.diskWriteKbps) }
     ]);
 
     const drivesEl = root.querySelector('#mon-drives');

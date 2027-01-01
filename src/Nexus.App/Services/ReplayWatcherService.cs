@@ -81,9 +81,7 @@ public sealed class ReplayWatcherService : IDisposable
             }
 
             var safeName = SanitizeFolderName(string.IsNullOrWhiteSpace(name) ? $"Session {DateTime.Now:yyyy-MM-dd HH-mm}" : name.Trim());
-            var archiveDir = Path.Combine(
-                _settings.Current.ArchiveFolder,
-                $"{DateTime.Now:yyyy-MM-dd_HH-mm-ss}_{safeName}");
+            var archiveDir = BuildArchiveDir("fortnite", safeName);
             Directory.CreateDirectory(archiveDir);
 
             var session = new SessionRecord
@@ -95,7 +93,9 @@ public sealed class ReplayWatcherService : IDisposable
                 StartedAtUtc = DateTime.UtcNow.ToString("O"),
                 Status = "active",
                 ArchivePath = archiveDir,
-                Notes = notes?.Trim() ?? string.Empty
+                Notes = notes?.Trim() ?? string.Empty,
+                Game = "fortnite",
+                Source = "manual"
             };
 
             _db.InsertSession(session);
@@ -141,9 +141,98 @@ public sealed class ReplayWatcherService : IDisposable
         NotifyStatus();
     }
 
+    /// <summary>
+    /// Automatic tracking session. Reuses a running manual session, or creates an auto session
+    /// named after the game. For Fortnite the replay watcher starts so new replays are archived.
+    /// </summary>
+    public SessionRecord EnsureAutoSession(string game, string gameName, string mode, bool watchReplays)
+    {
+        lock (_sync)
+        {
+            if (_activeSession != null && (string.IsNullOrEmpty(_activeSession.Game) || _activeSession.Game == game))
+            {
+                if (_activeSession.Game != game)
+                {
+                    // Manual session started before the game: attach the game to it.
+                    _activeSession.Game = game;
+                    _db.UpdateSession(_activeSession);
+                }
+                if (watchReplays && _activeSession.Source == "manual" && _watcher == null)
+                {
+                    StartWatchingInternal();
+                }
+            }
+            else
+            {
+                if (_activeSession != null)
+                {
+                    // A session for another game is active: complete it first.
+                    _activeSession.Status = "completed";
+                    _activeSession.EndedAtUtc = DateTime.UtcNow.ToString("O");
+                    _db.UpdateSession(_activeSession);
+                    _activeSession = null;
+                }
+
+                var name = $"{gameName} · {DateTime.Now:MMM dd · HH:mm}";
+                var archiveDir = BuildArchiveDir(game, SanitizeFolderName(name));
+                Directory.CreateDirectory(archiveDir);
+
+                var session = new SessionRecord
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    Name = name,
+                    Mode = string.IsNullOrWhiteSpace(mode) ? gameName : mode,
+                    StartedAtUtc = DateTime.UtcNow.ToString("O"),
+                    Status = "active",
+                    ArchivePath = archiveDir,
+                    Notes = "Started automatically (game detected).",
+                    Game = game,
+                    Source = "auto"
+                };
+
+                _db.InsertSession(session);
+                _activeSession = _db.GetSessionById(session.Id) ?? session;
+                _pendingFiles.Clear();
+                _lastError = null;
+                if (watchReplays)
+                {
+                    StartWatchingInternal();
+                }
+            }
+        }
+
+        NotifyStatus();
+        return _activeSession!;
+    }
+
+    /// <summary>Ends the active auto session for a game when the game closes. Manual sessions stay open.</summary>
+    public SessionRecord? StopAutoSession(string game)
+    {
+        SessionRecord? stopped = null;
+        lock (_sync)
+        {
+            if (_activeSession == null || _activeSession.Source != "auto" || _activeSession.Game != game) return null;
+            StopWatchingInternal();
+            _activeSession.Status = "completed";
+            _activeSession.EndedAtUtc = DateTime.UtcNow.ToString("O");
+            _db.UpdateSession(_activeSession);
+            stopped = _db.GetSessionById(_activeSession.Id);
+            _activeSession = null;
+            _pendingFiles.Clear();
+        }
+
+        NotifyStatus();
+        return stopped;
+    }
+
     private void StartWatchingInternal()
     {
         StopWatchingInternal();
+        // Replay watching only applies to Fortnite (or sessions with no game set yet).
+        if (_activeSession != null && !string.IsNullOrEmpty(_activeSession.Game) && _activeSession.Game != "fortnite")
+        {
+            return;
+        }
         var source = _settings.Current.ReplaySourceFolder;
         if (string.IsNullOrWhiteSpace(source) || !Directory.Exists(source))
         {
@@ -360,7 +449,11 @@ public sealed class ReplayWatcherService : IDisposable
     }
 
     public List<MatchRecord> ImportReplays(List<string> filePaths, string? targetSessionId = null)
+        => ImportReplays(filePaths, targetSessionId, out _);
+
+    public List<MatchRecord> ImportReplays(List<string> filePaths, string? targetSessionId, out List<string> duplicateNames)
     {
+        duplicateNames = new List<string>();
         SessionRecord? session = !string.IsNullOrWhiteSpace(targetSessionId)
             ? _db.GetSessionById(targetSessionId)
             : _activeSession;
@@ -380,7 +473,12 @@ public sealed class ReplayWatcherService : IDisposable
         foreach (var path in ordered)
         {
             var record = ArchiveReplayFile(path, session, out bool wasDuplicate);
-            if (record != null && !wasDuplicate)
+            if (wasDuplicate)
+            {
+                duplicateNames.Add(Path.GetFileName(path));
+                continue;
+            }
+            if (record != null)
             {
                 imported.Add(record);
                 _lastArchivedLabel = record.Label;
@@ -409,7 +507,7 @@ public sealed class ReplayWatcherService : IDisposable
         var label = $"Game {gameNumber}";
 
         var archiveDir = string.IsNullOrWhiteSpace(session.ArchivePath)
-            ? Path.Combine(_settings.Current.ArchiveFolder, SanitizeFolderName(session.Name))
+            ? Path.Combine(_settings.Current.ArchiveFolder, GameFolderName(session.Game), SanitizeFolderName(session.Name))
             : session.ArchivePath;
         Directory.CreateDirectory(archiveDir);
 
@@ -461,6 +559,21 @@ public sealed class ReplayWatcherService : IDisposable
         var hashBytes = sha.ComputeHash(fs);
         return Convert.ToHexString(hashBytes).ToLowerInvariant();
     }
+
+    private string BuildArchiveDir(string game, string safeName)
+        => Path.Combine(_settings.Current.ArchiveFolder, GameFolderName(game), $"{DateTime.Now:yyyy-MM-dd_HH-mm-ss}_{safeName}");
+
+    private static string GameFolderName(string? game) => (game ?? "fortnite").ToLowerInvariant() switch
+    {
+        "fortnite" => "Fortnite",
+        "valorant" => "Valorant",
+        "cs2" => "Counter-Strike 2",
+        "lol" => "League of Legends",
+        "dota2" => "Dota 2",
+        "pubg" => "PUBG",
+        "rocketleague" => "Rocket League",
+        _ => SanitizeFolderName(string.IsNullOrWhiteSpace(game) ? "Other" : game)
+    };
 
     private static string SanitizeFolderName(string name)
     {

@@ -17,12 +17,16 @@ public sealed class DatabaseService
 
     public string DataDirectory { get; }
     public string DatabasePath => _dbPath;
-
-    public DatabaseService()
-    {
-        DataDirectory = Path.Combine(
+    // NEXUS_DATA_DIR lets UI smoke tests run against a temporary data folder without touching real user data.
+    public static string DefaultDataDirectory => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("NEXUS_DATA_DIR"))
+        ? Environment.GetEnvironmentVariable("NEXUS_DATA_DIR")!
+        : Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "NEXUS");
+
+    public DatabaseService(string? dataDirectory = null)
+    {
+        DataDirectory = string.IsNullOrWhiteSpace(dataDirectory) ? DefaultDataDirectory : dataDirectory;
         Directory.CreateDirectory(DataDirectory);
         _dbPath = Path.Combine(DataDirectory, "nexus.db");
         InitializeSchema();
@@ -72,6 +76,8 @@ public sealed class DatabaseService
                     status TEXT NOT NULL,
                     archive_path TEXT NOT NULL,
                     notes TEXT NOT NULL DEFAULT '',
+                    game TEXT NOT NULL DEFAULT '',
+                    source TEXT NOT NULL DEFAULT 'manual',
                     FOREIGN KEY (tournament_id) REFERENCES tournaments(id) ON DELETE SET NULL
                 );
 
@@ -93,6 +99,7 @@ public sealed class DatabaseService
                     mode TEXT NOT NULL DEFAULT '',
                     placement INTEGER NULL,
                     eliminations INTEGER NULL,
+                    deaths INTEGER NULL,
                     assists INTEGER NULL,
                     damage_dealt INTEGER NULL,
                     damage_taken INTEGER NULL,
@@ -128,9 +135,96 @@ public sealed class DatabaseService
                 CREATE INDEX IF NOT EXISTS idx_clips_match ON clips(match_id);
 
                 DROP TABLE IF EXISTS external_tools;
+
+                CREATE TABLE IF NOT EXISTS tracking_config (
+                    game TEXT PRIMARY KEY,
+                    enabled INTEGER NOT NULL DEFAULT 0,
+                    config_json TEXT NOT NULL DEFAULT '{}',
+                    secret_dpapi TEXT NOT NULL DEFAULT '',
+                    updated_at_utc TEXT NOT NULL DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS tracked_matches (
+                    id TEXT PRIMARY KEY,
+                    game TEXT NOT NULL,
+                    external_id TEXT NOT NULL,
+                    session_id TEXT NULL,
+                    mode TEXT NOT NULL DEFAULT '',
+                    map TEXT NOT NULL DEFAULT '',
+                    agent TEXT NOT NULL DEFAULT '',
+                    kills INTEGER NULL,
+                    deaths INTEGER NULL,
+                    assists INTEGER NULL,
+                    damage INTEGER NULL,
+                    placement INTEGER NULL,
+                    score INTEGER NULL,
+                    win INTEGER NULL,
+                    duration_seconds INTEGER NULL,
+                    started_at_utc TEXT NOT NULL,
+                    ended_at_utc TEXT NULL,
+                    source TEXT NOT NULL DEFAULT 'auto',
+                    label TEXT NOT NULL DEFAULT '',
+                    notes TEXT NOT NULL DEFAULT '',
+                    corrected INTEGER NOT NULL DEFAULT 0,
+                    created_at_utc TEXT NOT NULL,
+                    extra_json TEXT NOT NULL DEFAULT '{}',
+                    UNIQUE(game, external_id)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_tracked_game_started ON tracked_matches(game, started_at_utc DESC);
+                CREATE INDEX IF NOT EXISTS idx_tracked_session ON tracked_matches(session_id);
+
+                CREATE TABLE IF NOT EXISTS tracked_pending (
+                    game TEXT NOT NULL,
+                    external_id TEXT NOT NULL,
+                    reason TEXT NOT NULL DEFAULT '',
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    next_try_utc TEXT NOT NULL,
+                    payload_json TEXT NOT NULL DEFAULT '',
+                    created_at_utc TEXT NOT NULL,
+                    PRIMARY KEY (game, external_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS deleted_items (
+                    id TEXT PRIMARY KEY,
+                    kind TEXT NOT NULL,
+                    label TEXT NOT NULL DEFAULT '',
+                    payload_json TEXT NOT NULL,
+                    deleted_at_utc TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_deleted_at ON deleted_items(deleted_at_utc DESC);
                 """;
             cmd.ExecuteNonQuery();
+
+            // Non-destructive migration for databases created before auto tracking.
+            EnsureColumn(conn, "sessions", "game", "TEXT NOT NULL DEFAULT ''");
+            EnsureColumn(conn, "sessions", "source", "TEXT NOT NULL DEFAULT 'manual'");
+            EnsureColumn(conn, "tracked_matches", "extra_json", "TEXT NOT NULL DEFAULT '{}'");
+            EnsureColumn(conn, "matches", "deaths", "INTEGER NULL");
+            using (var backfill = conn.CreateCommand())
+            {
+                // Old archive rows have no deaths. A battle royale match the player did not win ends in a death.
+                backfill.CommandText = "UPDATE matches SET deaths = CASE WHEN placement = 1 THEN 0 WHEN placement > 1 THEN 1 ELSE NULL END WHERE deaths IS NULL AND placement IS NOT NULL";
+                backfill.ExecuteNonQuery();
+            }
         }
+    }
+
+    private static void EnsureColumn(SqliteConnection conn, string table, string column, string definition)
+    {
+        using (var check = conn.CreateCommand())
+        {
+            check.CommandText = $"PRAGMA table_info({table})";
+            using var r = check.ExecuteReader();
+            while (r.Read())
+            {
+                if (string.Equals(r.GetString(1), column, StringComparison.OrdinalIgnoreCase)) return;
+            }
+        }
+        using var alter = conn.CreateCommand();
+        alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {definition}";
+        alter.ExecuteNonQuery();
     }
 
     public string? GetSetting(string key)
@@ -177,10 +271,119 @@ public sealed class DatabaseService
     {
         lock (_lock)
         {
+            var dir = Path.GetDirectoryName(destinationPath);
+            if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+            try { if (File.Exists(destinationPath)) File.Delete(destinationPath); } catch { }
             using var src = OpenConnection();
-            using var dest = new SqliteConnection($"Data Source={destinationPath}");
+            using var dest = new SqliteConnection($"Data Source={destinationPath};Pooling=False");
             dest.Open();
             src.BackupDatabase(dest);
+            // Store backups as a single self-contained file (no -wal/-shm sidecars).
+            using (var mode = dest.CreateCommand())
+            {
+                mode.CommandText = "PRAGMA journal_mode=DELETE;";
+                mode.ExecuteNonQuery();
+            }
+            SqliteConnection.ClearAllPools();
+        }
+    }
+
+    /// <summary>Re-opens the database file after a whole-file restore: ensures schema/migrations and resets pools.</summary>
+    public void ReinitializeAfterRestore()
+    {
+        lock (_lock)
+        {
+            SqliteConnection.ClearAllPools();
+            InitializeSchema();
+            try
+            {
+                using var conn = OpenConnection();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+                cmd.ExecuteNonQuery();
+            }
+            catch { }
+        }
+    }
+
+    /// <summary>Checks whether a file is a healthy NEXUS SQLite database (used before import/restore).</summary>
+    public static (bool ok, string message) ValidateDatabaseFile(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return (false, "Backup file not found.");
+        try
+        {
+            var fi = new FileInfo(path);
+            if (fi.Length == 0) return (false, "The file is empty.");
+            using var conn = new SqliteConnection($"Data Source={path};Mode=ReadOnly;Pooling=False");
+            conn.Open();
+            string? result;
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "PRAGMA integrity_check";
+                result = cmd.ExecuteScalar() as string;
+            }
+            if (!string.Equals(result, "ok", StringComparison.OrdinalIgnoreCase))
+                return (false, $"Integrity check failed: {result ?? "unknown error"}");
+
+            var tables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table'";
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) tables.Add(r.GetString(0));
+            }
+            foreach (var required in new[] { "settings", "sessions", "matches", "tournaments" })
+            {
+                if (!tables.Contains(required))
+                    return (false, $"Not a NEXUS backup: missing table '{required}'.");
+            }
+            return (true, "The file is a valid NEXUS database.");
+        }
+        catch (Exception ex)
+        {
+            return (false, "Not a readable SQLite database: " + ex.Message);
+        }
+    }
+
+    /// <summary>Renames an unreadable database and restores the newest valid backup (called at startup only).</summary>
+    public static bool TryRecoverCorruptDatabase(string dataDirectory, out string message)
+    {
+        message = string.Empty;
+        try
+        {
+            var dbPath = Path.Combine(dataDirectory, "nexus.db");
+            var backupDir = Path.Combine(dataDirectory, "backups");
+            if (!Directory.Exists(backupDir))
+            {
+                message = "No backup folder exists yet.";
+                return false;
+            }
+            var candidates = Directory.GetFiles(backupDir, "nexus-*.db")
+                .OrderByDescending(File.GetLastWriteTimeUtc)
+                .ToList();
+            foreach (var candidate in candidates)
+            {
+                if (!ValidateDatabaseFile(candidate).ok) continue;
+                if (File.Exists(dbPath))
+                {
+                    var corruptPath = Path.Combine(dataDirectory, $"nexus-corrupt-{DateTime.Now:yyyyMMdd-HHmmss}.db");
+                    File.Copy(dbPath, corruptPath, overwrite: true);
+                    try { File.Delete(dbPath + "-wal"); } catch { }
+                    try { File.Delete(dbPath + "-shm"); } catch { }
+                }
+                File.Copy(candidate, dbPath, overwrite: true);
+                try { if (File.Exists(dbPath + "-wal")) File.Delete(dbPath + "-wal"); } catch { }
+                try { if (File.Exists(dbPath + "-shm")) File.Delete(dbPath + "-shm"); } catch { }
+                message = $"The database was unreadable. Restored backup '{Path.GetFileName(candidate)}'. The old file was kept as nexus-corrupt-*.db.";
+                return true;
+            }
+            message = "No valid backup was found for automatic recovery.";
+            return false;
+        }
+        catch (Exception ex)
+        {
+            message = "Automatic recovery failed: " + ex.Message;
+            return false;
         }
     }
 
@@ -277,15 +480,22 @@ public sealed class DatabaseService
         }
     }
 
-    public void DeleteTournament(string id)
+    public string? DeleteTournament(string id)
     {
         lock (_lock)
         {
+            var t = GetTournamentById(id);
+            if (t == null) return null;
+            var matchIds = GetMatches(tournamentId: id).Select(m => m.Id).ToList();
+            var sessionIds = GetSessions().Where(s => s.TournamentId == id).Select(s => s.Id).ToList();
+            var payload = JsonSerializer.Serialize(new TournamentUndoPayload { Tournament = t, MatchIds = matchIds, SessionIds = sessionIds }, JsonOpts);
+            var undoId = InsertDeletedRow("tournament", t.Name, payload);
             using var conn = OpenConnection();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "DELETE FROM tournaments WHERE id = $id";
             cmd.Parameters.AddWithValue("$id", id);
             cmd.ExecuteNonQuery();
+            return undoId;
         }
     }
 
@@ -301,9 +511,16 @@ public sealed class DatabaseService
             cmd.CommandText = """
                 SELECT s.id, s.name, s.mode, s.tournament_id, t.name, s.started_at_utc, s.ended_at_utc,
                        s.status, s.archive_path, s.notes,
-                       (SELECT COUNT(*) FROM matches m WHERE m.session_id = s.id) AS match_count,
-                       (SELECT COALESCE(SUM(m.eliminations), 0) FROM matches m WHERE m.session_id = s.id) AS total_elims,
-                       (SELECT COUNT(*) FROM matches m WHERE m.session_id = s.id AND m.placement = 1) AS wins
+                       (SELECT COUNT(*) FROM matches m WHERE m.session_id = s.id)
+                         + (SELECT COUNT(*) FROM tracked_matches tm WHERE tm.session_id = s.id
+                              AND NOT EXISTS (SELECT 1 FROM matches m2 WHERE m2.session_id = s.id AND m2.file_hash = tm.external_id)) AS match_count,
+                       (SELECT COALESCE(SUM(m.eliminations), 0) FROM matches m WHERE m.session_id = s.id)
+                         + (SELECT COALESCE(SUM(tm.kills), 0) FROM tracked_matches tm WHERE tm.session_id = s.id
+                              AND NOT EXISTS (SELECT 1 FROM matches m2 WHERE m2.session_id = s.id AND m2.file_hash = tm.external_id)) AS total_elims,
+                       (SELECT COUNT(*) FROM matches m WHERE m.session_id = s.id AND m.placement = 1)
+                         + (SELECT COUNT(*) FROM tracked_matches tm WHERE tm.session_id = s.id AND tm.win = 1
+                              AND NOT EXISTS (SELECT 1 FROM matches m2 WHERE m2.session_id = s.id AND m2.file_hash = tm.external_id)) AS wins,
+                       s.game, s.source
                 FROM sessions s
                 LEFT JOIN tournaments t ON t.id = s.tournament_id
                 ORDER BY s.started_at_utc DESC
@@ -326,9 +543,16 @@ public sealed class DatabaseService
             cmd.CommandText = """
                 SELECT s.id, s.name, s.mode, s.tournament_id, t.name, s.started_at_utc, s.ended_at_utc,
                        s.status, s.archive_path, s.notes,
-                       (SELECT COUNT(*) FROM matches m WHERE m.session_id = s.id) AS match_count,
-                       (SELECT COALESCE(SUM(m.eliminations), 0) FROM matches m WHERE m.session_id = s.id) AS total_elims,
-                       (SELECT COUNT(*) FROM matches m WHERE m.session_id = s.id AND m.placement = 1) AS wins
+                       (SELECT COUNT(*) FROM matches m WHERE m.session_id = s.id)
+                         + (SELECT COUNT(*) FROM tracked_matches tm WHERE tm.session_id = s.id
+                              AND NOT EXISTS (SELECT 1 FROM matches m2 WHERE m2.session_id = s.id AND m2.file_hash = tm.external_id)) AS match_count,
+                       (SELECT COALESCE(SUM(m.eliminations), 0) FROM matches m WHERE m.session_id = s.id)
+                         + (SELECT COALESCE(SUM(tm.kills), 0) FROM tracked_matches tm WHERE tm.session_id = s.id
+                              AND NOT EXISTS (SELECT 1 FROM matches m2 WHERE m2.session_id = s.id AND m2.file_hash = tm.external_id)) AS total_elims,
+                       (SELECT COUNT(*) FROM matches m WHERE m.session_id = s.id AND m.placement = 1)
+                         + (SELECT COUNT(*) FROM tracked_matches tm WHERE tm.session_id = s.id AND tm.win = 1
+                              AND NOT EXISTS (SELECT 1 FROM matches m2 WHERE m2.session_id = s.id AND m2.file_hash = tm.external_id)) AS wins,
+                       s.game, s.source
                 FROM sessions s
                 LEFT JOIN tournaments t ON t.id = s.tournament_id
                 WHERE s.status = 'active'
@@ -349,9 +573,16 @@ public sealed class DatabaseService
             cmd.CommandText = """
                 SELECT s.id, s.name, s.mode, s.tournament_id, t.name, s.started_at_utc, s.ended_at_utc,
                        s.status, s.archive_path, s.notes,
-                       (SELECT COUNT(*) FROM matches m WHERE m.session_id = s.id) AS match_count,
-                       (SELECT COALESCE(SUM(m.eliminations), 0) FROM matches m WHERE m.session_id = s.id) AS total_elims,
-                       (SELECT COUNT(*) FROM matches m WHERE m.session_id = s.id AND m.placement = 1) AS wins
+                       (SELECT COUNT(*) FROM matches m WHERE m.session_id = s.id)
+                         + (SELECT COUNT(*) FROM tracked_matches tm WHERE tm.session_id = s.id
+                              AND NOT EXISTS (SELECT 1 FROM matches m2 WHERE m2.session_id = s.id AND m2.file_hash = tm.external_id)) AS match_count,
+                       (SELECT COALESCE(SUM(m.eliminations), 0) FROM matches m WHERE m.session_id = s.id)
+                         + (SELECT COALESCE(SUM(tm.kills), 0) FROM tracked_matches tm WHERE tm.session_id = s.id
+                              AND NOT EXISTS (SELECT 1 FROM matches m2 WHERE m2.session_id = s.id AND m2.file_hash = tm.external_id)) AS total_elims,
+                       (SELECT COUNT(*) FROM matches m WHERE m.session_id = s.id AND m.placement = 1)
+                         + (SELECT COUNT(*) FROM tracked_matches tm WHERE tm.session_id = s.id AND tm.win = 1
+                              AND NOT EXISTS (SELECT 1 FROM matches m2 WHERE m2.session_id = s.id AND m2.file_hash = tm.external_id)) AS wins,
+                       s.game, s.source
                 FROM sessions s
                 LEFT JOIN tournaments t ON t.id = s.tournament_id
                 WHERE s.id = $id
@@ -376,7 +607,9 @@ public sealed class DatabaseService
         Notes = r.GetString(9),
         MatchCount = r.GetInt32(10),
         TotalElims = r.GetInt32(11),
-        Wins = r.GetInt32(12)
+        Wins = r.GetInt32(12),
+        Game = r.GetString(13),
+        Source = r.GetString(14)
     };
 
     public void InsertSession(SessionRecord s)
@@ -386,9 +619,11 @@ public sealed class DatabaseService
             using var conn = OpenConnection();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
-                INSERT INTO sessions (id, name, mode, tournament_id, started_at_utc, ended_at_utc, status, archive_path, notes)
-                VALUES ($id, $name, $mode, $tid, $started, $ended, $status, $archive, $notes)
+                INSERT INTO sessions (id, name, mode, tournament_id, started_at_utc, ended_at_utc, status, archive_path, notes, game, source)
+                VALUES ($id, $name, $mode, $tid, $started, $ended, $status, $archive, $notes, $game, $source)
                 """;
+            cmd.Parameters.AddWithValue("$game", s.Game ?? string.Empty);
+            cmd.Parameters.AddWithValue("$source", string.IsNullOrWhiteSpace(s.Source) ? "manual" : s.Source);
             cmd.Parameters.AddWithValue("$id", s.Id);
             cmd.Parameters.AddWithValue("$name", s.Name);
             cmd.Parameters.AddWithValue("$mode", s.Mode ?? string.Empty);
@@ -415,9 +650,13 @@ public sealed class DatabaseService
                     tournament_id = $tid,
                     ended_at_utc = $ended,
                     status = $status,
-                    notes = $notes
+                    notes = $notes,
+                    game = $game,
+                    source = $source
                 WHERE id = $id
                 """;
+            cmd.Parameters.AddWithValue("$game", s.Game ?? string.Empty);
+            cmd.Parameters.AddWithValue("$source", string.IsNullOrWhiteSpace(s.Source) ? "manual" : s.Source);
             cmd.Parameters.AddWithValue("$id", s.Id);
             cmd.Parameters.AddWithValue("$name", s.Name);
             cmd.Parameters.AddWithValue("$mode", s.Mode ?? string.Empty);
@@ -429,15 +668,25 @@ public sealed class DatabaseService
         }
     }
 
-    public void DeleteSession(string id)
+    public string? DeleteSession(string id, bool recordUndo = true)
     {
         lock (_lock)
         {
+            string? undoId = null;
+            if (recordUndo)
+            {
+                var session = GetSessionById(id);
+                if (session == null) return null;
+                var matchIds = GetMatches(sessionId: id).Select(m => m.Id).ToList();
+                var payload = JsonSerializer.Serialize(new SessionUndoPayload { Session = session, MatchIds = matchIds }, JsonOpts);
+                undoId = InsertDeletedRow("session", session.Name, payload);
+            }
             using var conn = OpenConnection();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "DELETE FROM sessions WHERE id = $id";
             cmd.Parameters.AddWithValue("$id", id);
             cmd.ExecuteNonQuery();
+            return undoId;
         }
     }
 
@@ -490,7 +739,7 @@ public sealed class DatabaseService
                 SELECT m.id, m.session_id, s.name, m.tournament_id, t.name, m.game_number, m.label,
                        m.original_file_name, m.original_file_path, m.archived_file_path, m.file_hash,
                        m.file_size_bytes, m.recorded_at_utc, m.duration_seconds, m.changelist,
-                       m.is_encrypted, m.mode, m.placement, m.eliminations, m.assists,
+                       m.is_encrypted, m.mode, m.placement, m.eliminations, m.assists, m.deaths,
                        m.damage_dealt, m.damage_taken, m.drop_spot, m.tags, m.notes, m.created_at_utc,
                        (SELECT COUNT(*) FROM clips c WHERE c.match_id = m.id) AS clip_count
                 FROM matches m
@@ -518,7 +767,7 @@ public sealed class DatabaseService
                 SELECT m.id, m.session_id, s.name, m.tournament_id, t.name, m.game_number, m.label,
                        m.original_file_name, m.original_file_path, m.archived_file_path, m.file_hash,
                        m.file_size_bytes, m.recorded_at_utc, m.duration_seconds, m.changelist,
-                       m.is_encrypted, m.mode, m.placement, m.eliminations, m.assists,
+                       m.is_encrypted, m.mode, m.placement, m.eliminations, m.assists, m.deaths,
                        m.damage_dealt, m.damage_taken, m.drop_spot, m.tags, m.notes, m.created_at_utc,
                        (SELECT COUNT(*) FROM clips c WHERE c.match_id = m.id) AS clip_count
                 FROM matches m
@@ -558,13 +807,14 @@ public sealed class DatabaseService
             Placement = placement,
             Eliminations = elims,
             Assists = r.IsDBNull(19) ? null : r.GetInt32(19),
-            DamageDealt = r.IsDBNull(20) ? null : r.GetInt32(20),
-            DamageTaken = r.IsDBNull(21) ? null : r.GetInt32(21),
-            DropSpot = r.GetString(22),
-            Tags = r.GetString(23),
-            Notes = r.GetString(24),
-            CreatedAtUtc = r.GetString(25),
-            ClipCount = r.GetInt32(26),
+            Deaths = r.IsDBNull(20) ? null : r.GetInt32(20),
+            DamageDealt = r.IsDBNull(21) ? null : r.GetInt32(21),
+            DamageTaken = r.IsDBNull(22) ? null : r.GetInt32(22),
+            DropSpot = r.GetString(23),
+            Tags = r.GetString(24),
+            Notes = r.GetString(25),
+            CreatedAtUtc = r.GetString(26),
+            ClipCount = r.GetInt32(27),
             StatsComplete = placement.HasValue && elims.HasValue
         };
     }
@@ -580,13 +830,13 @@ public sealed class DatabaseService
                     id, session_id, tournament_id, game_number, label,
                     original_file_name, original_file_path, archived_file_path, file_hash,
                     file_size_bytes, recorded_at_utc, duration_seconds, changelist, is_encrypted,
-                    mode, placement, eliminations, assists, damage_dealt, damage_taken,
+                    mode, placement, eliminations, assists, deaths, damage_dealt, damage_taken,
                     drop_spot, tags, notes, created_at_utc
                 ) VALUES (
                     $id, $sid, $tid, $gnum, $label,
                     $oname, $opath, $apath, $hash,
                     $size, $rec, $dur, $cl, $enc,
-                    $mode, $place, $elims, $assists, $dmgD, $dmgT,
+                    $mode, $place, $elims, $assists, $deaths, $dmgD, $dmgT,
                     $drop, $tags, $notes, $created
                 )
                 """;
@@ -608,6 +858,7 @@ public sealed class DatabaseService
             cmd.Parameters.AddWithValue("$place", (object?)m.Placement ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$elims", (object?)m.Eliminations ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$assists", (object?)m.Assists ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$deaths", (object?)m.Deaths ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$dmgD", (object?)m.DamageDealt ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$dmgT", (object?)m.DamageTaken ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$drop", m.DropSpot ?? string.Empty);
@@ -632,6 +883,7 @@ public sealed class DatabaseService
                     placement = $place,
                     eliminations = $elims,
                     assists = $assists,
+                    deaths = $deaths,
                     damage_dealt = $dmgD,
                     damage_taken = $dmgT,
                     duration_seconds = $dur,
@@ -647,6 +899,7 @@ public sealed class DatabaseService
             cmd.Parameters.AddWithValue("$place", (object?)m.Placement ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$elims", (object?)m.Eliminations ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$assists", (object?)m.Assists ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$deaths", (object?)m.Deaths ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$dmgD", (object?)m.DamageDealt ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$dmgT", (object?)m.DamageTaken ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$dur", (object?)m.DurationSeconds ?? DBNull.Value);
@@ -657,15 +910,417 @@ public sealed class DatabaseService
         }
     }
 
-    public void DeleteMatch(string id)
+    public string? DeleteMatch(string id)
     {
         lock (_lock)
         {
+            var m = GetMatchById(id);
+            if (m == null) return null;
+            var undoId = InsertDeletedRow("match", m.Label, JsonSerializer.Serialize(m, JsonOpts));
             using var conn = OpenConnection();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "DELETE FROM matches WHERE id = $id";
             cmd.Parameters.AddWithValue("$id", id);
             cmd.ExecuteNonQuery();
+            return undoId;
+        }
+    }
+
+    // ---------- Undo delete, tracked-match delete ----------
+
+    private sealed class SessionUndoPayload
+    {
+        public SessionRecord? Session { get; set; }
+        public List<string> MatchIds { get; set; } = new();
+    }
+
+    private sealed class TournamentUndoPayload
+    {
+        public TournamentRecord? Tournament { get; set; }
+        public List<string> MatchIds { get; set; } = new();
+        public List<string> SessionIds { get; set; } = new();
+    }
+
+    private const int DeletedItemsKeep = 100;
+
+    private string InsertDeletedRow(string kind, string label, string payloadJson)
+    {
+        var id = Guid.NewGuid().ToString("N");
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO deleted_items (id, kind, label, payload_json, deleted_at_utc)
+            VALUES ($id, $kind, $label, $payload, $at)
+            """;
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.Parameters.AddWithValue("$kind", kind);
+        cmd.Parameters.AddWithValue("$label", label ?? string.Empty);
+        cmd.Parameters.AddWithValue("$payload", payloadJson);
+        cmd.Parameters.AddWithValue("$at", DateTime.UtcNow.ToString("O"));
+        cmd.ExecuteNonQuery();
+        using var prune = conn.CreateCommand();
+        prune.CommandText = $"DELETE FROM deleted_items WHERE id NOT IN (SELECT id FROM deleted_items ORDER BY deleted_at_utc DESC LIMIT {DeletedItemsKeep})";
+        prune.ExecuteNonQuery();
+        return id;
+    }
+
+    public List<DeletedItemRecord> ListDeleted(int limit = 50)
+    {
+        lock (_lock)
+        {
+            var list = new List<DeletedItemRecord>();
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT id, kind, label, deleted_at_utc FROM deleted_items ORDER BY deleted_at_utc DESC LIMIT $lim";
+            cmd.Parameters.AddWithValue("$lim", Math.Clamp(limit, 1, DeletedItemsKeep));
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                list.Add(new DeletedItemRecord
+                {
+                    Id = r.GetString(0),
+                    Kind = r.GetString(1),
+                    Label = r.GetString(2),
+                    DeletedAtUtc = r.GetString(3)
+                });
+            }
+            return list;
+        }
+    }
+
+    /// <summary>Deletes one tracked match and returns an undo id (null when it does not exist).</summary>
+    public string? DeleteTrackedMatchWithUndo(string id)
+    {
+        lock (_lock)
+        {
+            TrackedMatch? m = null;
+            using (var conn = OpenConnection())
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = """
+                    SELECT id, game, external_id, session_id, mode, map, agent, kills, deaths, assists, damage,
+                           placement, score, win, duration_seconds, started_at_utc, ended_at_utc, source, label, notes, corrected, created_at_utc, extra_json
+                    FROM tracked_matches WHERE id = $id
+                    """;
+                cmd.Parameters.AddWithValue("$id", id);
+                using var r = cmd.ExecuteReader();
+                if (r.Read())
+                {
+                    m = new TrackedMatch
+                    {
+                        Id = r.GetString(0),
+                        Game = r.GetString(1),
+                        ExternalId = r.GetString(2),
+                        SessionId = r.IsDBNull(3) ? null : r.GetString(3),
+                        Mode = r.GetString(4),
+                        Map = r.GetString(5),
+                        Agent = r.GetString(6),
+                        Kills = r.IsDBNull(7) ? null : r.GetInt32(7),
+                        Deaths = r.IsDBNull(8) ? null : r.GetInt32(8),
+                        Assists = r.IsDBNull(9) ? null : r.GetInt32(9),
+                        Damage = r.IsDBNull(10) ? null : r.GetInt32(10),
+                        Placement = r.IsDBNull(11) ? null : r.GetInt32(11),
+                        Score = r.IsDBNull(12) ? null : r.GetInt32(12),
+                        Win = r.IsDBNull(13) ? null : r.GetInt32(13) != 0,
+                        DurationSeconds = r.IsDBNull(14) ? null : r.GetInt32(14),
+                        StartedAtUtc = r.GetString(15),
+                        EndedAtUtc = r.IsDBNull(16) ? null : r.GetString(16),
+                        Source = r.GetString(17),
+                        Label = r.GetString(18),
+                        Notes = r.GetString(19),
+                        Corrected = r.GetInt32(20) != 0,
+                        CreatedAtUtc = r.GetString(21),
+                        Extra = ParseExtraJson(r.IsDBNull(22) ? null : r.GetString(22))
+                    };
+                }
+            }
+            if (m == null) return null;
+            var label = $"{m.Game} match · {m.StartedAtUtc}";
+            var undoId = InsertDeletedRow("tracked_match", label, JsonSerializer.Serialize(m, JsonOpts));
+            using (var conn = OpenConnection())
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "DELETE FROM tracked_matches WHERE id = $id";
+                cmd.Parameters.AddWithValue("$id", id);
+                cmd.ExecuteNonQuery();
+            }
+            return undoId;
+        }
+    }
+
+    private void InsertTrackedMatchRow(TrackedMatch m)
+    {
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT OR IGNORE INTO tracked_matches
+                (id, game, external_id, session_id, mode, map, agent, kills, deaths, assists, damage, placement, score, win,
+                 duration_seconds, started_at_utc, ended_at_utc, source, label, notes, corrected, created_at_utc, extra_json)
+            VALUES ($id, $game, $ext, $sid, $mode, $map, $agent, $k, $d, $a, $dmg, $pl, $score, $win,
+                    $dur, $start, $end, $src, $label, $notes, $corr, $created, $extra)
+            """;
+        cmd.Parameters.AddWithValue("$id", m.Id);
+        cmd.Parameters.AddWithValue("$game", m.Game);
+        cmd.Parameters.AddWithValue("$ext", m.ExternalId);
+        cmd.Parameters.AddWithValue("$sid", (object?)m.SessionId ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$mode", m.Mode ?? string.Empty);
+        cmd.Parameters.AddWithValue("$map", m.Map ?? string.Empty);
+        cmd.Parameters.AddWithValue("$agent", m.Agent ?? string.Empty);
+        cmd.Parameters.AddWithValue("$k", (object?)m.Kills ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$d", (object?)m.Deaths ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$a", (object?)m.Assists ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$dmg", (object?)m.Damage ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$pl", (object?)m.Placement ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$score", (object?)m.Score ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$win", m.Win.HasValue ? (m.Win.Value ? 1 : 0) : DBNull.Value);
+        cmd.Parameters.AddWithValue("$dur", (object?)m.DurationSeconds ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$start", m.StartedAtUtc);
+        cmd.Parameters.AddWithValue("$end", (object?)m.EndedAtUtc ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$src", string.IsNullOrWhiteSpace(m.Source) ? "auto" : m.Source);
+        cmd.Parameters.AddWithValue("$label", m.Label ?? string.Empty);
+        cmd.Parameters.AddWithValue("$notes", m.Notes ?? string.Empty);
+        cmd.Parameters.AddWithValue("$corr", m.Corrected ? 1 : 0);
+        cmd.Parameters.AddWithValue("$created", string.IsNullOrWhiteSpace(m.CreatedAtUtc) ? DateTime.UtcNow.ToString("O") : m.CreatedAtUtc);
+        cmd.Parameters.AddWithValue("$extra", JsonSerializer.Serialize(m.Extra ?? new Dictionary<string, double>(), JsonOpts));
+        cmd.ExecuteNonQuery();
+    }
+
+    internal static Dictionary<string, double> ParseExtraJson(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return new Dictionary<string, double>();
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<Dictionary<string, double>>(json);
+            return parsed ?? new Dictionary<string, double>();
+        }
+        catch
+        {
+            return new Dictionary<string, double>();
+        }
+    }
+
+    /// <summary>Restores a deleted session, match, tournament or tracked match from the undo list.</summary>
+    public DeletedRestoreResult RestoreDeleted(string undoId)
+    {
+        string kind, label, payload;
+        lock (_lock)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT kind, label, payload_json FROM deleted_items WHERE id = $id";
+            cmd.Parameters.AddWithValue("$id", undoId);
+            using var r = cmd.ExecuteReader();
+            if (!r.Read()) return new DeletedRestoreResult { Ok = false, Message = "That deleted item is no longer available." };
+            kind = r.GetString(0);
+            label = r.GetString(1);
+            payload = r.GetString(2);
+        }
+
+        string message;
+        try
+        {
+            switch (kind)
+            {
+                case "session":
+                {
+                    var p = JsonSerializer.Deserialize<SessionUndoPayload>(payload, JsonOpts);
+                    var s = p?.Session ?? throw new InvalidOperationException("Invalid undo data.");
+                    if (GetSessionById(s.Id) == null) InsertSession(s); else UpdateSession(s);
+                    int reattached = 0;
+                    using var conn = OpenConnection();
+                    foreach (var mid in p!.MatchIds)
+                    {
+                        using var cmd = conn.CreateCommand();
+                        cmd.CommandText = "UPDATE matches SET session_id = $sid WHERE id = $mid AND session_id IS NULL";
+                        cmd.Parameters.AddWithValue("$sid", s.Id);
+                        cmd.Parameters.AddWithValue("$mid", mid);
+                        reattached += cmd.ExecuteNonQuery();
+                    }
+                    message = $"Session \"{s.Name}\" restored" + (reattached > 0 ? $" with {reattached} match(es)." : ".");
+                    break;
+                }
+                case "tournament":
+                {
+                    var p = JsonSerializer.Deserialize<TournamentUndoPayload>(payload, JsonOpts);
+                    var t = p?.Tournament ?? throw new InvalidOperationException("Invalid undo data.");
+                    if (GetTournamentById(t.Id) == null) UpsertTournament(t);
+                    else
+                    {
+                        t.CreatedAtUtc = GetTournamentById(t.Id)!.CreatedAtUtc;
+                        UpsertTournament(t);
+                    }
+                    int reattached = 0;
+                    using var conn = OpenConnection();
+                    foreach (var mid in p!.MatchIds)
+                    {
+                        using var cmd = conn.CreateCommand();
+                        cmd.CommandText = "UPDATE matches SET tournament_id = $tid WHERE id = $mid AND tournament_id IS NULL";
+                        cmd.Parameters.AddWithValue("$tid", t.Id);
+                        cmd.Parameters.AddWithValue("$mid", mid);
+                        reattached += cmd.ExecuteNonQuery();
+                    }
+                    foreach (var sid in p.SessionIds)
+                    {
+                        using var cmd = conn.CreateCommand();
+                        cmd.CommandText = "UPDATE sessions SET tournament_id = $tid WHERE id = $sid AND tournament_id IS NULL";
+                        cmd.Parameters.AddWithValue("$tid", t.Id);
+                        cmd.Parameters.AddWithValue("$sid", sid);
+                        reattached += cmd.ExecuteNonQuery();
+                    }
+                    message = $"Tournament \"{t.Name}\" restored" + (reattached > 0 ? $" with {reattached} linked item(s)." : ".");
+                    break;
+                }
+                case "match":
+                {
+                    var m = JsonSerializer.Deserialize<MatchRecord>(payload, JsonOpts) ?? throw new InvalidOperationException("Invalid undo data.");
+                    if (GetMatchById(m.Id) == null) InsertMatch(m); else UpdateMatchStats(m);
+                    message = $"Match \"{m.Label}\" restored.";
+                    break;
+                }
+                case "tracked_match":
+                {
+                    var m = JsonSerializer.Deserialize<TrackedMatch>(payload, JsonOpts) ?? throw new InvalidOperationException("Invalid undo data.");
+                    lock (_lock) InsertTrackedMatchRow(m);
+                    message = "Tracked match restored.";
+                    break;
+                }
+                default:
+                    throw new InvalidOperationException("Unknown deleted item type.");
+            }
+        }
+        catch (Exception ex)
+        {
+            return new DeletedRestoreResult { Ok = false, Kind = kind, Label = label, Message = "Could not restore item: " + ex.Message };
+        }
+
+        lock (_lock)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM deleted_items WHERE id = $id";
+            cmd.Parameters.AddWithValue("$id", undoId);
+            cmd.ExecuteNonQuery();
+        }
+        return new DeletedRestoreResult { Ok = true, Kind = kind, Label = label, Message = message };
+    }
+
+    // ---------- Diagnostics & repair ----------
+
+    private static (bool ok, string text) CheckIntegrity(SqliteConnection conn)
+    {
+        var lines = new List<string>();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "PRAGMA integrity_check";
+        using var r = cmd.ExecuteReader();
+        while (r.Read()) lines.Add(r.GetString(0));
+        var text = lines.Count == 0 ? "no result" : string.Join("; ", lines.Take(12));
+        return (lines.Count == 1 && string.Equals(lines[0], "ok", StringComparison.OrdinalIgnoreCase), text);
+    }
+
+    private static long ScalarLong(SqliteConnection conn, string sql)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        var v = cmd.ExecuteScalar();
+        return v == null || v == DBNull.Value ? 0 : Convert.ToInt64(v);
+    }
+
+    public DatabaseDiagnostics GetDiagnostics()
+    {
+        lock (_lock)
+        {
+            using var conn = OpenConnection();
+            var integrity = CheckIntegrity(conn);
+            int fkIssues = 0;
+            try
+            {
+                using var fk = conn.CreateCommand();
+                fk.CommandText = "PRAGMA foreign_key_check";
+                using var r = fk.ExecuteReader();
+                while (r.Read()) fkIssues++;
+            }
+            catch { }
+            long dbBytes = 0, walBytes = 0;
+            try { if (File.Exists(_dbPath)) dbBytes = new FileInfo(_dbPath).Length; } catch { }
+            try { if (File.Exists(_dbPath + "-wal")) walBytes = new FileInfo(_dbPath + "-wal").Length; } catch { }
+            return new DatabaseDiagnostics
+            {
+                IntegrityOk = integrity.ok,
+                IntegrityText = integrity.text,
+                ForeignKeyIssues = fkIssues,
+                Sessions = (int)ScalarLong(conn, "SELECT COUNT(*) FROM sessions"),
+                Matches = (int)ScalarLong(conn, "SELECT COUNT(*) FROM matches"),
+                TrackedMatches = (int)ScalarLong(conn, "SELECT COUNT(*) FROM tracked_matches"),
+                Tournaments = (int)ScalarLong(conn, "SELECT COUNT(*) FROM tournaments"),
+                Clips = (int)ScalarLong(conn, "SELECT COUNT(*) FROM clips"),
+                DeletedItems = (int)ScalarLong(conn, "SELECT COUNT(*) FROM deleted_items"),
+                DatabaseBytes = dbBytes,
+                WalBytes = walBytes
+            };
+        }
+    }
+
+    /// <summary>Repairs broken links, rebuilds indexes and compacts the database.</summary>
+    public DatabaseRepairResult Repair()
+    {
+        lock (_lock)
+        {
+            var actions = new List<string>();
+            try
+            {
+                InitializeSchema();
+                using var conn = OpenConnection();
+
+                var integrityBefore = CheckIntegrity(conn);
+                if (!integrityBefore.ok)
+                {
+                    return new DatabaseRepairResult
+                    {
+                        Ok = false,
+                        Summary = "The database file is damaged. Restore a backup below to recover your data.",
+                        IntegrityOkAfter = false,
+                        IntegrityTextAfter = integrityBefore.text
+                    };
+                }
+
+                void Run(string sql, string description, bool reportAlways = false)
+                {
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = sql;
+                    var n = cmd.ExecuteNonQuery();
+                    if (reportAlways || n > 0) actions.Add(n > 0 ? $"{description} ({n})" : description);
+                }
+
+                Run("UPDATE matches SET session_id = NULL WHERE session_id IS NOT NULL AND session_id NOT IN (SELECT id FROM sessions)", "Detached matches from missing sessions");
+                Run("UPDATE matches SET tournament_id = NULL WHERE tournament_id IS NOT NULL AND tournament_id NOT IN (SELECT id FROM tournaments)", "Detached matches from missing tournaments");
+                Run("UPDATE sessions SET tournament_id = NULL WHERE tournament_id IS NOT NULL AND tournament_id NOT IN (SELECT id FROM tournaments)", "Detached sessions from missing tournaments");
+                Run("UPDATE clips SET match_id = NULL WHERE match_id IS NOT NULL AND match_id NOT IN (SELECT id FROM matches)", "Detached clips from missing matches");
+                Run("UPDATE tracked_matches SET session_id = NULL WHERE session_id IS NOT NULL AND session_id NOT IN (SELECT id FROM sessions)", "Detached tracked matches from missing sessions");
+                Run("DELETE FROM tracked_pending WHERE game = '' OR external_id = ''", "Removed invalid pending tracker rows");
+
+                using (var reindex = conn.CreateCommand()) { reindex.CommandText = "REINDEX"; reindex.ExecuteNonQuery(); actions.Add("Rebuilt database indexes"); }
+                using (var vac = conn.CreateCommand()) { vac.CommandText = "VACUUM"; vac.ExecuteNonQuery(); actions.Add("Compacted database (VACUUM)"); }
+                try { using var ck = conn.CreateCommand(); ck.CommandText = "PRAGMA wal_checkpoint(TRUNCATE)"; ck.ExecuteNonQuery(); } catch { }
+
+                var integrityAfter = CheckIntegrity(conn);
+                return new DatabaseRepairResult
+                {
+                    Ok = integrityAfter.ok,
+                    Summary = integrityAfter.ok ? "Database repaired successfully." : "Repair finished, but the integrity check reported problems. Restore a backup.",
+                    Actions = actions,
+                    IntegrityOkAfter = integrityAfter.ok,
+                    IntegrityTextAfter = integrityAfter.text
+                };
+            }
+            catch (Exception ex)
+            {
+                return new DatabaseRepairResult
+                {
+                    Ok = false,
+                    Summary = "Repair failed: " + ex.Message,
+                    Actions = actions
+                };
+            }
         }
     }
 
