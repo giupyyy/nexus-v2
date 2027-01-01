@@ -20,7 +20,7 @@ Get the newest build from the [Releases page](https://github.com/giupyyy/nexus-v
 
 | File | What it is |
 | --- | --- |
-| `NEXUS-Setup-<version>.exe` | Installer. Adds NEXUS to the Start Menu and can add a desktop shortcut. No admin rights are required. Uninstalling keeps your data. |
+| `NEXUS-Setup-<version>.exe` | Installer. Installs for the current user only (no admin rights needed). Adds NEXUS to the Start Menu and can add a desktop shortcut. Uninstalling keeps your data. |
 | `NEXUS-win-x64.zip` | Portable build. Extract it anywhere and run `NEXUS.exe`. |
 
 ### Requirements

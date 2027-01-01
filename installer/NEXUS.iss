@@ -4,7 +4,7 @@
 ; User data in %LOCALAPPDATA%\NEXUS is never removed by the uninstaller.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.4.0"
+  #define MyAppVersion "0.4.1"
 #endif
 
 #define MyAppName "NEXUS"
@@ -25,7 +25,6 @@ DefaultDirName={autopf}\NEXUS
 DefaultGroupName=NEXUS
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\dist
 OutputBaseFilename=NEXUS-Setup-{#MyAppVersion}
 SetupIconFile=..\src\Nexus.App\Assets\nexus.ico

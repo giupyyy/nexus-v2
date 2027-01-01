@@ -2,6 +2,12 @@
 
 Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 
+## [0.4.1] - 2027-01-01
+
+### Fixed
+
+- The installer no longer asks "Install for me only" or "Install for all users". It always installs for the current user and needs no admin rights.
+
 ## [0.4.0] - 2027-01-01
 
 ### Changed
