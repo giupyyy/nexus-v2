@@ -2,7 +2,7 @@
 
 Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 
-## [Unreleased]
+## [0.4.0] - 2027-01-01
 
 ### Changed
 
