@@ -190,17 +190,22 @@ public static class UpdateInstaller
             var script = new StringBuilder();
             script.AppendLine("@echo off");
             // Give NEXUS time to close and release its files.
-            script.AppendLine("timeout /t 2 /nobreak >nul");
+            script.AppendLine("timeout /t 3 /nobreak >nul");
             if (mode == "installer")
             {
-                // The setup keeps the same install folder and never removes the data folder.
+                // Make sure the old NEXUS process is gone before the files are replaced.
+                script.AppendLine("taskkill /IM NEXUS.exe /F >nul 2>&1");
+                // Silent per-user setup: updates the same install folder and never removes the data folder.
+                // skipifsilent in the installer means the setup does not start NEXUS itself; the helper does.
                 script.AppendLine($"\"{downloadPath}\" {InstallerArgs}");
             }
             else
             {
                 // Replace app files only. Extra user files in the folder are left alone.
-                script.AppendLine($"robocopy \"{sourceDir}\" \"{appDir}\" /E /R:5 /W:1 /NFL /NDL /NJH /NJS /NP >nul");
+                script.AppendLine($"robocopy \"{sourceDir}\" \"{appDir}\" /E /R:10 /W:1 /NFL /NDL /NJH /NJS /NP >nul");
             }
+            // Start the updated NEXUS again. /d waits 1 second in case a file is still being released.
+            script.AppendLine("timeout /t 1 /nobreak >nul");
             script.AppendLine($"start \"\" \"{exePath}\"");
             await File.WriteAllTextAsync(scriptPath, script.ToString(), Encoding.ASCII, ct).ConfigureAwait(false);
         }

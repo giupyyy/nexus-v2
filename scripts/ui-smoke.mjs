@@ -1015,7 +1015,7 @@ async function main() {
   const sessionRestored = await evaluate(`[...document.querySelectorAll('.ses-pick')].some(e => e.innerText.includes('Smoke Live Edited'))`);
   check('Session delete removes the session and Undo restores it', sessionDeleted.gone && sessionDeleted.undo === 'Undo' && sessionRestored, JSON.stringify({ sessionDeleted, sessionRestored }));
 
-  // 14f. Settings: profile name, avatar image pipeline, auto-update toggle persistence, clips folder.
+  // 14f. Settings: profile name, avatar image pipeline, forced updates note, clips folder.
   await nav('settings');
   await waitFor(`!!document.getElementById('set-profile-name')`, 3000);
   await evaluate(`(() => { const el = document.getElementById('set-profile-name'); el.value = 'SmokeTester'; el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
@@ -1051,13 +1051,8 @@ async function main() {
   check('Share image includes the saved avatar picture', avatarShare.hasAvatar && avatarShare.w === 1200 && avatarShare.bytes > 10000, JSON.stringify(avatarShare));
 
   const clipFolderShown = await evaluate(`(document.getElementById('clip-folders-list')?.innerText || '').includes('clips')`);
-  await evaluate(`(() => { const el = document.getElementById('set-auto-update'); if (el) { el.checked = false; el.dispatchEvent(new Event('change', { bubbles: true })); } document.getElementById('save-settings')?.click(); return true; })()`);
-  await sleep(1100);
-  const autoOff = readSetting('app_settings_v1')?.autoUpdateCheck;
-  await evaluate(`(() => { const el = document.getElementById('set-auto-update'); if (el) { el.checked = true; el.dispatchEvent(new Event('change', { bubbles: true })); } document.getElementById('save-settings')?.click(); return true; })()`);
-  await sleep(1100);
-  const autoOn = readSetting('app_settings_v1')?.autoUpdateCheck;
-  check('Settings save keeps auto-update choice and clip folders', clipFolderShown && autoOff === false && autoOn === true, JSON.stringify({ clipFolderShown, autoOff, autoOn }));
+  const updateSettings = await evaluate(`({ autoToggle: !!document.getElementById('set-auto-update'), hasCheck: !!document.getElementById('btn-check-updates'), versionText: document.querySelector('.set-update-row')?.innerText || '' })`);
+  check('Settings has forced updates (no opt-out), version and clip folders', clipFolderShown && !updateSettings.autoToggle && updateSettings.hasCheck && /NEXUS v\d+\.\d+\.\d+/.test(updateSettings.versionText), JSON.stringify({ clipFolderShown, updateSettings }));
 
   await click('#set-avatar-remove');
   await sleep(1000);

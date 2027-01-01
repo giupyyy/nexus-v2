@@ -122,29 +122,10 @@ public sealed class NexusBridge : IDisposable
             }
             if (method == "update:check" || method == "update:autoCheck")
             {
-                if (method == "update:autoCheck" && !_settings.Current.AutoUpdateCheck)
-                {
-                    var off = new UpdateCheckResult
-                    {
-                        Ok = false,
-                        CurrentVersion = UpdateService.CurrentVersion,
-                        Message = "Automatic update checks are off."
-                    };
-                    return JsonSerializer.Serialize(new { type = "response", id = reqId, ok = true, result = off }, JsonOpts);
-                }
+                // Updates are mandatory: always check, never skip.
                 var updateResult = await UpdateService.CheckAsync().ConfigureAwait(false);
-                updateResult.Skipped = updateResult.HasUpdate &&
-                    !string.IsNullOrWhiteSpace(_settings.Current.SkippedUpdateVersion) &&
-                    string.Equals(_settings.Current.SkippedUpdateVersion, updateResult.LatestVersion, StringComparison.OrdinalIgnoreCase);
+                updateResult.Skipped = false;
                 return JsonSerializer.Serialize(new { type = "response", id = reqId, ok = true, result = updateResult }, JsonOpts);
-            }
-            if (method == "update:skip")
-            {
-                var version = (GetStringOrNull(p, "version") ?? string.Empty).Trim();
-                var copy = CloneSettings();
-                copy.SkippedUpdateVersion = version;
-                _settings.Save(copy);
-                return JsonSerializer.Serialize(new { type = "response", id = reqId, ok = true, result = new { ok = true, skippedVersion = version } }, JsonOpts);
             }
             if (method == "update:install")
             {

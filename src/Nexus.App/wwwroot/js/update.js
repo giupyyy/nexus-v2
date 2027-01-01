@@ -1,22 +1,34 @@
 import { invoke, on } from './bridge.js';
 import { icon } from './icons.js';
-import { esc, toast, openModal, closeModal } from './ui.js';
+import { esc, openModal, closeModal } from './ui.js';
 import { isTourOpen } from './tour.js';
 
-let startupTimer = null;
+let pendingUpdate = null;
+let tourWaitTimer = null;
 
-// Called once when the interface opens. Shows the update window only when a newer
-// version exists and the user did not skip that version in Settings.
+// Called when the interface opens. Always checks GitHub. When a newer version
+// exists, the update window opens and cannot be dismissed. On the very first run
+// it waits until the tour is closed so two dialogs never stack.
 export async function checkUpdatesOnStartup() {
+  let r;
+  try { r = await invoke('update:check'); } catch { return; }
+  if (!r?.ok || !r.hasUpdate) return;
+
   if (isTourOpen()) {
-    clearTimeout(startupTimer);
-    startupTimer = setTimeout(() => { startupTimer = null; checkUpdatesOnStartup(); }, 15000);
+    pendingUpdate = r;
+    clearInterval(tourWaitTimer);
+    tourWaitTimer = setInterval(() => {
+      if (isTourOpen()) return;
+      clearInterval(tourWaitTimer);
+      tourWaitTimer = null;
+      const info = pendingUpdate;
+      pendingUpdate = null;
+      if (info) showUpdateModal(info, { automatic: true });
+    }, 300);
     return;
   }
-  try {
-    const r = await invoke('update:autoCheck');
-    if (r?.ok && r.hasUpdate && !r.skipped) showUpdateModal(r, { automatic: true });
-  } catch { }
+  pendingUpdate = null;
+  showUpdateModal(r, { automatic: true });
 }
 
 function linkify(escaped) {
@@ -39,7 +51,7 @@ function renderNotes(notes) {
   return html + more;
 }
 
-export function showUpdateModal(info, opts = {}) {
+export function showUpdateModal(info) {
   // Ignore a second request while the update window is already open.
   if (document.getElementById('upd-install')) return;
 
@@ -53,7 +65,7 @@ export function showUpdateModal(info, opts = {}) {
           <div class="upd-sub">You have v${esc(info.currentVersion || '')} · ${esc(modeLabel)}</div>
         </div>
       </div>
-      <div class="notice-bar">${icon('shield', 15)}<span><strong>Your settings and data are safe.</strong> Updating keeps your settings, sessions, matches, tracked stats, clips and tournaments. NEXUS saves a data backup before it updates.</span></div>
+      <div class="notice-bar">${icon('shield', 15)}<span><strong>This update installs by itself.</strong> Choose <strong>Update now</strong>. NEXUS downloads the update, installs it and starts again automatically. Your settings and data stay safe; a backup is saved first.</span></div>
       <div class="upd-notes">${renderNotes(info.notes)}</div>
       <div id="upd-progress-wrap" class="upd-progress-wrap" style="display:none">
         <div class="upd-progress"><span id="upd-progress-bar"></span></div>
@@ -62,78 +74,58 @@ export function showUpdateModal(info, opts = {}) {
       <div id="upd-error" class="upd-error" style="display:none"></div>
     </div>`;
   const footerHtml = `
-    <button class="btn btn-sm" id="upd-skip" type="button">Skip this version</button>
+    <a class="btn btn-sm" id="upd-release-link" href="${esc(info.releaseUrl || 'https://github.com/giupyyy/nexus-v2/releases')}" target="_blank" rel="noopener noreferrer">Release page</a>
     <span style="flex:1"></span>
-    <a class="btn btn-sm" href="${esc(info.releaseUrl || 'https://github.com/giupyyy/nexus-v2/releases')}" target="_blank" rel="noopener noreferrer">Release page</a>
-    <button class="btn btn-sm" id="upd-later" type="button">Later</button>
-    <button class="btn btn-primary btn-sm" id="upd-install" type="button">${icon('download', 14)}<span>Update now</span></button>`;
+    <button class="btn btn-primary" id="upd-install" type="button">${icon('download', 14)}<span>Update now</span></button>`;
 
   openModal({
-    title: opts.automatic ? 'New version available' : 'Update NEXUS',
+    title: 'Update available',
     bodyHtml,
     footerHtml,
     size: 'wide',
+    dismissible: false,
     onMount(container) {
       const installBtn = container.querySelector('#upd-install');
-      const laterBtn = container.querySelector('#upd-later');
-      const skipBtn = container.querySelector('#upd-skip');
       const progressWrap = container.querySelector('#upd-progress-wrap');
       const progressBar = container.querySelector('#upd-progress-bar');
       const progressText = container.querySelector('#upd-progress-text');
       const errorEl = container.querySelector('#upd-error');
-      let unsub = null;
-
-      const stopListening = () => { if (unsub) { try { unsub(); } catch { } unsub = null; } };
+      const label = installBtn.querySelector('span');
+      let busy = false;
 
       // Loading progress from the native host (download %, backup, install start).
-      unsub = on('update:progress', (p) => {
-        if (!p || !document.getElementById('upd-progress-bar')) { stopListening(); return; }
+      on('update:progress', (p) => {
+        if (!p || !document.getElementById('upd-progress-bar')) return;
         const pct = Math.max(0, Math.min(100, Number(p.percent) || 0));
         progressBar.style.width = `${p.phase === 'downloading' ? pct : 100}%`;
         progressText.textContent = p.message || 'Working…';
       });
 
-      laterBtn.addEventListener('click', () => { stopListening(); closeModal(); });
-
-      skipBtn.addEventListener('click', async () => {
-        skipBtn.disabled = true;
-        try {
-          await invoke('update:skip', { version: info.latestVersion || '' });
-          stopListening();
-          closeModal();
-          toast(`Skipped v${info.latestVersion}. You can still check in Settings.`, 'ok');
-        } catch (err) {
-          skipBtn.disabled = false;
-          errorEl.style.display = '';
-          errorEl.textContent = err.message || 'Could not save this choice.';
-        }
-      });
-
       installBtn.addEventListener('click', async () => {
+        if (busy) return;
+        busy = true;
         errorEl.style.display = 'none';
         installBtn.disabled = true;
-        laterBtn.disabled = true;
-        skipBtn.disabled = true;
         progressWrap.style.display = '';
         progressBar.style.width = '0%';
         progressText.textContent = 'Preparing the update…';
-        const label = installBtn.querySelector('span');
-        if (label) label.textContent = 'Updating…';
+        label.textContent = 'Updating…';
         try {
           const res = await invoke('update:install');
           if (!res?.ok) throw new Error(res?.message || 'The update could not be started.');
           progressBar.style.width = '100%';
           progressText.textContent = `${res.message || 'NEXUS is restarting to finish the update.'}${res.backupPath ? ' A backup of your data was saved.' : ''}`;
-          if (label) label.textContent = 'Restarting…';
+          label.textContent = 'Restarting…';
+          // NEXUS closes itself here. The update helper installs the new files and starts NEXUS again.
         } catch (err) {
-          stopListening();
+          busy = false;
+          const msg = err?.message || 'The update failed. Nothing was changed.';
+          if (/already up to date/i.test(msg)) { closeModal(true); return; }
           progressWrap.style.display = 'none';
           errorEl.style.display = '';
-          errorEl.textContent = err.message || 'The update failed. Nothing was changed.';
+          errorEl.textContent = `${msg} Check your internet connection, then choose Update now again.`;
           installBtn.disabled = false;
-          laterBtn.disabled = false;
-          skipBtn.disabled = false;
-          if (label) label.textContent = 'Try again';
+          label.textContent = 'Update now';
         }
       });
     }

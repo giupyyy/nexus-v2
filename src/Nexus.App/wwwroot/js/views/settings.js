@@ -93,7 +93,6 @@ export async function renderSettings(root, ctx) {
       notifyOnMatchSaved: root.querySelector('#set-notify')?.checked ?? true,
       confirmStopSession: root.querySelector('#set-confirm')?.checked ?? true,
       clipsEnabled: true,
-      autoUpdateCheck: root.querySelector('#set-auto-update')?.checked ?? true,
       clipFolders
     };
     const res = await invoke('settings:save', payload);
@@ -252,11 +251,10 @@ export async function renderSettings(root, ctx) {
                 <button class="btn btn-sm" id="btn-tour" type="button">${icon('play', 14)}<span>Take the Tour</span></button>
                 <button class="btn btn-sm" id="btn-shortcuts" type="button">${icon('keyboard', 14)}<span>Shortcuts</span></button>
               </div>
-              ${toggleRow({ id: 'set-auto-update', title: 'Check for updates when NEXUS starts', desc: 'Open the update window when a new version is available', checked: s.autoUpdateCheck !== false })}
               <div class="set-update-row">
                 <div>
-                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.6.0')}</div>
-                  <div class="set-hint">Checks public GitHub releases only.</div>
+                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.7.0')}</div>
+                  <div class="set-hint">NEXUS checks for updates on every start. Updates install by themselves and restart NEXUS.</div>
                 </div>
                 <button class="btn btn-sm" id="btn-check-updates" type="button">${icon('refresh', 14)}<span>Check for Updates</span></button>
               </div>
@@ -267,7 +265,7 @@ export async function renderSettings(root, ctx) {
       </div>
     `;
 
-    root.querySelectorAll('#set-demos, #set-archive, #set-mode, #set-window, #set-confirm, #set-tray, #set-close-prompt, #set-close-tray, #set-startup, #set-notify, #set-auto-update').forEach((el) => {
+    root.querySelectorAll('#set-demos, #set-archive, #set-mode, #set-window, #set-confirm, #set-tray, #set-close-prompt, #set-close-tray, #set-startup, #set-notify').forEach((el) => {
       el.addEventListener('input', () => { dirty = true; paintStatus(); });
       el.addEventListener('change', () => { dirty = true; paintStatus(); });
     });
@@ -355,7 +353,7 @@ export async function renderSettings(root, ctx) {
         if (!r?.ok) {
           resultEl.innerHTML = `<span style="color:var(--warn)">${esc(r?.message || 'Update check failed.')}</span>`;
         } else if (r.hasUpdate) {
-          resultEl.innerHTML = `<div class="notice-bar" style="margin:0">${icon('download', 15)}<span><strong>Version ${esc(r.latestVersion)} is available.</strong> You have v${esc(r.currentVersion)}. <button class="btn btn-primary btn-sm" id="btn-do-update" type="button" style="margin-left:8px">${icon('download', 13)}<span>Update now</span></button> <a href="${esc(r.releaseUrl || cfg.releasesUrl)}" target="_blank" rel="noopener noreferrer">Release page</a></span></div>`;
+          resultEl.innerHTML = `<div class="notice-bar" style="margin:0">${icon('download', 15)}<span><strong>Version ${esc(r.latestVersion)} is available.</strong> You have v${esc(r.currentVersion)}. <button class="btn btn-primary btn-sm" id="btn-do-update" type="button" style="margin-left:8px">${icon('download', 13)}<span>Update now</span></button></span></div>`;
           resultEl.querySelector('#btn-do-update')?.addEventListener('click', () => showUpdateModal(r));
         } else {
           resultEl.innerHTML = `<span style="color:var(--ok)">${esc(r.message || 'You are up to date.')}</span>`;

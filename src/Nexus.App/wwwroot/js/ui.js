@@ -100,30 +100,37 @@ export function toast(message, level = 'info', action = null) {
   }, action ? (action.durationMs || 12000) : 3400);
 }
 
-export function openModal({ title, bodyHtml, footerHtml = '', size = '', onMount }) {
+let modalLocked = false;
+
+export function isModalLocked() { return modalLocked; }
+
+export function openModal({ title, bodyHtml, footerHtml = '', size = '', onMount, dismissible = true }) {
   closeSelectMenu();
+  modalLocked = !dismissible;
   const backdrop = document.getElementById('modal-backdrop');
   const container = document.getElementById('modal-container');
   container.className = `modal-card ${size}`;
   container.innerHTML = `
     <div class="modal-header">
       <div class="modal-title">${esc(title)}</div>
-      <button class="icon-btn" id="modal-close-x" type="button" aria-label="Close">${icon('close', 16)}</button>
+      ${dismissible ? `<button class="icon-btn" id="modal-close-x" type="button" aria-label="Close">${icon('close', 16)}</button>` : ''}
     </div>
     <div class="modal-body">${bodyHtml}</div>
     ${footerHtml ? `<div class="modal-footer">${footerHtml}</div>` : ''}
   `;
   backdrop.classList.remove('hidden');
 
-  const close = () => closeModal();
+  const close = () => { if (dismissible) closeModal(); };
   container.querySelector('#modal-close-x')?.addEventListener('click', close);
-  backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
+  backdrop.onclick = dismissible ? (e) => { if (e.target === backdrop) close(); } : null;
 
   if (typeof onMount === 'function') onMount(container, close);
   return { container, close };
 }
 
-export function closeModal() {
+export function closeModal(force = false) {
+  if (modalLocked && !force) return;
+  modalLocked = false;
   closeSelectMenu();
   const backdrop = document.getElementById('modal-backdrop');
   const container = document.getElementById('modal-container');

@@ -2,6 +2,19 @@
 
 Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 
+## [0.7.0] - 2027-01-01
+
+### Changed
+
+- **Updates are now required and automatic.** When NEXUS starts and a newer version exists on GitHub, an update window opens. It cannot be closed, skipped or postponed. Its button says **Update now**.
+- **Update now** does everything by itself: downloads the update, checks its SHA-256, saves a data backup, installs the update, closes NEXUS and starts the new version again. You do not need to download files or click through a setup.
+- The update check runs on every start. The "Check for updates when NEXUS starts" switch is removed from Settings.
+- If a download or install fails, NEXUS shows the reason and you can choose **Update now** again. Nothing is changed when an update fails.
+
+### Fixed
+
+- The update helper waits for NEXUS to close and stops an old NEXUS process before replacing files, so the automatic restart after an update is reliable.
+
 ## [0.6.0] - 2027-01-01
 
 ### Fixed
