@@ -34,7 +34,7 @@ public class DataSafetyTests : IDisposable
         Source = "manual"
     };
 
-    private static MatchRecord NewMatch(string id, string sessionId, string label = "Game 1") => new()
+    private static MatchRecord NewMatch(string id, string sessionId, string label = "Game 1", string? fileHash = null) => new()
     {
         Id = id,
         SessionId = sessionId,
@@ -43,7 +43,7 @@ public class DataSafetyTests : IDisposable
         OriginalFileName = "replay.replay",
         OriginalFilePath = @"C:\demos\replay.replay",
         ArchivedFilePath = @"C:\archive\replay.replay",
-        FileHash = "hash-" + id,
+        FileHash = fileHash ?? "hash-" + id,
         FileSizeBytes = 1024,
         RecordedAtUtc = DateTime.UtcNow.ToString("O"),
         CreatedAtUtc = DateTime.UtcNow.ToString("O"),
@@ -81,20 +81,30 @@ public class DataSafetyTests : IDisposable
     }
 
     [Fact]
-    public void Delete_Session_Can_Be_Undone_With_Matches_Reattached()
+    public void Delete_Session_Removes_Its_Matches_And_Undo_Restores_Them()
     {
         var db = new DatabaseService(_dir);
         db.InsertSession(NewSession("s1", "Grind Night"));
         db.InsertMatch(NewMatch("m1", "s1", "Game 1"));
         db.InsertMatch(NewMatch("m2", "s1", "Game 2"));
+        var store = new TrackingRepository(db);
+        Assert.True(store.InsertTrackedMatch(new TrackedMatch
+        {
+            Id = "tm1",
+            Game = "fortnite",
+            ExternalId = "hash-1",
+            SessionId = "s1",
+            Kills = 3,
+            StartedAtUtc = DateTime.UtcNow.ToString("O"),
+            CreatedAtUtc = DateTime.UtcNow.ToString("O")
+        }));
 
         var undoId = db.DeleteSession("s1");
         Assert.NotNull(undoId);
         Assert.Null(db.GetSessionById("s1"));
-        Assert.All(db.GetMatches("s1"), m => Assert.True(false, "Matches should be detached after session delete"));
-        var detached = db.GetMatches();
-        Assert.Equal(2, detached.Count);
-        Assert.All(detached, m => Assert.Null(m.SessionId));
+        // Deleting a session removes its archived replays and tracked matches too.
+        Assert.Empty(db.GetMatches());
+        Assert.Null(store.GetTrackedMatchById("tm1"));
 
         var deleted = db.ListDeleted();
         Assert.Single(deleted);
@@ -106,7 +116,45 @@ public class DataSafetyTests : IDisposable
         Assert.NotNull(db.GetSessionById("s1"));
         var reattached = db.GetMatches("s1");
         Assert.Equal(2, reattached.Count);
+        Assert.NotNull(store.GetTrackedMatchById("tm1"));
+        Assert.Equal("s1", store.GetTrackedMatchById("tm1")!.SessionId);
         Assert.Empty(db.ListDeleted());
+    }
+
+    [Fact]
+    public void Delete_Match_And_Tracked_Match_Remove_Each_Other_And_Undo_Restores_Both()
+    {
+        var db = new DatabaseService(_dir);
+        db.InsertSession(NewSession("s1"));
+        var match = NewMatch("m1", "s1", "Game 1", "hash-9");
+        db.InsertMatch(match);
+        var store = new TrackingRepository(db);
+        Assert.True(store.InsertTrackedMatch(new TrackedMatch
+        {
+            Id = "tm9",
+            Game = "fortnite",
+            ExternalId = "hash-9",
+            SessionId = "s1",
+            Kills = 4,
+            StartedAtUtc = DateTime.UtcNow.ToString("O"),
+            CreatedAtUtc = DateTime.UtcNow.ToString("O")
+        }));
+
+        var matchUndo = db.DeleteMatch("m1");
+        Assert.NotNull(matchUndo);
+        Assert.Null(db.GetMatchById("m1"));
+        Assert.Null(store.GetTrackedMatchById("tm9"));
+        Assert.True(db.RestoreDeleted(matchUndo!).Ok);
+        Assert.NotNull(db.GetMatchById("m1"));
+        Assert.NotNull(store.GetTrackedMatchById("tm9"));
+
+        var trackedUndo = db.DeleteTrackedMatchWithUndo("tm9");
+        Assert.NotNull(trackedUndo);
+        Assert.Null(store.GetTrackedMatchById("tm9"));
+        Assert.Null(db.GetMatchById("m1"));
+        Assert.True(db.RestoreDeleted(trackedUndo!).Ok);
+        Assert.NotNull(store.GetTrackedMatchById("tm9"));
+        Assert.NotNull(db.GetMatchById("m1"));
     }
 
     [Fact]
@@ -253,7 +301,8 @@ public class DataSafetyTests : IDisposable
 
         var diag = db.GetDiagnostics();
         Assert.True(diag.IntegrityOk);
-        Assert.Equal(1, diag.Matches);
+        // Deleting a session also removes its replays and tracked matches.
+        Assert.Equal(0, diag.Matches);
         Assert.Equal(0, diag.Sessions);
 
         var repair = db.Repair();

@@ -1,7 +1,6 @@
 import { invoke } from '../bridge.js';
 import { icon } from '../icons.js';
 import { esc, emptyState, toast, fmtDateTime, fmtDuration } from '../ui.js';
-import { drawLineChart } from '../charts.js';
 import { openComparisonShareModal } from '../share.js';
 
 const GAME_META = {
@@ -24,26 +23,6 @@ const METRICS = [
   { key: 'score', label: 'Score / match', hint: 'Higher is better' },
   { key: 'winRate', label: 'Win rate', hint: 'Higher is better' },
   { key: 'placement', label: 'Avg placement', hint: 'Lower is better' }
-];
-
-const TREND_METRICS = [
-  ['kills', 'Kills'],
-  ['kd', 'K/D'],
-  ['assists', 'Assists'],
-  ['damage', 'Damage'],
-  ['score', 'Score'],
-  ['winRate', 'Win %'],
-  ['placement', 'Placement']
-];
-
-const PERIODS = [
-  ['last10', 'Last 10 matches'],
-  ['prev10', 'Previous 10 matches'],
-  ['7d', 'Last 7 days'],
-  ['30d', 'Last 30 days'],
-  ['90d', 'Last 90 days'],
-  ['all', 'All time'],
-  ['prev', 'Previous period']
 ];
 
 const isNum = (v) => v !== null && v !== undefined && Number.isFinite(Number(v));
@@ -143,14 +122,11 @@ export async function renderCompare(root, ctx) {
   let overview = null;
   let result = null;
   let game = '';
-  let mode = 'sessions'; // sessions | matches | periods
+  let mode = 'sessions'; // sessions | matches
   let sessionA = '';
   let sessionB = '';
   let matchA = '';
   let matchB = '';
-  let periodA = 'last10';
-  let periodB = 'prev10';
-  let trendMetric = 'kills';
   let busy = false;
   let queued = false;
   let disposed = false;
@@ -171,18 +147,13 @@ export async function renderCompare(root, ctx) {
     if (m === 'sessions') {
       return [...new Set(sessions.map((s) => s.game || 'fortnite'))].filter((g) => sessionsOf(g).length >= 2);
     }
-    if (m === 'matches') {
-      return [...new Set(matches.map((x) => x.game).filter(Boolean))].filter((g) => matchesOf(g).length >= 2);
-    }
-    return [...new Set(matches.map((x) => x.game).filter(Boolean))];
+    return [...new Set(matches.map((x) => x.game).filter(Boolean))].filter((g) => matchesOf(g).length >= 2);
   };
   const modeAvailable = (m) => gamesForMode(m).length > 0;
   if (modeAvailable('sessions')) mode = 'sessions';
-  else if (modeAvailable('matches')) mode = 'matches';
-  else mode = 'periods';
+  else mode = 'matches';
   game = gamesForMode(mode)[0] || '';
 
-  const presetLabel = (p) => (PERIODS.find(([k]) => k === p) || [null, 'Previous period'])[1];
   const matchName = (m) => `${fmtDateTime(m.startedAtUtc)} · ${m.label}`;
   const sessionById = (id) => sessions.find((s) => s.id === id);
   const matchById = (id) => matches.find((m) => m.id === id);
@@ -215,19 +186,10 @@ export async function renderCompare(root, ctx) {
         b: { type: 'session', sessionId: sessionB, preset: '30d' }
       };
     }
-    if (mode === 'matches') {
-      if (!matchA || !matchB || matchA === matchB) return null;
-      return {
-        a: { type: 'match', matchId: matchA, preset: '30d' },
-        b: { type: 'match', matchId: matchB, preset: '30d' }
-      };
-    }
-    let pb = periodB;
-    if (pb === 'prev10' && periodA !== 'last10') pb = '30d';
-    if (pb === 'prev' && !['7d', '30d', '90d'].includes(periodA)) pb = '30d';
+    if (!matchA || !matchB || matchA === matchB) return null;
     return {
-      a: { type: 'period', preset: periodA, label: presetLabel(periodA) },
-      b: { type: 'period', preset: pb, label: presetLabel(pb) }
+      a: { type: 'match', matchId: matchA, preset: '30d' },
+      b: { type: 'match', matchId: matchB, preset: '30d' }
     };
   };
 
@@ -282,61 +244,31 @@ export async function renderCompare(root, ctx) {
       </div>`;
   };
 
-  const periodInfoHtml = (which) => {
-    const val = which === 'a' ? periodA : periodB;
-    const desc = val === 'last10' ? 'The 10 newest matches'
-      : val === 'prev10' ? 'The 10 matches before those'
-        : val === '7d' ? 'Matches from the last 7 days'
-          : val === '30d' ? 'Matches from the last 30 days'
-            : val === '90d' ? 'Matches from the last 90 days'
-              : val === 'all' ? 'Every saved match for this game'
-                : val === 'prev' ? 'The period before side A'
-                  : 'Saved matches in this range';
-    return `<div class="cmp-pick-info"><span>${esc(desc)}</span></div>`;
-  };
-
   const pickerHtml = (which) => {
     const isA = which === 'a';
     const sideLabel = isA ? 'A' : 'B';
-    const title = mode === 'sessions' ? `Session ${sideLabel}` : mode === 'matches' ? `Match ${sideLabel}` : `Time range ${sideLabel}`;
-    let body = '';
-    if (mode === 'sessions') {
-      const list = sessionsOf(game);
-      if (list.length === 0) {
-        body = '<div class="cmp-pick-info"><span class="cmp-pick-empty">No sessions for this game.</span></div>';
-      } else {
-        const val = isA ? sessionA : sessionB;
-        const other = isA ? sessionB : sessionA;
-        body = `
-          <select class="select cmp-select" data-side="${which}" data-role="session" aria-label="Session ${sideLabel}">
-            ${list.map((s) => `<option value="${esc(s.id)}" ${s.id === val ? 'selected' : ''} ${s.id === other ? 'disabled' : ''}>${esc(s.name)} · ${s.trackedCount} match${s.trackedCount === 1 ? '' : 'es'}</option>`).join('')}
-          </select>
-          ${sessionInfoHtml(which)}`;
-      }
-    } else if (mode === 'matches') {
-      const list = matchesOf(game);
-      if (list.length === 0) {
-        body = '<div class="cmp-pick-info"><span class="cmp-pick-empty">No matches for this game.</span></div>';
-      } else {
-        const val = isA ? matchA : matchB;
-        const other = isA ? matchB : matchA;
-        body = `
-          <select class="select cmp-select" data-side="${which}" data-role="match" aria-label="Match ${sideLabel}">
-            ${list.map((m) => `<option value="${esc(m.id)}" ${m.id === val ? 'selected' : ''} ${m.id === other ? 'disabled' : ''}>${esc(matchName(m))}</option>`).join('')}
-          </select>
-          ${matchInfoHtml(which)}`;
-      }
-    } else {
-      const val = isA ? periodA : periodB;
+    const title = mode === 'sessions' ? `Session ${sideLabel}` : `Match ${sideLabel}`;
+    const list = mode === 'sessions' ? sessionsOf(game) : matchesOf(game);
+    const role = mode === 'sessions' ? 'session' : 'match';
+    let body;
+    if (list.length === 0) {
+      body = `<div class="cmp-pick-info"><span class="cmp-pick-empty">No ${role}s for this game.</span></div>`;
+    } else if (mode === 'sessions') {
+      const val = isA ? sessionA : sessionB;
+      const other = isA ? sessionB : sessionA;
       body = `
-        <select class="select cmp-select" data-side="${which}" data-role="period" aria-label="Time range ${sideLabel}">
-          ${PERIODS.map(([k, label]) => {
-            const disabled = k === 'prev10' && which === 'b' && periodA !== 'last10'
-              || k === 'prev' && which === 'b' && !['7d', '30d', '90d'].includes(periodA);
-            return `<option value="${k}" ${val === k ? 'selected' : ''} ${disabled ? 'disabled' : ''}>${esc(label)}</option>`;
-          }).join('')}
+        <select class="select cmp-select" data-side="${which}" data-role="session" aria-label="Session ${sideLabel}">
+          ${list.map((s) => `<option value="${esc(s.id)}" ${s.id === val ? 'selected' : ''} ${s.id === other ? 'disabled' : ''}>${esc(s.name)} · ${s.trackedCount} match${s.trackedCount === 1 ? '' : 'es'}</option>`).join('')}
         </select>
-        ${periodInfoHtml(which)}`;
+        ${sessionInfoHtml(which)}`;
+    } else {
+      const val = isA ? matchA : matchB;
+      const other = isA ? matchB : matchA;
+      body = `
+        <select class="select cmp-select" data-side="${which}" data-role="match" aria-label="Match ${sideLabel}">
+          ${list.map((m) => `<option value="${esc(m.id)}" ${m.id === val ? 'selected' : ''} ${m.id === other ? 'disabled' : ''}>${esc(matchName(m))}</option>`).join('')}
+        </select>
+        ${matchInfoHtml(which)}`;
     }
     return `
       <div class="cmp-pick ${which}" data-pick="${which}">
@@ -350,7 +282,6 @@ export async function renderCompare(root, ctx) {
 
   const controlsHtml = () => {
     const games = gamesForMode(mode);
-    const quickGames = gamesForMode('periods');
     const meta = GAME_META[game] || { icon: 'target' };
     const gameField = games.length > 1
       ? `<label class="cmp-game-field" for="cmp-game-select">
@@ -366,15 +297,9 @@ export async function renderCompare(root, ctx) {
           <div class="segmented cmp-seg cmp-mode-seg">
             <button type="button" data-mode="sessions" class="${mode === 'sessions' ? 'active' : ''}" ${gamesForMode('sessions').length === 0 ? 'disabled' : ''}>Two sessions</button>
             <button type="button" data-mode="matches" class="${mode === 'matches' ? 'active' : ''}" ${gamesForMode('matches').length === 0 ? 'disabled' : ''}>Two matches</button>
-            <button type="button" data-mode="periods" class="${mode === 'periods' ? 'active' : ''}" ${quickGames.length === 0 ? 'disabled' : ''}>Time ranges</button>
           </div>
           <div class="cmp-tools">
             ${gameField}
-            <div class="row-wrap cmp-quick">
-              <span class="eyebrow">Quick</span>
-              <button class="btn btn-xs" id="cmp-quick-last10" type="button" ${quickGames.length === 0 ? 'disabled' : ''}>Last 10 vs previous 10</button>
-              <button class="btn btn-xs" id="cmp-quick-all30" type="button" ${quickGames.length === 0 ? 'disabled' : ''}>All-time vs last 30 days</button>
-            </div>
           </div>
         </div>
         <div class="cmp-pickers">
@@ -382,7 +307,6 @@ export async function renderCompare(root, ctx) {
           <button class="icon-btn cmp-swap" type="button" id="cmp-swap" title="Swap sides" aria-label="Swap sides">${icon('compare', 16)}</button>
           ${pickerHtml('b')}
         </div>
-        ${mode === 'periods' ? `<div class="cmp-hint">Tip: “Last 10 matches” compares the 10 newest matches with the 10 before them. “All-time” against “Last 30 days” shows long-term form versus recent form.</div>` : ''}
       </section>`;
   };
 
@@ -580,13 +504,7 @@ export async function renderCompare(root, ctx) {
       </div>`;
   };
 
-  const hasTrendData = (g, metric) => {
-    const series = g.trend?.metrics?.[metric];
-    if (!series) return false;
-    return [...(series.a || []), ...(series.b || [])].some((v) => v !== null && v !== undefined);
-  };
-
-  const gameHtml = (g, idx) => {
+  const gameHtml = (g) => {
     const meta = GAME_META[g.game] || { name: g.game, icon: 'target' };
     const deltas = g.deltas || [];
     const extras = (g.extras || []).filter((d) => isNum(d.a) || isNum(d.b));
@@ -599,8 +517,6 @@ export async function renderCompare(root, ctx) {
     });
     const rows = visible.map((m) => metricRowHtml(coreMetric(g.game, m), byKey[m.key])).join('')
       + extras.map((d) => extraRowHtml(d)).join('');
-    const trendAvailable = hasTrendData(g, trendMetric);
-    const trendLabel = TREND_METRICS.find(([k]) => k === trendMetric)?.[1] || trendMetric;
     return `
       <section class="card cmp-game" data-game-card="${esc(g.game)}">
         <div class="cmp-game-head">
@@ -629,29 +545,18 @@ export async function renderCompare(root, ctx) {
           : `<div class="cmp-hint">No detailed stats recorded for this game yet.</div>`}
         ${totalsHtml(g)}
         ${matchLogsHtml(g)}
-        <div class="cmp-chart">
-          <div class="cmp-chart-title">
-            <span>Per-match trend · ${esc(trendLabel)} · up to 12 matches</span>
-            <div class="cmp-trend-tabs">
-              ${TREND_METRICS.map(([k, label]) => `<button type="button" class="tracker-tab ${trendMetric === k ? 'active' : ''}" data-trend-metric="${k}">${esc(label)}</button>`).join('')}
-            </div>
-          </div>
-          ${trendAvailable
-            ? `<canvas class="cmp-trend" data-trend="${idx}"></canvas>`
-            : `<div class="cmp-hint" style="padding:14px 0">No values for this metric in these selections.</div>`}
-          <div class="cmp-legend" style="justify-content:flex-end"><i class="dot a"></i>A <i class="dot b"></i>B ${trendMetric === 'placement' ? '· lower is better' : ''}</div>
-        </div>
         ${breakdownHtml(g)}
       </section>`;
   };
 
   const resultsHtml = () => {
     if (!result) {
-      const hint = mode === 'sessions' && (!sessionA || !sessionB || sessionA === sessionB)
-        ? 'Pick two sessions from the same game.'
-        : mode === 'matches' && (!matchA || !matchB || matchA === matchB)
-          ? 'Pick two matches from the same game.'
-          : '';
+      const hasPair = mode === 'sessions'
+        ? (sessionA && sessionB && sessionA !== sessionB)
+        : (matchA && matchB && matchA !== matchB);
+      const hint = !hasPair
+        ? (mode === 'sessions' ? 'Pick two sessions from the same game.' : 'Pick two matches from the same game.')
+        : '';
       return `<div class="card"><div class="tracker-empty">${icon('compare', 18)}<div class="tracker-empty-title">${esc(hint || 'Comparing…')}</div></div></div>`;
     }
     const games = result.games || [];
@@ -659,7 +564,7 @@ export async function renderCompare(root, ctx) {
       return `<div class="card">${emptyState({
         iconName: 'compare',
         title: 'No saved matches in these two selections',
-        desc: 'Pick other sessions, matches or a wider time range for this game.',
+        desc: 'Pick other sessions or matches for this game.',
         actionHtml: `<button class="btn btn-sm btn-primary" id="cmp-empty-tracker" type="button">${icon('radar', 14)}<span>Open Auto Tracking</span></button>`
       })}</div>`;
     }
@@ -700,7 +605,7 @@ export async function renderCompare(root, ctx) {
           <button class="btn btn-sm" id="cmp-share-btn" type="button">${icon('share', 14)}<span>Share Image</span></button>
         </div>
       </section>
-      ${games.map(gameHtml).join('')}`;
+      ${games.map((g) => gameHtml(g)).join('')}`;
   };
 
   const paintResults = () => {
@@ -714,31 +619,6 @@ export async function renderCompare(root, ctx) {
         const profile = await invoke('profile:get').catch(() => null);
         openComparisonShareModal({ profile, result });
       } catch (err) { toast(err.message, 'error'); }
-    });
-    holder.querySelectorAll('[data-trend-metric]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        trendMetric = btn.dataset.trendMetric;
-        paintResults();
-      });
-    });
-    holder.querySelectorAll('.cmp-trend').forEach((canvas) => {
-      const idx = Number(canvas.dataset.trend);
-      const g = result?.games?.[idx];
-      if (!g) return;
-      const trend = g.trend || {};
-      const series = trend.metrics?.[trendMetric] || { a: [], b: [] };
-      const toNums = (arr) => (arr || []).map((v) => (v === null || v === undefined ? NaN : Number(v)));
-      const css = getComputedStyle(document.documentElement);
-      const accent = css.getPropertyValue('--accent').trim() || '#C8F135';
-      const accent2 = css.getPropertyValue('--accent-2').trim() || '#22D3EE';
-      const raw = [...(series.a || []), ...(series.b || [])].filter((v) => v !== null && v !== undefined).map(Number);
-      const maxY = trendMetric === 'winRate'
-        ? 100
-        : (raw.length ? Math.max(1, ...raw) * 1.2 : 10);
-      drawLineChart(canvas, [
-        { color: accent, fill: true, dots: true, values: toNums(series.a) },
-        { color: accent2, fill: false, dots: true, values: toNums(series.b) }
-      ], { labels: trend.labels || [], maxY });
     });
   };
 
@@ -764,14 +644,8 @@ export async function renderCompare(root, ctx) {
     holder.querySelectorAll('select[data-side]').forEach((sel) => {
       sel.addEventListener('change', () => {
         const which = sel.dataset.side;
-        const role = sel.dataset.role;
-        if (role === 'session') { if (which === 'a') sessionA = sel.value; else sessionB = sel.value; }
-        else if (role === 'match') { if (which === 'a') matchA = sel.value; else matchB = sel.value; }
-        else {
-          if (which === 'a') periodA = sel.value; else periodB = sel.value;
-          if (which === 'a' && periodA !== 'last10' && periodB === 'prev10') periodB = '30d';
-          if (which === 'a' && !['7d', '30d', '90d'].includes(periodA) && periodB === 'prev') periodB = '30d';
-        }
+        if (sel.dataset.role === 'session') { if (which === 'a') sessionA = sel.value; else sessionB = sel.value; }
+        else { if (which === 'a') matchA = sel.value; else matchB = sel.value; }
         ensureSelection();
         paintControls();
         runCompare();
@@ -785,29 +659,8 @@ export async function renderCompare(root, ctx) {
     });
     holder.querySelector('#cmp-swap')?.addEventListener('click', () => {
       if (mode === 'sessions') { const t = sessionA; sessionA = sessionB; sessionB = t; }
-      else if (mode === 'matches') { const t = matchA; matchA = matchB; matchB = t; }
-      else {
-        [periodA, periodB] = [periodB, periodA];
-        if (periodB === 'prev10' && periodA !== 'last10') periodB = '30d';
-        if (periodB === 'prev' && !['7d', '30d', '90d'].includes(periodA)) periodB = '30d';
-      }
+      else { const t = matchA; matchA = matchB; matchB = t; }
       ensureSelection();
-      paintControls();
-      runCompare();
-    });
-    holder.querySelector('#cmp-quick-last10')?.addEventListener('click', () => {
-      mode = 'periods';
-      ensureSelection();
-      periodA = 'last10';
-      periodB = 'prev10';
-      paintControls();
-      runCompare();
-    });
-    holder.querySelector('#cmp-quick-all30')?.addEventListener('click', () => {
-      mode = 'periods';
-      ensureSelection();
-      periodA = 'all';
-      periodB = '30d';
       paintControls();
       runCompare();
     });
@@ -820,7 +673,7 @@ export async function renderCompare(root, ctx) {
           ${emptyState({
             iconName: 'compare',
             title: 'Nothing to compare yet',
-            desc: 'NEXUS saves a record for every finished match and every archived replay. Play a tracked game or import replays, then compare two sessions here with K/D, K/D/A, kills, deaths, assists, damage, score, placement, win rate and match lists.',
+            desc: 'NEXUS saves a record for every finished match and every archived replay. Play a tracked game or import replays, then compare two sessions or two matches here with K/D, K/D/A, kills, deaths, assists, damage, score, placement, win rate and match lists.',
             actionHtml: `<div class="row-wrap" style="justify-content:center">
               <button class="btn btn-primary btn-sm" id="cmp-go-tracker" type="button">${icon('radar', 14)}<span>Open Auto Tracking</span></button>
               <button class="btn btn-sm" id="cmp-go-sessions" type="button">${icon('sessions', 14)}<span>Open Sessions</span></button>

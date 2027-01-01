@@ -912,7 +912,7 @@ export async function renderTracker(root, ctx) {
   const openDeleteModal = (m) => {
     openModal({
       title: 'Delete tracked match?',
-      bodyHtml: `<p style="color:var(--text-secondary)">This removes the saved record of ${esc(gameName(m.game))} from ${esc(fmtDateTime(m.startedAtUtc))} (${esc(resultLabel(m))}). Original replay files are never touched.</p>`,
+      bodyHtml: `<p style="color:var(--text-secondary)">This removes the saved record of ${esc(gameName(m.game))} from ${esc(fmtDateTime(m.startedAtUtc))} (${esc(resultLabel(m))}) and its linked archived replay entry. Original replay files are never touched.</p>`,
       footerHtml: `<button class="btn btn-ghost" type="button" id="dm-cancel">Cancel</button><button class="btn btn-danger" type="button" id="dm-yes">${icon('trash', 14)}<span>Delete match</span></button>`,
       onMount: (el, close) => {
         el.querySelector('#dm-cancel')?.addEventListener('click', close);

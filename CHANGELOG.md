@@ -2,6 +2,18 @@
 
 Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 
+## [Unreleased]
+
+### Changed
+
+- Compare is simpler: choose two sessions or two matches. Time ranges, quick presets and the per-match trend chart are removed.
+- The Info page and README now link to the new Discord server: https://discord.gg/2AgcfFnRRq.
+
+### Fixed
+
+- Deleting a session now also deletes its archived replays and tracked matches, so you no longer delete them one by one in Matches, Tracker and Compare. Undo restores the session with all of them.
+- Deleting a match also removes its linked tracked match (and the other way round). Undo restores both.
+
 ## [0.3.0] - 2027-01-01
 
 First public release for Windows 10 and Windows 11 (64-bit).

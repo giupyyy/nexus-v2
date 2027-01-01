@@ -7,7 +7,7 @@ import { accentColor, accent2Color } from './customization.js';
 
 export const OWNER = {
   name: 'giupyyy',
-  discord: 'https://discord.gg/y7Up9gkAuK',
+  discord: 'https://discord.gg/2AgcfFnRRq',
   github: 'https://github.com/giupyyy'
 };
 

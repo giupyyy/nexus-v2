@@ -497,18 +497,15 @@ async function main() {
   check('Sharing has only Save PNG and Copy PNG (no HTML)', shareModal.copy && shareModal.save && !shareModal.htmlBtn);
   await click('#share-close');
   await sleep(300);
-  await click('#cmp-quick-last10');
-  await sleep(1000);
-  const quickState = await evaluate(`({
-    active: document.querySelector('#cmp-controls [data-mode="periods"]')?.classList.contains('active') || false,
-    labels: [...document.querySelectorAll('.cmp-side-name')].map(e => e.textContent.trim()),
-    games: [...document.querySelectorAll('#cmp-game-select option')].map(o => o.value),
-    picks: [...document.querySelectorAll('.cmp-pick')].map(e => Math.round(e.getBoundingClientRect().height))
+  const cmpSimple = await evaluate(`({
+    modes: [...document.querySelectorAll('#cmp-controls [data-mode]')].map(b => b.textContent.trim()),
+    quickBtn: !!document.getElementById('cmp-quick-last10') || !!document.getElementById('cmp-quick-all30'),
+    periodPicker: !!document.querySelector('#cmp-controls select[data-role="period"]'),
+    trendChart: !!document.querySelector('.cmp-trend') || !!document.querySelector('[data-trend-metric]')
   })`);
-  check('Quick compare switches to time ranges for one game',
-    quickState.active && quickState.labels.includes('Last 10 matches') && quickState.labels.includes('Previous 10 matches') &&
-    quickState.games.join(',') === 'valorant,cs2,fortnite' && !quickState.games.includes('all') &&
-    quickState.picks.length === 2 && Math.abs(quickState.picks[0] - quickState.picks[1]) <= 1, JSON.stringify(quickState));
+  check('Compare has only two sessions and two matches (no time ranges, quick presets or trend chart)',
+    cmpSimple.modes.join(',') === 'Two sessions,Two matches' && !cmpSimple.quickBtn && !cmpSimple.periodPicker && !cmpSimple.trendChart,
+    JSON.stringify(cmpSimple));
 
   // A quick game change while the previous comparison is still loading must not paint stale results.
   await evaluate(`(() => {

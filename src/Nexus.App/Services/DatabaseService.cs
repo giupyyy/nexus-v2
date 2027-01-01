@@ -673,21 +673,86 @@ public sealed class DatabaseService
         lock (_lock)
         {
             string? undoId = null;
+            var session = GetSessionById(id);
+            if (session == null) return null;
+            var matches = GetMatches(sessionId: id);
+            var tracked = GetTrackedMatchesForSession(id);
             if (recordUndo)
             {
-                var session = GetSessionById(id);
-                if (session == null) return null;
-                var matchIds = GetMatches(sessionId: id).Select(m => m.Id).ToList();
-                var payload = JsonSerializer.Serialize(new SessionUndoPayload { Session = session, MatchIds = matchIds }, JsonOpts);
+                var payload = JsonSerializer.Serialize(new SessionUndoPayload
+                {
+                    Session = session,
+                    MatchIds = matches.Select(m => m.Id).ToList(),
+                    Matches = matches,
+                    TrackedMatches = tracked
+                }, JsonOpts);
                 undoId = InsertDeletedRow("session", session.Name, payload);
             }
             using var conn = OpenConnection();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = "DELETE FROM sessions WHERE id = $id";
-            cmd.Parameters.AddWithValue("$id", id);
-            cmd.ExecuteNonQuery();
+            using (var delMatches = conn.CreateCommand())
+            {
+                delMatches.CommandText = "DELETE FROM matches WHERE session_id = $id";
+                delMatches.Parameters.AddWithValue("$id", id);
+                delMatches.ExecuteNonQuery();
+            }
+            using (var delTracked = conn.CreateCommand())
+            {
+                delTracked.CommandText = "DELETE FROM tracked_matches WHERE session_id = $id";
+                delTracked.Parameters.AddWithValue("$id", id);
+                delTracked.ExecuteNonQuery();
+            }
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "DELETE FROM sessions WHERE id = $id";
+                cmd.Parameters.AddWithValue("$id", id);
+                cmd.ExecuteNonQuery();
+            }
             return undoId;
         }
+    }
+
+    private List<TrackedMatch> GetTrackedMatchesForSession(string sessionId)
+    {
+        var list = new List<TrackedMatch>();
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT id, game, external_id, session_id, mode, map, agent, kills, deaths, assists, damage,
+                   placement, score, win, duration_seconds, started_at_utc, ended_at_utc, source, label, notes, corrected, created_at_utc, extra_json
+            FROM tracked_matches WHERE session_id = $sid
+            """;
+        cmd.Parameters.AddWithValue("$sid", sessionId);
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+        {
+            list.Add(new TrackedMatch
+            {
+                Id = r.GetString(0),
+                Game = r.GetString(1),
+                ExternalId = r.GetString(2),
+                SessionId = r.IsDBNull(3) ? null : r.GetString(3),
+                Mode = r.GetString(4),
+                Map = r.GetString(5),
+                Agent = r.GetString(6),
+                Kills = r.IsDBNull(7) ? null : r.GetInt32(7),
+                Deaths = r.IsDBNull(8) ? null : r.GetInt32(8),
+                Assists = r.IsDBNull(9) ? null : r.GetInt32(9),
+                Damage = r.IsDBNull(10) ? null : r.GetInt32(10),
+                Placement = r.IsDBNull(11) ? null : r.GetInt32(11),
+                Score = r.IsDBNull(12) ? null : r.GetInt32(12),
+                Win = r.IsDBNull(13) ? null : r.GetInt32(13) != 0,
+                DurationSeconds = r.IsDBNull(14) ? null : r.GetInt32(14),
+                StartedAtUtc = r.GetString(15),
+                EndedAtUtc = r.IsDBNull(16) ? null : r.GetString(16),
+                Source = r.GetString(17),
+                Label = r.GetString(18),
+                Notes = r.GetString(19),
+                Corrected = r.GetInt32(20) != 0,
+                CreatedAtUtc = r.GetString(21),
+                Extra = ParseExtraJson(r.IsDBNull(22) ? null : r.GetString(22))
+            });
+        }
+        return list;
     }
 
     public int GetNextGameNumber(string sessionId)
@@ -916,8 +981,17 @@ public sealed class DatabaseService
         {
             var m = GetMatchById(id);
             if (m == null) return null;
-            var undoId = InsertDeletedRow("match", m.Label, JsonSerializer.Serialize(m, JsonOpts));
+            var linkedTracked = GetTrackedMatchByExternalId(m.FileHash);
+            var payload = JsonSerializer.Serialize(new MatchUndoPayload { Match = m, TrackedMatch = linkedTracked }, JsonOpts);
+            var undoId = InsertDeletedRow("match", m.Label, payload);
             using var conn = OpenConnection();
+            if (linkedTracked != null)
+            {
+                using var delTracked = conn.CreateCommand();
+                delTracked.CommandText = "DELETE FROM tracked_matches WHERE id = $id";
+                delTracked.Parameters.AddWithValue("$id", linkedTracked.Id);
+                delTracked.ExecuteNonQuery();
+            }
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "DELETE FROM matches WHERE id = $id";
             cmd.Parameters.AddWithValue("$id", id);
@@ -926,12 +1000,68 @@ public sealed class DatabaseService
         }
     }
 
+    private TrackedMatch? GetTrackedMatchByExternalId(string externalId)
+    {
+        if (string.IsNullOrWhiteSpace(externalId)) return null;
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT id, game, external_id, session_id, mode, map, agent, kills, deaths, assists, damage,
+                   placement, score, win, duration_seconds, started_at_utc, ended_at_utc, source, label, notes, corrected, created_at_utc, extra_json
+            FROM tracked_matches WHERE external_id = $ext LIMIT 1
+            """;
+        cmd.Parameters.AddWithValue("$ext", externalId);
+        using var r = cmd.ExecuteReader();
+        if (!r.Read()) return null;
+        var m = new TrackedMatch
+        {
+            Id = r.GetString(0),
+            Game = r.GetString(1),
+            ExternalId = r.GetString(2),
+            SessionId = r.IsDBNull(3) ? null : r.GetString(3),
+            Mode = r.GetString(4),
+            Map = r.GetString(5),
+            Agent = r.GetString(6),
+            Kills = r.IsDBNull(7) ? null : r.GetInt32(7),
+            Deaths = r.IsDBNull(8) ? null : r.GetInt32(8),
+            Assists = r.IsDBNull(9) ? null : r.GetInt32(9),
+            Damage = r.IsDBNull(10) ? null : r.GetInt32(10),
+            Placement = r.IsDBNull(11) ? null : r.GetInt32(11),
+            Score = r.IsDBNull(12) ? null : r.GetInt32(12),
+            Win = r.IsDBNull(13) ? null : r.GetInt32(13) != 0,
+            DurationSeconds = r.IsDBNull(14) ? null : r.GetInt32(14),
+            StartedAtUtc = r.GetString(15),
+            EndedAtUtc = r.IsDBNull(16) ? null : r.GetString(16),
+            Source = r.GetString(17),
+            Label = r.GetString(18),
+            Notes = r.GetString(19),
+            Corrected = r.GetInt32(20) != 0,
+            CreatedAtUtc = r.GetString(21),
+            Extra = ParseExtraJson(r.IsDBNull(22) ? null : r.GetString(22))
+        };
+        return m;
+    }
+
     // ---------- Undo delete, tracked-match delete ----------
 
     private sealed class SessionUndoPayload
     {
         public SessionRecord? Session { get; set; }
         public List<string> MatchIds { get; set; } = new();
+        public List<MatchRecord> Matches { get; set; } = new();
+        public List<TrackedMatch> TrackedMatches { get; set; } = new();
+    }
+
+    private sealed class MatchUndoPayload
+    {
+        public MatchRecord? Match { get; set; }
+        public TrackedMatch? TrackedMatch { get; set; }
+    }
+
+    private sealed class TrackedUndoPayload
+    {
+        public TrackedMatch? TrackedMatch { get; set; }
+        public MatchRecord? Match { get; set; }
     }
 
     private sealed class TournamentUndoPayload
@@ -1036,16 +1166,36 @@ public sealed class DatabaseService
             }
             if (m == null) return null;
             var label = $"{m.Game} match · {m.StartedAtUtc}";
-            var undoId = InsertDeletedRow("tracked_match", label, JsonSerializer.Serialize(m, JsonOpts));
+            var linkedMatch = GetMatchByFileHash(m.ExternalId);
+            var payload = JsonSerializer.Serialize(new TrackedUndoPayload { TrackedMatch = m, Match = linkedMatch }, JsonOpts);
+            var undoId = InsertDeletedRow("tracked_match", label, payload);
             using (var conn = OpenConnection())
-            using (var cmd = conn.CreateCommand())
             {
+                if (linkedMatch != null)
+                {
+                    using var delMatch = conn.CreateCommand();
+                    delMatch.CommandText = "DELETE FROM matches WHERE id = $id";
+                    delMatch.Parameters.AddWithValue("$id", linkedMatch.Id);
+                    delMatch.ExecuteNonQuery();
+                }
+                using var cmd = conn.CreateCommand();
                 cmd.CommandText = "DELETE FROM tracked_matches WHERE id = $id";
                 cmd.Parameters.AddWithValue("$id", id);
                 cmd.ExecuteNonQuery();
             }
             return undoId;
         }
+    }
+
+    private MatchRecord? GetMatchByFileHash(string fileHash)
+    {
+        if (string.IsNullOrWhiteSpace(fileHash)) return null;
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT id FROM matches WHERE file_hash = $h LIMIT 1";
+        cmd.Parameters.AddWithValue("$h", fileHash);
+        var id = cmd.ExecuteScalar() as string;
+        return id != null ? GetMatchById(id) : null;
     }
 
     private void InsertTrackedMatchRow(TrackedMatch m)
@@ -1127,8 +1277,23 @@ public sealed class DatabaseService
                     var s = p?.Session ?? throw new InvalidOperationException("Invalid undo data.");
                     if (GetSessionById(s.Id) == null) InsertSession(s); else UpdateSession(s);
                     int reattached = 0;
+                    foreach (var match in p!.Matches)
+                    {
+                        if (GetMatchById(match.Id) == null)
+                        {
+                            match.SessionId = s.Id;
+                            InsertMatch(match);
+                            reattached++;
+                        }
+                    }
+                    foreach (var tm in p.TrackedMatches)
+                    {
+                        tm.SessionId = s.Id;
+                        InsertTrackedMatchRow(tm);
+                        reattached++;
+                    }
                     using var conn = OpenConnection();
-                    foreach (var mid in p!.MatchIds)
+                    foreach (var mid in p.MatchIds)
                     {
                         using var cmd = conn.CreateCommand();
                         cmd.CommandText = "UPDATE matches SET session_id = $sid WHERE id = $mid AND session_id IS NULL";
@@ -1172,16 +1337,42 @@ public sealed class DatabaseService
                 }
                 case "match":
                 {
-                    var m = JsonSerializer.Deserialize<MatchRecord>(payload, JsonOpts) ?? throw new InvalidOperationException("Invalid undo data.");
+                    var p = JsonSerializer.Deserialize<MatchUndoPayload>(payload, JsonOpts);
+                    var m = p?.Match;
+                    if (m == null)
+                    {
+                        var legacy = JsonSerializer.Deserialize<MatchRecord>(payload, JsonOpts);
+                        if (legacy != null) p = new MatchUndoPayload { Match = legacy };
+                        m = p?.Match;
+                    }
+                    if (m == null) throw new InvalidOperationException("Invalid undo data.");
                     if (GetMatchById(m.Id) == null) InsertMatch(m); else UpdateMatchStats(m);
-                    message = $"Match \"{m.Label}\" restored.";
+                    if (p!.TrackedMatch != null)
+                    {
+                        lock (_lock) InsertTrackedMatchRow(p.TrackedMatch);
+                        message = $"Match \"{m.Label}\" restored with its tracked match.";
+                    }
+                    else message = $"Match \"{m.Label}\" restored.";
                     break;
                 }
                 case "tracked_match":
                 {
-                    var m = JsonSerializer.Deserialize<TrackedMatch>(payload, JsonOpts) ?? throw new InvalidOperationException("Invalid undo data.");
+                    var p = JsonSerializer.Deserialize<TrackedUndoPayload>(payload, JsonOpts);
+                    var m = p?.TrackedMatch;
+                    if (m == null)
+                    {
+                        var legacy = JsonSerializer.Deserialize<TrackedMatch>(payload, JsonOpts);
+                        if (legacy != null) p = new TrackedUndoPayload { TrackedMatch = legacy };
+                        m = p?.TrackedMatch;
+                    }
+                    if (m == null) throw new InvalidOperationException("Invalid undo data.");
                     lock (_lock) InsertTrackedMatchRow(m);
-                    message = "Tracked match restored.";
+                    if (p!.Match != null)
+                    {
+                        if (GetMatchById(p.Match.Id) == null) InsertMatch(p.Match); else UpdateMatchStats(p.Match);
+                        message = "Tracked match restored with its archived replay.";
+                    }
+                    else message = "Tracked match restored.";
                     break;
                 }
                 default:

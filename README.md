@@ -4,10 +4,15 @@
 [![Release](https://img.shields.io/github/v/release/giupyyy/nexus-v2?label=release)](https://github.com/giupyyy/nexus-v2/releases/latest)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-0078D6)](#requirements)
 [![License](https://img.shields.io/github/license/giupyyy/nexus-v2)](LICENSE)
+[![Discord](https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/2AgcfFnRRq)
 
 NEXUS is a Windows desktop app that tracks your games automatically, archives Fortnite replays and compares your performance. It runs in the background, shows your stats in one clean dashboard, and keeps your data on your own PC.
 
 It is built with **.NET 10**, **WPF + Microsoft Edge WebView2**, **SQLite** and plain JavaScript. You do not need Node.js, Python or any other developer tool to run it.
+
+## Community
+
+Join the Discord server for support, feedback and news: https://discord.gg/2AgcfFnRRq
 
 ## Download and install
 
@@ -45,10 +50,10 @@ Games without a safe automatic data source (Apex Legends, Overwatch 2, Marvel Ri
 
 - **Auto Tracking**: Turn on a game once. NEXUS detects it, starts a session, records each finished match and ends the session by itself. Each game has its own setup wizard, status and enable switch.
 - **Dashboard**: Overview hero with greeting, live session status and quick actions, per-game tiles (win rate, K/D, average kills, deaths, assists, damage or placement), recent matches, tracking status and system sparklines. Optional widgets add Fortnite Sessions, Tournament Snapshot, Fortnite Match Insights and Recent Clips. The layout studio lets you drag widgets, resize them (half or full width), hide them, add them back or reset the layout.
-- **Sessions**: Sessions are grouped into collapsible game folders. Each session shows archived replays and tracked matches in separate tables, with combined Games, Elims, Deaths, Assists, K/D and Wins. New archive folders go under `ArchiveFolder\<Game>\`. You can scan and import existing replays read-only and share a whole session as a PNG image.
-- **Compare**: Compare one game at a time: two sessions, two matches or two time ranges (for example Last 10 vs previous 10, or All-time vs last 30 days). Both sides use the same layout and only offer choices for the selected game. You get K/D, K/D/A, kills, deaths, assists, damage, score, win rate and placement, game-specific extra stats, totals, match lists, a trend chart and a map/agent breakdown. Share Image exports the comparison as PNG.
+- **Sessions**: Sessions are grouped into collapsible game folders. Each session shows archived replays and tracked matches in separate tables, with combined Games, Elims, Deaths, Assists, K/D and Wins. New archive folders go under `ArchiveFolder\<Game>\`. You can scan and import existing replays read-only and share a whole session as a PNG image. Deleting a session also removes its archived replays and tracked matches from NEXUS, and Undo brings them all back.
+- **Compare**: Compare one game at a time: two sessions or two matches. Both sides use the same layout and only offer choices for the selected game. You get K/D, K/D/A, kills, deaths, assists, damage, score, win rate and placement, game-specific extra stats, totals, match lists and a map/agent breakdown. Share Image exports the comparison as PNG.
 - **Tournaments**: Build events from presets (Solo Cash Cup, Duo Cup, FNCS Finals, Custom Blank) or custom elimination and placement scoring. NEXUS totals points, averages, placement and wins from linked matches.
-- **Matches & Stats**: Search, filter and sort the match archive, export CSV, edit stats (placement, eliminations, deaths, assists, duration, damage dealt/taken, drop spot, tags, notes) and view analytics charts.
+- **Matches & Stats**: Search, filter and sort the match archive, export CSV, edit stats (placement, eliminations, deaths, assists, duration, damage dealt/taken, drop spot, tags, notes) and view analytics charts. Deleting a match also removes its linked tracked match, and Undo brings both back.
 - **Clips**: Index `.mp4`, `.m4v`, `.mkv`, `.mov` and `.webm` files read-only from folders you choose. NEXUS shows thumbnails, plays clips in-app, suggests match links by timestamp, supports favorites, tags and notes, and never changes your clip files.
 - **System Monitor**: Live CPU, GPU (3D), memory, network and disk charts, hardware overview, fixed drive usage and NEXUS memory (app + WebView2). CPU and GPU temperatures show `N/A` because Windows does not expose them to normal desktop apps.
 - **Customization**: 10 theme presets plus custom colors, font style, font size, corner radius, density, transparency, background pattern, accent glow, animation switches and wallpapers. Save your own themes, export or import them as JSON, or reset to default. A quick light/dark toggle is always in the top bar.

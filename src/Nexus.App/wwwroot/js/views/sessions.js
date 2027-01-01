@@ -351,7 +351,7 @@ export async function renderSessions(root, ctx, options = {}) {
     root.querySelector('#ses-delete-btn')?.addEventListener('click', async () => {
       openModal({
         title: 'Delete Session?',
-        bodyHtml: `<p style="color:var(--text-secondary)">This removes the session record from NEXUS. Archived copy files on disk and original Fortnite replays will <strong>not</strong> be deleted.</p>`,
+        bodyHtml: `<p style="color:var(--text-secondary)">This removes the session with its archived replays and tracked matches from NEXUS. Archived copy files on disk and original Fortnite replays will <strong>not</strong> be deleted. You can undo this from the toast or from Data &amp; Repair.</p>`,
         footerHtml: `<button class="btn btn-ghost" id="ds-cancel">Cancel</button><button class="btn btn-danger" id="ds-confirm">Delete Session</button>`,
         onMount: (el, close) => {
           el.querySelector('#ds-cancel').addEventListener('click', close);

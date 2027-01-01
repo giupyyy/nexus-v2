@@ -267,7 +267,7 @@ export async function renderMatches(root, ctx, options = {}) {
         if (!m) return;
         openModal({
           title: `Delete ${m.label}?`,
-          bodyHtml: `<p style="color:var(--text-secondary)">Removes this match entry from NEXUS. Your original Fortnite replay file is never deleted.</p>`,
+          bodyHtml: `<p style="color:var(--text-secondary)">Removes this match entry and its linked tracked match from NEXUS. Your original Fortnite replay file is never deleted.</p>`,
           footerHtml: `<button class="btn btn-ghost" id="md-no">Cancel</button><button class="btn btn-danger" id="md-yes">Delete Entry</button>`,
           onMount: (el, close) => {
             el.querySelector('#md-no').addEventListener('click', close);
