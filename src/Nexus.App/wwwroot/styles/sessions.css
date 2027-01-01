@@ -1,0 +1,97 @@
+/* ---------- Sessions: folders grouped by game ---------- */
+.ses-folders { display: flex; flex-direction: column; gap: 8px; }
+.ses-folder {
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.018);
+  overflow: hidden;
+}
+.ses-folder-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: background 0.14s, color 0.14s;
+}
+.ses-folder-head:hover { background: var(--bg-hover, var(--bg-surface-2)); color: var(--text-primary); }
+.ses-folder-ic {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  border-radius: 7px;
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+.ses-folder-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ses-folder-count {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+}
+.ses-folder-caret { display: grid; place-items: center; color: var(--text-muted); transition: transform 0.15s; }
+.ses-folder.collapsed .ses-folder-caret { transform: rotate(-90deg); }
+.ses-folder.collapsed .ses-folder-body { display: none; }
+.ses-folder-body { display: flex; flex-direction: column; gap: 4px; padding: 0 6px 6px; }
+.ses-pick {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: background 0.14s, border-color 0.14s;
+}
+.ses-pick:hover { background: var(--bg-surface-2); }
+.ses-pick.active { background: var(--accent-dim); border-color: var(--accent-border); }
+.ses-pick-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.ses-pick-name { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ses-pick-sub { font-size: 10.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ses-pick-side { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+.ses-pick-count {
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  text-align: center;
+}
+.ses-game-badge { display: inline-flex; align-items: center; gap: 5px; }
+.ses-section { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.ses-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ses-row-title { font-weight: 600; font-size: 12.5px; color: var(--text-primary); }
+.ses-row-sub { font-size: 10.5px; color: var(--text-muted); margin-top: 2px; }
+#ses-tracked-table td.num, #ses-tracked-table th.num { text-align: right; font-variant-numeric: tabular-nums; }

@@ -512,9 +512,14 @@ public sealed class DatabaseService
                 SELECT s.id, s.name, s.mode, s.tournament_id, t.name, s.started_at_utc, s.ended_at_utc,
                        s.status, s.archive_path, s.notes,
                        (SELECT COUNT(*) FROM matches m WHERE m.session_id = s.id)
-                         + (SELECT COUNT(*) FROM tracked_matches tm WHERE tm.session_id = s.id) AS match_count,
-                       (SELECT COALESCE(SUM(m.eliminations), 0) FROM matches m WHERE m.session_id = s.id) AS total_elims,
-                       (SELECT COUNT(*) FROM matches m WHERE m.session_id = s.id AND m.placement = 1) AS wins,
+                         + (SELECT COUNT(*) FROM tracked_matches tm WHERE tm.session_id = s.id
+                              AND NOT EXISTS (SELECT 1 FROM matches m2 WHERE m2.session_id = s.id AND m2.file_hash = tm.external_id)) AS match_count,
+                       (SELECT COALESCE(SUM(m.eliminations), 0) FROM matches m WHERE m.session_id = s.id)
+                         + (SELECT COALESCE(SUM(tm.kills), 0) FROM tracked_matches tm WHERE tm.session_id = s.id
+                              AND NOT EXISTS (SELECT 1 FROM matches m2 WHERE m2.session_id = s.id AND m2.file_hash = tm.external_id)) AS total_elims,
+                       (SELECT COUNT(*) FROM matches m WHERE m.session_id = s.id AND m.placement = 1)
+                         + (SELECT COUNT(*) FROM tracked_matches tm WHERE tm.session_id = s.id AND tm.win = 1
+                              AND NOT EXISTS (SELECT 1 FROM matches m2 WHERE m2.session_id = s.id AND m2.file_hash = tm.external_id)) AS wins,
                        s.game, s.source
                 FROM sessions s
                 LEFT JOIN tournaments t ON t.id = s.tournament_id
@@ -539,9 +544,14 @@ public sealed class DatabaseService
                 SELECT s.id, s.name, s.mode, s.tournament_id, t.name, s.started_at_utc, s.ended_at_utc,
                        s.status, s.archive_path, s.notes,
                        (SELECT COUNT(*) FROM matches m WHERE m.session_id = s.id)
-                         + (SELECT COUNT(*) FROM tracked_matches tm WHERE tm.session_id = s.id) AS match_count,
-                       (SELECT COALESCE(SUM(m.eliminations), 0) FROM matches m WHERE m.session_id = s.id) AS total_elims,
-                       (SELECT COUNT(*) FROM matches m WHERE m.session_id = s.id AND m.placement = 1) AS wins,
+                         + (SELECT COUNT(*) FROM tracked_matches tm WHERE tm.session_id = s.id
+                              AND NOT EXISTS (SELECT 1 FROM matches m2 WHERE m2.session_id = s.id AND m2.file_hash = tm.external_id)) AS match_count,
+                       (SELECT COALESCE(SUM(m.eliminations), 0) FROM matches m WHERE m.session_id = s.id)
+                         + (SELECT COALESCE(SUM(tm.kills), 0) FROM tracked_matches tm WHERE tm.session_id = s.id
+                              AND NOT EXISTS (SELECT 1 FROM matches m2 WHERE m2.session_id = s.id AND m2.file_hash = tm.external_id)) AS total_elims,
+                       (SELECT COUNT(*) FROM matches m WHERE m.session_id = s.id AND m.placement = 1)
+                         + (SELECT COUNT(*) FROM tracked_matches tm WHERE tm.session_id = s.id AND tm.win = 1
+                              AND NOT EXISTS (SELECT 1 FROM matches m2 WHERE m2.session_id = s.id AND m2.file_hash = tm.external_id)) AS wins,
                        s.game, s.source
                 FROM sessions s
                 LEFT JOIN tournaments t ON t.id = s.tournament_id
@@ -564,9 +574,14 @@ public sealed class DatabaseService
                 SELECT s.id, s.name, s.mode, s.tournament_id, t.name, s.started_at_utc, s.ended_at_utc,
                        s.status, s.archive_path, s.notes,
                        (SELECT COUNT(*) FROM matches m WHERE m.session_id = s.id)
-                         + (SELECT COUNT(*) FROM tracked_matches tm WHERE tm.session_id = s.id) AS match_count,
-                       (SELECT COALESCE(SUM(m.eliminations), 0) FROM matches m WHERE m.session_id = s.id) AS total_elims,
-                       (SELECT COUNT(*) FROM matches m WHERE m.session_id = s.id AND m.placement = 1) AS wins,
+                         + (SELECT COUNT(*) FROM tracked_matches tm WHERE tm.session_id = s.id
+                              AND NOT EXISTS (SELECT 1 FROM matches m2 WHERE m2.session_id = s.id AND m2.file_hash = tm.external_id)) AS match_count,
+                       (SELECT COALESCE(SUM(m.eliminations), 0) FROM matches m WHERE m.session_id = s.id)
+                         + (SELECT COALESCE(SUM(tm.kills), 0) FROM tracked_matches tm WHERE tm.session_id = s.id
+                              AND NOT EXISTS (SELECT 1 FROM matches m2 WHERE m2.session_id = s.id AND m2.file_hash = tm.external_id)) AS total_elims,
+                       (SELECT COUNT(*) FROM matches m WHERE m.session_id = s.id AND m.placement = 1)
+                         + (SELECT COUNT(*) FROM tracked_matches tm WHERE tm.session_id = s.id AND tm.win = 1
+                              AND NOT EXISTS (SELECT 1 FROM matches m2 WHERE m2.session_id = s.id AND m2.file_hash = tm.external_id)) AS wins,
                        s.game, s.source
                 FROM sessions s
                 LEFT JOIN tournaments t ON t.id = s.tournament_id

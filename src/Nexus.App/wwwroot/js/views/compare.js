@@ -142,7 +142,7 @@ function kdaLine(m) {
 export async function renderCompare(root, ctx) {
   let overview = null;
   let result = null;
-  let game = 'all';
+  let game = '';
   let mode = 'sessions'; // sessions | matches | periods
   let sessionA = '';
   let sessionB = '';
@@ -163,40 +163,59 @@ export async function renderCompare(root, ctx) {
 
   const sessions = (overview?.sessions || []).filter((s) => s.trackedCount > 0);
   const matches = overview?.matches || [];
-
-  if (sessions.length >= 2) {
-    mode = 'sessions';
-    sessionA = sessions[0].id;
-    sessionB = sessions[1].id;
-  } else {
-    mode = 'periods';
-    periodA = 'last10';
-    periodB = 'prev10';
-  }
-  if (sessions.length === 1) sessionA = sessions[0].id;
-  if (matches.length >= 2) {
-    matchA = matches[0].id;
-    matchB = matches[1].id;
-  } else if (matches.length === 1) {
-    matchA = matches[0].id;
-    matchB = matches[0].id;
-  }
+  const sessionsOf = (g) => sessions.filter((s) => (s.game || 'fortnite') === g);
+  const matchesOf = (g) => matches.filter((m) => m.game === g);
+  // Every comparison is for one game only. Each mode offers only games that can be compared.
+  const gamesForMode = (m) => {
+    if (m === 'sessions') {
+      return [...new Set(sessions.map((s) => s.game || 'fortnite'))].filter((g) => sessionsOf(g).length >= 2);
+    }
+    if (m === 'matches') {
+      return [...new Set(matches.map((x) => x.game).filter(Boolean))].filter((g) => matchesOf(g).length >= 2);
+    }
+    return [...new Set(matches.map((x) => x.game).filter(Boolean))];
+  };
+  const modeAvailable = (m) => gamesForMode(m).length > 0;
+  if (modeAvailable('sessions')) mode = 'sessions';
+  else if (modeAvailable('matches')) mode = 'matches';
+  else mode = 'periods';
+  game = gamesForMode(mode)[0] || '';
 
   const presetLabel = (p) => (PERIODS.find(([k]) => k === p) || [null, 'Previous period'])[1];
   const matchName = (m) => `${fmtDateTime(m.startedAtUtc)} · ${m.label}`;
   const sessionById = (id) => sessions.find((s) => s.id === id);
   const matchById = (id) => matches.find((m) => m.id === id);
 
-  const buildPayloads = () => {
+  const ensureSelection = () => {
+    const games = gamesForMode(mode);
+    if (!games.includes(game)) game = games[0] || '';
     if (mode === 'sessions') {
-      if (!sessionA || !sessionB) return null;
+      const list = sessionsOf(game);
+      if (!list.some((s) => s.id === sessionA)) sessionA = list[0]?.id || '';
+      if (!list.some((s) => s.id === sessionB) || sessionB === sessionA) {
+        sessionB = list.find((s) => s.id !== sessionA)?.id || '';
+      }
+    } else if (mode === 'matches') {
+      const list = matchesOf(game);
+      if (!list.some((m) => m.id === matchA)) matchA = list[0]?.id || '';
+      if (!list.some((m) => m.id === matchB) || matchB === matchA) {
+        matchB = list.find((m) => m.id !== matchA)?.id || '';
+      }
+    }
+  };
+  ensureSelection();
+
+  const buildPayloads = () => {
+    if (!game) return null;
+    if (mode === 'sessions') {
+      if (!sessionA || !sessionB || sessionA === sessionB) return null;
       return {
         a: { type: 'session', sessionId: sessionA, preset: '30d' },
         b: { type: 'session', sessionId: sessionB, preset: '30d' }
       };
     }
     if (mode === 'matches') {
-      if (!matchA || !matchB) return null;
+      if (!matchA || !matchB || matchA === matchB) return null;
       return {
         a: { type: 'match', matchId: matchA, preset: '30d' },
         b: { type: 'match', matchId: matchB, preset: '30d' }
@@ -221,7 +240,7 @@ export async function renderCompare(root, ctx) {
     }
     busy = true;
     try {
-      result = await invoke('compare:run', { a: payloads.a, b: payloads.b, game: game === 'all' ? null : game });
+      result = await invoke('compare:run', { a: payloads.a, b: payloads.b, game });
     } catch (err) {
       toast(err.message, 'error');
     } finally {
@@ -232,61 +251,76 @@ export async function renderCompare(root, ctx) {
 
   const sessionInfoHtml = (which) => {
     const s = sessionById(which === 'a' ? sessionA : sessionB);
-    if (!s) return '';
+    if (!s) return '<div class="cmp-pick-info"><span class="cmp-pick-empty">Pick a session</span></div>';
     const st = s.stats || {};
     return `
       <div class="cmp-pick-info">
         <span>${esc(fmtDateTime(s.startedAtUtc))}</span>
-        ${s.game ? `<span class="cmp-pick-sep">·</span><span>${esc(gameLabel(s.game))}</span>` : ''}
         <span class="cmp-pick-chip">${esc(recordLabel(st))}</span>
         <span class="cmp-pick-chip">K/D <strong>${esc(fmtMetric('kd', st.kd))}</strong></span>
         <span class="cmp-pick-chip">K/D/A <strong>${esc(fmtMetric('kda', st.kda))}</strong></span>
       </div>`;
   };
 
+  const matchInfoHtml = (which) => {
+    const m = matchById(which === 'a' ? matchA : matchB);
+    if (!m) return '<div class="cmp-pick-info"><span class="cmp-pick-empty">Pick a match</span></div>';
+    return `
+      <div class="cmp-pick-info">
+        <span>${esc(fmtDateTime(m.startedAtUtc))}</span>
+        ${m.sessionName
+          ? `<span class="cmp-pick-chip" title="${esc(m.sessionName)}">${esc(m.sessionName)}</span>`
+          : `<span class="cmp-pick-chip">${esc(gameLabel(m.game))}</span>`}
+      </div>`;
+  };
+
+  const periodInfoHtml = (which) => {
+    const val = which === 'a' ? periodA : periodB;
+    const desc = val === 'last10' ? 'The 10 newest matches'
+      : val === 'prev10' ? 'The 10 matches before those'
+        : val === '7d' ? 'Matches from the last 7 days'
+          : val === '30d' ? 'Matches from the last 30 days'
+            : val === '90d' ? 'Matches from the last 90 days'
+              : val === 'all' ? 'Every saved match for this game'
+                : val === 'prev' ? 'The period before side A'
+                  : 'Saved matches in this range';
+    return `<div class="cmp-pick-info"><span>${esc(desc)}</span></div>`;
+  };
+
   const pickerHtml = (which) => {
     const isA = which === 'a';
     const sideLabel = isA ? 'A' : 'B';
+    const title = mode === 'sessions' ? `Session ${sideLabel}` : mode === 'matches' ? `Match ${sideLabel}` : `Time range ${sideLabel}`;
+    let body = '';
     if (mode === 'sessions') {
-      const val = isA ? sessionA : sessionB;
-      if (sessions.length === 0) {
-        return `<div class="cmp-pick" data-pick="${which}"><div class="cmp-pick-head"><span class="cmp-tag ${which}">${sideLabel}</span><span class="cmp-hint">No session with saved matches yet.</span></div></div>`;
-      }
-      return `
-        <div class="cmp-pick" data-pick="${which}">
-          <div class="cmp-pick-head">
-            <span class="cmp-tag ${which}">${sideLabel}</span>
-            <span class="eyebrow">Session ${sideLabel}</span>
-          </div>
+      const list = sessionsOf(game);
+      if (list.length === 0) {
+        body = '<div class="cmp-pick-info"><span class="cmp-pick-empty">No sessions for this game.</span></div>';
+      } else {
+        const val = isA ? sessionA : sessionB;
+        const other = isA ? sessionB : sessionA;
+        body = `
           <select class="select cmp-select" data-side="${which}" data-role="session" aria-label="Session ${sideLabel}">
-            ${sessions.map((s) => `<option value="${esc(s.id)}" ${s.id === val ? 'selected' : ''}>${esc(s.name)} · ${s.trackedCount} match${s.trackedCount === 1 ? '' : 'es'}</option>`).join('')}
+            ${list.map((s) => `<option value="${esc(s.id)}" ${s.id === val ? 'selected' : ''} ${s.id === other ? 'disabled' : ''}>${esc(s.name)} · ${s.trackedCount} match${s.trackedCount === 1 ? '' : 'es'}</option>`).join('')}
           </select>
-          ${sessionInfoHtml(which)}
-        </div>`;
-    }
-    if (mode === 'matches') {
-      const val = isA ? matchA : matchB;
-      if (matches.length === 0) {
-        return `<div class="cmp-pick" data-pick="${which}"><div class="cmp-pick-head"><span class="cmp-tag ${which}">${sideLabel}</span><span class="cmp-hint">No saved matches yet.</span></div></div>`;
+          ${sessionInfoHtml(which)}`;
       }
-      return `
-        <div class="cmp-pick" data-pick="${which}">
-          <div class="cmp-pick-head">
-            <span class="cmp-tag ${which}">${sideLabel}</span>
-            <span class="eyebrow">Single match</span>
-          </div>
+    } else if (mode === 'matches') {
+      const list = matchesOf(game);
+      if (list.length === 0) {
+        body = '<div class="cmp-pick-info"><span class="cmp-pick-empty">No matches for this game.</span></div>';
+      } else {
+        const val = isA ? matchA : matchB;
+        const other = isA ? matchB : matchA;
+        body = `
           <select class="select cmp-select" data-side="${which}" data-role="match" aria-label="Match ${sideLabel}">
-            ${matches.map((m) => `<option value="${esc(m.id)}" ${m.id === val ? 'selected' : ''}>${esc(matchName(m))}</option>`).join('')}
+            ${list.map((m) => `<option value="${esc(m.id)}" ${m.id === val ? 'selected' : ''} ${m.id === other ? 'disabled' : ''}>${esc(matchName(m))}</option>`).join('')}
           </select>
-        </div>`;
-    }
-    const val = isA ? periodA : periodB;
-    return `
-      <div class="cmp-pick" data-pick="${which}">
-        <div class="cmp-pick-head">
-          <span class="cmp-tag ${which}">${sideLabel}</span>
-          <span class="eyebrow">Time range</span>
-        </div>
+          ${matchInfoHtml(which)}`;
+      }
+    } else {
+      const val = isA ? periodA : periodB;
+      body = `
         <select class="select cmp-select" data-side="${which}" data-role="period" aria-label="Time range ${sideLabel}">
           ${PERIODS.map(([k, label]) => {
             const disabled = k === 'prev10' && which === 'b' && periodA !== 'last10'
@@ -294,37 +328,55 @@ export async function renderCompare(root, ctx) {
             return `<option value="${k}" ${val === k ? 'selected' : ''} ${disabled ? 'disabled' : ''}>${esc(label)}</option>`;
           }).join('')}
         </select>
+        ${periodInfoHtml(which)}`;
+    }
+    return `
+      <div class="cmp-pick ${which}" data-pick="${which}">
+        <div class="cmp-pick-head">
+          <span class="cmp-tag ${which}">${sideLabel}</span>
+          <span class="cmp-pick-title">${title}</span>
+        </div>
+        ${body}
       </div>`;
   };
 
-  const controlsHtml = () => `
-    <section class="card cmp-controls">
-      <div class="cmp-mode-row">
-        <div class="segmented cmp-seg cmp-mode-seg">
-          <button type="button" data-mode="sessions" class="${mode === 'sessions' ? 'active' : ''}">Two sessions</button>
-          <button type="button" data-mode="matches" class="${mode === 'matches' ? 'active' : ''}" ${matches.length === 0 ? 'disabled' : ''}>Two matches</button>
-          <button type="button" data-mode="periods" class="${mode === 'periods' ? 'active' : ''}">Time ranges</button>
+  const controlsHtml = () => {
+    const games = gamesForMode(mode);
+    const quickGames = gamesForMode('periods');
+    const meta = GAME_META[game] || { icon: 'target' };
+    const gameField = games.length > 1
+      ? `<label class="cmp-game-field" for="cmp-game-select">
+           <span class="eyebrow">Game</span>
+           <select class="select cmp-game-select" id="cmp-game-select" aria-label="Game">
+             ${games.map((g) => `<option value="${esc(g)}" ${g === game ? 'selected' : ''}>${esc(gameLabel(g))}</option>`).join('')}
+           </select>
+         </label>`
+      : `<div class="cmp-game-field"><span class="eyebrow">Game</span><span class="cmp-game-pill">${icon(meta.icon, 12)}<span>${esc(gameLabel(game))}</span></span></div>`;
+    return `
+      <section class="card cmp-controls">
+        <div class="cmp-topline">
+          <div class="segmented cmp-seg cmp-mode-seg">
+            <button type="button" data-mode="sessions" class="${mode === 'sessions' ? 'active' : ''}" ${gamesForMode('sessions').length === 0 ? 'disabled' : ''}>Two sessions</button>
+            <button type="button" data-mode="matches" class="${mode === 'matches' ? 'active' : ''}" ${gamesForMode('matches').length === 0 ? 'disabled' : ''}>Two matches</button>
+            <button type="button" data-mode="periods" class="${mode === 'periods' ? 'active' : ''}" ${quickGames.length === 0 ? 'disabled' : ''}>Time ranges</button>
+          </div>
+          <div class="cmp-tools">
+            ${gameField}
+            <div class="row-wrap cmp-quick">
+              <span class="eyebrow">Quick</span>
+              <button class="btn btn-xs" id="cmp-quick-last10" type="button" ${quickGames.length === 0 ? 'disabled' : ''}>Last 10 vs previous 10</button>
+              <button class="btn btn-xs" id="cmp-quick-all30" type="button" ${quickGames.length === 0 ? 'disabled' : ''}>All-time vs last 30 days</button>
+            </div>
+          </div>
         </div>
-        <div class="row-wrap cmp-quick">
-          <span class="eyebrow">Quick compare</span>
-          <button class="btn btn-xs" id="cmp-quick-last10" type="button">Last 10 vs previous 10</button>
-          <button class="btn btn-xs" id="cmp-quick-all30" type="button">All-time vs last 30 days</button>
+        <div class="cmp-pickers">
+          ${pickerHtml('a')}
+          <button class="icon-btn cmp-swap" type="button" id="cmp-swap" title="Swap sides" aria-label="Swap sides">${icon('compare', 16)}</button>
+          ${pickerHtml('b')}
         </div>
-      </div>
-      <div class="cmp-pickers">
-        ${pickerHtml('a')}
-        <button class="icon-btn cmp-swap" type="button" id="cmp-swap" title="Swap sides" aria-label="Swap sides">${icon('compare', 16)}</button>
-        ${pickerHtml('b')}
-      </div>
-      ${mode === 'periods' ? `<div class="cmp-hint">Tip: “Last 10 matches” compares the 10 newest matches with the 10 before them. “All-time” against “Last 30 days” shows long-term form versus recent form.</div>` : ''}
-      <div class="cmp-filter">
-        <span class="eyebrow">Game</span>
-        <div class="row-wrap" style="gap:6px">
-          <button type="button" class="tracker-tab ${game === 'all' ? 'active' : ''}" data-game="all">All games</button>
-          ${Object.entries(GAME_META).map(([id, m]) => `<button type="button" class="tracker-tab ${game === id ? 'active' : ''}" data-game="${id}">${esc(m.name)}</button>`).join('')}
-        </div>
-      </div>
-    </section>`;
+        ${mode === 'periods' ? `<div class="cmp-hint">Tip: “Last 10 matches” compares the 10 newest matches with the 10 before them. “All-time” against “Last 30 days” shows long-term form versus recent form.</div>` : ''}
+      </section>`;
+  };
 
   const metricRowHtml = (m, d) => {
     const aTxt = fmtMetric(m.key, d.a);
@@ -383,8 +435,7 @@ export async function renderCompare(root, ctx) {
       const m = matchById(side === 'a' ? matchA : matchB);
       if (m) return [fmtDateTime(m.startedAtUtc), gameLabel(m.game)].filter(Boolean).join(' · ');
     }
-    const n = result?.games?.length || 0;
-    return `${n} game${n === 1 ? '' : 's'}`;
+    return gameLabel(game);
   };
 
   const sideCardHtml = (which, letter, label, m, meta) => {
@@ -588,10 +639,10 @@ export async function renderCompare(root, ctx) {
 
   const resultsHtml = () => {
     if (!result) {
-      const hint = mode === 'sessions' && (!sessionA || !sessionB)
-        ? 'Pick two sessions to compare.'
-        : mode === 'matches' && (!matchA || !matchB)
-          ? 'Pick two matches to compare.'
+      const hint = mode === 'sessions' && (!sessionA || !sessionB || sessionA === sessionB)
+        ? 'Pick two sessions from the same game.'
+        : mode === 'matches' && (!matchA || !matchB || matchA === matchB)
+          ? 'Pick two matches from the same game.'
           : '';
       return `<div class="card"><div class="tracker-empty">${icon('compare', 18)}<div class="tracker-empty-title">${esc(hint || 'Comparing…')}</div></div></div>`;
     }
@@ -600,7 +651,7 @@ export async function renderCompare(root, ctx) {
       return `<div class="card">${emptyState({
         iconName: 'compare',
         title: 'No saved matches in these two selections',
-        desc: 'Pick other sessions, matches or a wider time range, or select another game. Auto Tracking saves one match record for every finished match, and replay sessions use their archived games.',
+        desc: 'Pick other sessions, matches or a wider time range for this game.',
         actionHtml: `<button class="btn btn-sm btn-primary" id="cmp-empty-tracker" type="button">${icon('radar', 14)}<span>Open Auto Tracking</span></button>`
       })}</div>`;
     }
@@ -695,7 +746,9 @@ export async function renderCompare(root, ctx) {
     holder.innerHTML = controlsHtml();
     holder.querySelectorAll('[data-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        if (btn.disabled) return;
         mode = btn.dataset.mode;
+        ensureSelection();
         paintControls();
         runCompare();
       });
@@ -711,16 +764,16 @@ export async function renderCompare(root, ctx) {
           if (which === 'a' && periodA !== 'last10' && periodB === 'prev10') periodB = '30d';
           if (which === 'a' && !['7d', '30d', '90d'].includes(periodA) && periodB === 'prev') periodB = '30d';
         }
+        ensureSelection();
         paintControls();
         runCompare();
       });
     });
-    holder.querySelectorAll('#cmp-controls [data-game]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        game = btn.dataset.game;
-        paintControls();
-        runCompare();
-      });
+    holder.querySelector('#cmp-game-select')?.addEventListener('change', (e) => {
+      game = e.target.value;
+      ensureSelection();
+      paintControls();
+      runCompare();
     });
     holder.querySelector('#cmp-swap')?.addEventListener('click', () => {
       if (mode === 'sessions') { const t = sessionA; sessionA = sessionB; sessionB = t; }
@@ -730,11 +783,13 @@ export async function renderCompare(root, ctx) {
         if (periodB === 'prev10' && periodA !== 'last10') periodB = '30d';
         if (periodB === 'prev' && !['7d', '30d', '90d'].includes(periodA)) periodB = '30d';
       }
+      ensureSelection();
       paintControls();
       runCompare();
     });
     holder.querySelector('#cmp-quick-last10')?.addEventListener('click', () => {
       mode = 'periods';
+      ensureSelection();
       periodA = 'last10';
       periodB = 'prev10';
       paintControls();
@@ -742,6 +797,7 @@ export async function renderCompare(root, ctx) {
     });
     holder.querySelector('#cmp-quick-all30')?.addEventListener('click', () => {
       mode = 'periods';
+      ensureSelection();
       periodA = 'all';
       periodB = '30d';
       paintControls();

@@ -19,16 +19,16 @@ import { renderInfo } from './views/info.js';
 export const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', subtitle: 'Your overview, live session and system status' },
   { id: 'tracker', label: 'Auto Tracking', icon: 'radar', subtitle: 'Automatic game detection, sessions and per-game stats' },
-  { id: 'sessions', label: 'Sessions', icon: 'sessions', subtitle: 'Auto-archive Fortnite replays as Game 1, 2…' },
-  { id: 'compare', label: 'Compare', icon: 'compare', subtitle: 'Compare two sessions, two matches or two time ranges with full stats' },
+  { id: 'sessions', label: 'Sessions', icon: 'sessions', subtitle: 'Sessions grouped by game with replays and tracked matches' },
+  { id: 'compare', label: 'Compare', icon: 'compare', subtitle: 'Compare two sessions, two matches or two time ranges for one game' },
   { id: 'tournaments', label: 'Tournaments', icon: 'trophy', subtitle: 'Configurable scoring and event tracking' },
   { id: 'matches', label: 'Matches & Stats', icon: 'matches', subtitle: 'Replay archive, manual stats and charts' },
   { id: 'clips', label: 'Clips', icon: 'clips', subtitle: 'Read-only clip library' },
   { id: 'monitor', label: 'System Monitor', icon: 'monitor', subtitle: 'Real-time Windows hardware telemetry' },
   { id: 'customization', label: 'Customization', icon: 'palette', subtitle: 'Themes, colors, layout and widget studio' },
   { id: 'data', label: 'Data & Repair', icon: 'shield', subtitle: 'Backups, import/export, undo delete, repair and crash log' },
-  { id: 'info', label: 'Info', icon: 'info', subtitle: 'About NEXUS and its creator', pinned: true },
-  { id: 'settings', label: 'Settings', icon: 'settings', subtitle: 'Profile, paths, clips, backups and preferences', locked: true }
+  { id: 'settings', label: 'Settings', icon: 'settings', subtitle: 'Profile, paths, clips, backups and preferences', locked: true },
+  { id: 'info', label: 'Info', icon: 'info', subtitle: 'About NEXUS and its creator' }
 ];
 
 const PAGE_MAP = Object.fromEntries(NAV_ITEMS.map((p) => [p.id, p]));
@@ -53,8 +53,8 @@ export function isNavVisible() {
 }
 
 export function getVisibleNavItems() {
-  // Fixed sidebar: every view is always visible. Info stays pinned at the bottom.
-  return [...NAV_ITEMS.filter((item) => item.id !== 'info'), PAGE_MAP.info];
+  // Fixed sidebar: every view is always visible in NAV_ITEMS order (Info sits below Settings).
+  return [...NAV_ITEMS];
 }
 
 async function emitCustomizationStatus(text, state = 'ok') {
@@ -158,7 +158,7 @@ export function navigate(route, options = {}) {
 
 export function buildSidebar() {
   const nav = document.getElementById('sidebar-nav');
-  nav.innerHTML = getVisibleNavItems().filter((item) => item.id !== 'info').map((item) => `
+  nav.innerHTML = getVisibleNavItems().map((item) => `
     <button class="nav-item" type="button" data-nav="${item.id}" title="${esc(item.label)}">
       ${icon(item.icon, 16)}
       <span>${esc(item.label)}</span>
@@ -172,12 +172,6 @@ export function buildSidebar() {
     btn.classList.toggle('active', btn.dataset.nav === appState.route);
     btn.addEventListener('click', () => navigate(btn.dataset.nav));
   });
-
-  const infoBtn = document.getElementById('sidebar-info-btn');
-  if (infoBtn) {
-    infoBtn.classList.toggle('active', appState.route === 'info');
-    infoBtn.onclick = () => navigate('info');
-  }
 
   document.getElementById('cmd-trigger-label').innerHTML = `${icon('search', 13)}<span>Quick jump…</span>`;
   document.getElementById('cmd-palette-trigger').onclick = openCommandPalette;

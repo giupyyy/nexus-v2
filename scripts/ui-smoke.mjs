@@ -137,6 +137,21 @@ async function main() {
     JSON.stringify(dashState.widgets) === JSON.stringify(['hero', 'games', 'recentMatches', 'telemetry', 'trackingStatus']) && !dashState.hasGoals && !dashState.heroHasFortnite && dashState.hasTrackerBtn,
     JSON.stringify(dashState));
 
+  // 2b-2. Sidebar order: Info sits directly below Settings, with no pinned bottom button.
+  const sidebarOrder = await evaluate(`(() => {
+    const items = [...document.querySelectorAll('#sidebar-nav .nav-item')].map(e => e.dataset.nav);
+    return {
+      items,
+      settingsIdx: items.indexOf('settings'),
+      infoIdx: items.indexOf('info'),
+      pinned: !!document.getElementById('sidebar-info-btn'),
+      infoInNav: !!document.querySelector('#sidebar-nav .nav-item[data-nav="info"]')
+    };
+  })()`);
+  check('Info nav item sits directly below Settings',
+    sidebarOrder.settingsIdx >= 0 && sidebarOrder.infoIdx === sidebarOrder.settingsIdx + 1 && sidebarOrder.infoIdx === sidebarOrder.items.length - 1 && !sidebarOrder.pinned && sidebarOrder.infoInNav,
+    JSON.stringify(sidebarOrder));
+
   // 2c. Maximized window stays inside the desktop work area (taskbar not covered).
   await click('#win-max');
   await sleep(800);
@@ -290,6 +305,7 @@ async function main() {
   insSes.run('smoke-sess-val', 'Valorant · ranked session', 'Competitive', new Date(now - 3.5 * H).toISOString(), new Date(now - 0.5 * H).toISOString(), 'valorant', 'auto');
   insSes.run('smoke-sess-cs2', 'CS2 · premier session', 'Premier', new Date(now - 5.5 * H).toISOString(), new Date(now - 3.6 * H).toISOString(), 'cs2', 'auto');
   insSes.run('smoke-sess-fn', 'Fortnite · replay archive', 'Solo', new Date(now - 9 * H).toISOString(), new Date(now - 8.5 * H).toISOString(), 'fortnite', 'manual');
+  insSes.run('smoke-sess-fn2', 'Fortnite · archived duo games', 'Duo', new Date(now - 11 * H).toISOString(), new Date(now - 10.5 * H).toISOString(), 'fortnite', 'manual');
   const ins = db.prepare(`INSERT OR REPLACE INTO tracked_matches
     (id, game, external_id, session_id, mode, map, agent, kills, deaths, assists, damage, placement, score, win, duration_seconds, started_at_utc, ended_at_utc, source, label, notes, corrected, created_at_utc, extra_json)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'auto', ?, '', 0, ?, ?)`);
@@ -301,13 +317,15 @@ async function main() {
       : g[0] === 'cs2'
         ? { mvps: 3 + (i % 2), rounds: 22 + (i - 3) }
         : { accuracy: 31.5, players: 100 };
-    ins.run(`smoke-${i}`, g[0], `ext-${i}`, sessionFor(i), 'Competitive', g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8], g[9], g[10], started, started, `${g[1] || g[0]} game ${i + 1}`, new Date(now).toISOString(), JSON.stringify(extra));
+    ins.run(`smoke-${i}`, g[0], `ext-${i}`, sessionFor(i), 'Competitive', g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[0] === 'valorant' ? 250 + i * 15 : null, g[8], g[9], started, started, `${g[1] || g[0]} game ${i + 1}`, new Date(now).toISOString(), JSON.stringify(extra));
   });
-  // Manual replay-archive session (no tracked rows): the Compare tab must still include it.
-  db.prepare(`INSERT OR REPLACE INTO matches
+  // Manual replay-archive sessions (no tracked rows): Compare and Sessions must still include them.
+  const insArch = db.prepare(`INSERT OR REPLACE INTO matches
     (id, session_id, tournament_id, game_number, label, original_file_name, original_file_path, archived_file_path, file_hash, file_size_bytes, recorded_at_utc, duration_seconds, changelist, is_encrypted, mode, placement, eliminations, deaths, assists, damage_dealt, damage_taken, drop_spot, tags, notes, created_at_utc)
-    VALUES (?, 'smoke-sess-fn', NULL, 1, 'Game 1', 'replay.replay', '', '', 'arch-smoke-fn-1', 0, ?, 600, NULL, 0, 'Solo', 8, 5, 1, 1, 1300, NULL, 'Tilted', '', '', ?)`)
-    .run('smoke-arch-fn-1', new Date(now - 8.7 * H).toISOString(), new Date(now).toISOString());
+    VALUES (?, ?, NULL, 1, 'Game 1', ?, '', '', ?, 0, ?, 600, NULL, 0, 'Solo', ?, ?, ?, ?, ?, NULL, 'Tilted', '', '', ?)`);
+  const archivedCreated = new Date(now).toISOString();
+  insArch.run('smoke-arch-fn-1', 'smoke-sess-fn', 'replay.replay', 'arch-smoke-fn-1', new Date(now - 8.7 * H).toISOString(), 8, 5, 1, 1, 1300, archivedCreated);
+  insArch.run('smoke-arch-fn-2', 'smoke-sess-fn2', 'replay2.replay', 'arch-smoke-fn-2', new Date(now - 10.7 * H).toISOString(), 3, 7, 1, 2, 2100, archivedCreated);
   db.close();
 
   // 6. Tracker stats table + sorting.
@@ -377,17 +395,30 @@ async function main() {
   })`);
   check('Clips page is always visible and has no Rewind branding', clipsState.visible && !clipsState.rewind, JSON.stringify(clipsState));
 
-  // 7. Compare two sessions + rich stats + share image modal.
+  // 7. Compare one game only: defaults, even pickers, same-game options, share image modal.
   await nav('compare');
   await waitFor(`!!document.querySelector('#cmp-results .cmp-summary')`, 5000);
   const cmp = await evaluate(`(() => {
     const root = document.getElementById('view-root');
     const text = root?.innerText || '';
+    const pickA = document.querySelector('#cmp-controls select[data-side="a"]');
+    const pickB = document.querySelector('#cmp-controls select[data-side="b"]');
+    const rects = [...document.querySelectorAll('.cmp-pick')].map(e => e.getBoundingClientRect());
     return {
+      mode: document.querySelector('#cmp-controls [data-mode].active')?.textContent.trim() || '',
       sessions: [...document.querySelectorAll('#cmp-controls select[data-role="session"]')].map(s => s.value),
-      sessionOptions: document.querySelector('#cmp-controls select[data-role="session"]')?.options.length || 0,
+      sessionOptions: pickA?.options.length || 0,
+      bDisabledInA: pickA && pickB ? [...pickA.options].find(o => o.value === pickB.value)?.disabled === true : false,
+      allGamesText: /all games/i.test(document.querySelector('#cmp-controls')?.innerText || ''),
+      allGameOption: [...document.querySelectorAll('#cmp-controls option')].some(o => o.value === 'all'),
+      gameSelectOptions: document.querySelectorAll('#cmp-game-select option').length,
+      gamePill: (document.querySelector('.cmp-game-pill')?.textContent || '').trim(),
+      picks: rects.length,
+      pickHeights: rects.map(r => Math.round(r.height)),
+      pickTitles: [...document.querySelectorAll('.cmp-pick-title')].map(e => e.textContent.trim()),
       rows: [...document.querySelectorAll('.cmp-row:not(.cmp-row-head) .cmp-metric-label')].map(e => e.textContent.trim()),
       sideCards: document.querySelectorAll('.cmp-side-card').length,
+      sideStats: [...document.querySelectorAll('.cmp-side-card')].map(c => Object.fromEntries([...c.querySelectorAll('.cmp-side-stat')].map(s => [s.querySelector('span')?.textContent.trim(), s.querySelector('strong')?.textContent.trim()]))),
       matchLogRows: document.querySelectorAll('.cmp-matchlog-row').length,
       totals: document.querySelectorAll('.cmp-total-box').length,
       sessionInfo: document.querySelectorAll('.cmp-pick-info').length,
@@ -395,22 +426,63 @@ async function main() {
       names: [...document.querySelectorAll('.cmp-side-name')].map(e => e.textContent.trim())
     };
   })()`);
-  const wantedRows = ['K/D', 'K/D/A ratio', 'Kills / match', 'Deaths / match', 'Assists / match', 'Damage / match', 'Score / match', 'Win rate', 'Headshot %', 'ADR', 'ACS', 'Kills / round', 'MVPs / match', 'Damage taken / match'];
-  check('Compare two sessions shows full stats (K/D, K/D/A, assists, score, match lists)',
-    JSON.stringify(cmp.sessions) === JSON.stringify(['smoke-sess-val', 'smoke-sess-cs2']) && cmp.sessionOptions === 3 && cmp.sideCards === 2 && cmp.sessionInfo === 2 &&
-    wantedRows.every(k => cmp.rows.includes(k)) && cmp.matchLogRows === 5 && cmp.totals >= 2 && !cmp.hasGoals &&
-    cmp.names.some(n => n.includes('Valorant')) && cmp.names.some(n => n.includes('CS2')),
-    JSON.stringify(cmp));
+  const wantedRows = ['K/D', 'K/D/A ratio', 'Kills / match', 'Deaths / match', 'Assists / match', 'Damage / match', 'Win rate', 'Avg placement'];
+  const kdValues = cmp.sideStats.map((s) => s['K/D']).sort();
+  const evenPickers = cmp.picks === 2 && Math.abs(cmp.pickHeights[0] - cmp.pickHeights[1]) <= 1;
+  check('Compare defaults to two sessions of one game with even pickers',
+    cmp.mode === 'Two sessions' && cmp.sessions.length === 2 && new Set(cmp.sessions).size === 2 &&
+    cmp.sessions.every((id) => id === 'smoke-sess-fn' || id === 'smoke-sess-fn2') && cmp.sessionOptions === 2 &&
+    cmp.bDisabledInA && !cmp.allGamesText && !cmp.allGameOption && cmp.gameSelectOptions === 0 && /Fortnite/.test(cmp.gamePill) &&
+    evenPickers && cmp.pickTitles.join(',') === 'Session A,Session B' && cmp.sessionInfo === 2 &&
+    cmp.sideCards === 2 && cmp.matchLogRows === 2 && cmp.totals === 2 && !cmp.hasGoals &&
+    cmp.names.length === 2 && cmp.names.every((n) => /Fortnite/.test(n)) &&
+    wantedRows.every((k) => cmp.rows.includes(k)) &&
+    JSON.stringify(kdValues) === JSON.stringify(['5.00', '7.00']) &&
+    cmp.sideStats.every((s) => s['Deaths / match'] === '1.0' && s['Assists / match'] !== 'N/A'),
+    JSON.stringify({ ...cmp, kdValues, evenPickers }));
 
-  await evaluate(`(() => { const sel = document.querySelector('#cmp-controls select[data-side="b"]'); sel.value = 'smoke-sess-fn'; sel.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await click('#cmp-controls [data-mode="matches"]');
   await sleep(1000);
-  const cmpReplay = await evaluate(`(() => {
-    const fn = [...document.querySelectorAll('.cmp-game')].find(c => c.dataset.gameCard === 'fortnite');
-    return { fn: !!fn, text: fn?.innerText || '', labels: [...document.querySelectorAll('.cmp-side-name')].map(e => e.textContent.trim()) };
+  const cmpMatches = await evaluate(`(() => {
+    const sel = document.getElementById('cmp-game-select');
+    const pickA = document.querySelector('#cmp-controls select[data-side="a"]');
+    const pickB = document.querySelector('#cmp-controls select[data-side="b"]');
+    const rects = [...document.querySelectorAll('.cmp-pick')].map(e => e.getBoundingClientRect());
+    return {
+      mode: document.querySelector('#cmp-controls [data-mode].active')?.textContent.trim() || '',
+      games: sel ? [...sel.options].map(o => o.value) : [],
+      pickedGame: sel?.value || '',
+      pickCount: rects.length,
+      pickHeights: rects.map(r => Math.round(r.height)),
+      sameSideDisabled: pickA && pickB ? [...pickA.options].find(o => o.value === pickB.value)?.disabled === true : false,
+      labels: [...document.querySelectorAll('.cmp-side-name')].map(e => e.textContent.trim())
+    };
   })()`);
-  check('Compare includes replay-archive sessions with derived deaths and K/D', cmpReplay.fn && /Fortnite/.test(cmpReplay.text) && /#8/.test(cmpReplay.text) && /5\/1\/1/.test(cmpReplay.text) && /5\.00/.test(cmpReplay.text) && /Deaths \/ match/.test(cmpReplay.text), JSON.stringify({ fn: cmpReplay.fn, labels: cmpReplay.labels }));
-  await evaluate(`(() => { const sel = document.querySelector('#cmp-controls select[data-side="b"]'); sel.value = 'smoke-sess-cs2'; sel.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-  await sleep(900);
+  await evaluate(`(() => { const sel = document.getElementById('cmp-game-select'); if (!sel) return; sel.value = 'cs2'; sel.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await sleep(1000);
+  const cmpCs2 = await evaluate(`({
+    pickedGame: document.getElementById('cmp-game-select')?.value || '',
+    labels: [...document.querySelectorAll('.cmp-side-name')].map(e => e.textContent.trim()),
+    rows: [...document.querySelectorAll('.cmp-row:not(.cmp-row-head) .cmp-metric-label')].map(e => e.textContent.trim()),
+    cards: document.querySelectorAll('.cmp-game').length
+  })`);
+  check('Compare game selector keeps both sides in the same game',
+    cmpMatches.mode === 'Two matches' && cmpMatches.games.join(',') === 'valorant,cs2,fortnite' && cmpMatches.pickedGame === 'fortnite' &&
+    cmpMatches.pickCount === 2 && Math.abs(cmpMatches.pickHeights[0] - cmpMatches.pickHeights[1]) <= 1 &&
+    cmpMatches.sameSideDisabled && cmpMatches.labels.join('|') === 'fortnite game 6|Game 1' &&
+    cmpCs2.pickedGame === 'cs2' && cmpCs2.cards === 1 &&
+    cmpCs2.labels.includes('Mirage game 4') && cmpCs2.labels.includes('Inferno game 5') && cmpCs2.rows.includes('K/D'),
+    JSON.stringify({ cmpMatches, cmpCs2 }));
+
+  await evaluate(`(() => { const sel = document.getElementById('cmp-game-select'); if (!sel) return; sel.value = 'valorant'; sel.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await sleep(1000);
+  const cmpVal = await evaluate(`({
+    labels: [...document.querySelectorAll('.cmp-side-name')].map(e => e.textContent.trim()),
+    rows: [...document.querySelectorAll('.cmp-row:not(.cmp-row-head) .cmp-metric-label')].map(e => e.textContent.trim())
+  })`);
+  check('Compare shows Valorant extra stats for two matches',
+    cmpVal.labels.every((n) => /Ascent|Bind|Haven/.test(n)) && ['Headshot %', 'ADR', 'Kills / round'].every((k) => cmpVal.rows.includes(k)),
+    JSON.stringify(cmpVal));
 
   const compareReady = await evaluate(`!!document.querySelector('#cmp-share-btn')`);
   check('Compare results load with Share Image button', compareReady);
@@ -421,40 +493,95 @@ async function main() {
     const canvas = document.getElementById('share-preview');
     return { title, w: canvas?.width || 0, h: canvas?.height || 0, htmlBtn: !!document.getElementById('share-html'), copy: !!document.getElementById('share-copy'), save: !!document.getElementById('share-save') };
   })()`);
-  check('Comparison share modal renders a PNG preview with extra stat rows', shareModal.title.includes('Share Comparison Image') && shareModal.w > 600 && shareModal.h > 1400, JSON.stringify(shareModal));
+  check('Comparison share modal renders a PNG preview with extra stat rows', shareModal.title.includes('Share Comparison Image') && shareModal.w > 600 && shareModal.h > 800, JSON.stringify(shareModal));
   check('Sharing has only Save PNG and Copy PNG (no HTML)', shareModal.copy && shareModal.save && !shareModal.htmlBtn);
   await click('#share-close');
   await sleep(300);
   await click('#cmp-quick-last10');
-  await sleep(900);
-  const quickState = await evaluate(`({ active: document.querySelector('#cmp-controls [data-mode="periods"]')?.classList.contains('active') || false, labels: [...document.querySelectorAll('.cmp-side-name')].map(e => e.textContent.trim()) })`);
-  check('Quick compare switches to time ranges', quickState.active && quickState.labels.includes('Last 10 matches'), JSON.stringify(quickState));
+  await sleep(1000);
+  const quickState = await evaluate(`({
+    active: document.querySelector('#cmp-controls [data-mode="periods"]')?.classList.contains('active') || false,
+    labels: [...document.querySelectorAll('.cmp-side-name')].map(e => e.textContent.trim()),
+    games: [...document.querySelectorAll('#cmp-game-select option')].map(o => o.value),
+    picks: [...document.querySelectorAll('.cmp-pick')].map(e => Math.round(e.getBoundingClientRect().height))
+  })`);
+  check('Quick compare switches to time ranges for one game',
+    quickState.active && quickState.labels.includes('Last 10 matches') && quickState.labels.includes('Previous 10 matches') &&
+    quickState.games.join(',') === 'valorant,cs2,fortnite' && !quickState.games.includes('all') &&
+    quickState.picks.length === 2 && Math.abs(quickState.picks[0] - quickState.picks[1]) <= 1, JSON.stringify(quickState));
 
   // 8. Tournaments page has no share button anymore.
   await nav('tournaments');
   const tournShare = await evaluate(`!!document.getElementById('t-share-btn') || document.body.innerHTML.includes('Share Result')`);
   check('Tournament sharing is removed', !tournShare);
 
-  // 9. Sessions page loads and shows deaths/assists for archived Fortnite games.
+  // 9. Sessions are grouped by game folder, collapse, and show archived + tracked tables.
   await nav('sessions');
   const sessionsText = await evaluate(`document.getElementById('view-root')?.innerText?.trim()?.length || 0`);
   check('Sessions view renders', sessionsText > 20, `${sessionsText} chars`);
   await sleep(400);
+  const folders = await evaluate(`(() => ({
+    order: [...document.querySelectorAll('.ses-folder')].map(f => f.dataset.folder),
+    names: [...document.querySelectorAll('.ses-folder .ses-folder-name')].map(e => e.textContent.trim()),
+    counts: [...document.querySelectorAll('.ses-folder .ses-folder-count')].map(e => e.textContent.trim())
+  }))()`);
+  check('Sessions are grouped into game folders',
+    folders.order.join(',') === 'fortnite,valorant,cs2' &&
+    folders.names.join(',') === 'Fortnite,Valorant,Counter-Strike 2' &&
+    folders.counts.join(',') === '2,1,1', JSON.stringify(folders));
+
+  await evaluate(`document.querySelector('[data-folder-toggle="valorant"]')?.click()`);
+  await sleep(200);
+  const folderClosed = await evaluate(`(() => {
+    const f = document.querySelector('.ses-folder[data-folder="valorant"]');
+    const body = f?.querySelector('.ses-folder-body');
+    return { collapsed: !!f?.classList.contains('collapsed'), hidden: !body || getComputedStyle(body).display === 'none', expanded: f?.querySelector('.ses-folder-head')?.getAttribute('aria-expanded') };
+  })()`);
+  await evaluate(`document.querySelector('[data-folder-toggle="valorant"]')?.click()`);
+  await sleep(200);
+  const folderOpen = await evaluate(`(() => {
+    const f = document.querySelector('.ses-folder[data-folder="valorant"]');
+    const body = f?.querySelector('.ses-folder-body');
+    return { collapsed: !!f?.classList.contains('collapsed'), hidden: !body || getComputedStyle(body).display === 'none', expanded: f?.querySelector('.ses-folder-head')?.getAttribute('aria-expanded') };
+  })()`);
+  check('Session game folders collapse and expand',
+    folderClosed.collapsed && folderClosed.hidden && folderClosed.expanded === 'false' &&
+    !folderOpen.collapsed && !folderOpen.hidden && folderOpen.expanded === 'true',
+    JSON.stringify({ folderClosed, folderOpen }));
+
   await click('.ses-pick[data-id="smoke-sess-fn"]');
   await sleep(700);
   const sesFn = await evaluate(`(() => {
-    const table = document.querySelector('#view-root .grid-12 .col-span-8 table.data-table');
+    const table = document.getElementById('ses-archive-table');
     const headers = table ? [...table.querySelectorAll('thead th')].map(th => (th.textContent || '').trim()) : [];
     const row = table?.querySelector('tbody tr');
     const cells = row ? [...row.querySelectorAll('td')].map(td => td.innerText.trim()) : [];
     const chips = [...document.querySelectorAll('#view-root .stat-chip')].map(e => (e.textContent || '').trim());
-    return { headers, cells, chips };
+    return { archived: !!table, tracked: !!document.getElementById('ses-tracked-table'), badge: (document.querySelector('.ses-game-badge')?.textContent || '').trim(), headers, cells, chips };
   })()`);
-  const deathIdx = sesFn.headers.indexOf('Deaths');
-  const assistIdx = sesFn.headers.indexOf('Assists');
-  check('Sessions show deaths, assists and totals for archived Fortnite matches',
-    deathIdx >= 0 && assistIdx >= 0 && sesFn.cells[deathIdx] === '1' && sesFn.cells[assistIdx] === '1' && sesFn.chips.some(c => /^Deaths\s+1$/i.test(c)) && sesFn.chips.some(c => /^Assists\s+1$/i.test(c)),
-    JSON.stringify({ headers: sesFn.headers, cells: sesFn.cells, chips: sesFn.chips }));
+  const cellIdx = (h) => sesFn.headers.indexOf(h);
+  check('Archived replay sessions use the archive table with deaths, assists and totals',
+    sesFn.archived && !sesFn.tracked && /Fortnite/.test(sesFn.badge) &&
+    cellIdx('Deaths') >= 0 && cellIdx('Assists') >= 0 &&
+    sesFn.cells[cellIdx('Deaths')] === '1' && sesFn.cells[cellIdx('Assists')] === '1' && sesFn.cells[cellIdx('Elims')] === '5' &&
+    ['Games 1', 'Elims 5', 'Deaths 1', 'Assists 1', 'K/D 5.00'].every((c) => sesFn.chips.includes(c)),
+    JSON.stringify(sesFn));
+
+  await click('.ses-pick[data-id="smoke-sess-val"]');
+  await sleep(700);
+  const sesVal = await evaluate(`(() => {
+    const table = document.getElementById('ses-tracked-table');
+    const headers = table ? [...table.querySelectorAll('thead th')].map(th => (th.textContent || '').trim()) : [];
+    const rows = table ? [...table.querySelectorAll('tbody tr')].map(r => [...r.querySelectorAll('td')].map(td => td.innerText.trim())) : [];
+    const chips = [...document.querySelectorAll('#view-root .stat-chip')].map(e => (e.textContent || '').trim());
+    return { tracked: !!table, archived: !!document.getElementById('ses-archive-table'), badge: (document.querySelector('.ses-game-badge')?.textContent || '').trim(), headers, rows, chips };
+  })()`);
+  check('Tracked sessions use the tracked table and combined totals',
+    sesVal.tracked && !sesVal.archived && /Valorant/.test(sesVal.badge) && sesVal.rows.length === 3 &&
+    JSON.stringify(sesVal.headers) === JSON.stringify(['Match', 'Result', 'K', 'D', 'A', 'K/D', 'Dmg', 'Duration']) &&
+    sesVal.rows.filter((r) => r[1] === 'Win').length === 2 && sesVal.rows.filter((r) => r[1] === 'Loss').length === 1 &&
+    ['Games 3', 'Elims 54', 'Deaths 36', 'Assists 13', 'K/D 1.50', 'Wins 2'].every((c) => sesVal.chips.includes(c)),
+    JSON.stringify(sesVal));
 
   // 10. NEXUS memory shown in topbar and System Monitor.
   await nav('monitor');

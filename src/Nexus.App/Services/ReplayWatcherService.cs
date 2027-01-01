@@ -81,9 +81,7 @@ public sealed class ReplayWatcherService : IDisposable
             }
 
             var safeName = SanitizeFolderName(string.IsNullOrWhiteSpace(name) ? $"Session {DateTime.Now:yyyy-MM-dd HH-mm}" : name.Trim());
-            var archiveDir = Path.Combine(
-                _settings.Current.ArchiveFolder,
-                $"{DateTime.Now:yyyy-MM-dd_HH-mm-ss}_{safeName}");
+            var archiveDir = BuildArchiveDir("fortnite", safeName);
             Directory.CreateDirectory(archiveDir);
 
             var session = new SessionRecord
@@ -176,8 +174,7 @@ public sealed class ReplayWatcherService : IDisposable
                 }
 
                 var name = $"{gameName} · {DateTime.Now:MMM dd · HH:mm}";
-                var safeName = SanitizeFolderName(name);
-                var archiveDir = Path.Combine(_settings.Current.ArchiveFolder, $"{DateTime.Now:yyyy-MM-dd_HH-mm-ss}_{safeName}");
+                var archiveDir = BuildArchiveDir(game, SanitizeFolderName(name));
                 Directory.CreateDirectory(archiveDir);
 
                 var session = new SessionRecord
@@ -510,7 +507,7 @@ public sealed class ReplayWatcherService : IDisposable
         var label = $"Game {gameNumber}";
 
         var archiveDir = string.IsNullOrWhiteSpace(session.ArchivePath)
-            ? Path.Combine(_settings.Current.ArchiveFolder, SanitizeFolderName(session.Name))
+            ? Path.Combine(_settings.Current.ArchiveFolder, GameFolderName(session.Game), SanitizeFolderName(session.Name))
             : session.ArchivePath;
         Directory.CreateDirectory(archiveDir);
 
@@ -562,6 +559,21 @@ public sealed class ReplayWatcherService : IDisposable
         var hashBytes = sha.ComputeHash(fs);
         return Convert.ToHexString(hashBytes).ToLowerInvariant();
     }
+
+    private string BuildArchiveDir(string game, string safeName)
+        => Path.Combine(_settings.Current.ArchiveFolder, GameFolderName(game), $"{DateTime.Now:yyyy-MM-dd_HH-mm-ss}_{safeName}");
+
+    private static string GameFolderName(string? game) => (game ?? "fortnite").ToLowerInvariant() switch
+    {
+        "fortnite" => "Fortnite",
+        "valorant" => "Valorant",
+        "cs2" => "Counter-Strike 2",
+        "lol" => "League of Legends",
+        "dota2" => "Dota 2",
+        "pubg" => "PUBG",
+        "rocketleague" => "Rocket League",
+        _ => SanitizeFolderName(string.IsNullOrWhiteSpace(game) ? "Other" : game)
+    };
 
     private static string SanitizeFolderName(string name)
     {

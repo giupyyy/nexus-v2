@@ -708,8 +708,13 @@ public sealed class NexusBridge : IDisposable
         if (session == null) return null;
         var matches = GetMatches(id, null);
         session.TotalPoints = Math.Round(matches.Sum(m => m.ComputedPoints), 2);
+        // Fortnite replays keep a tracked copy of the same replay hash. Keep the archived row as the single source.
+        var archivedHashes = new HashSet<string>(
+            matches.Where(m => !string.IsNullOrWhiteSpace(m.FileHash)).Select(m => m.FileHash),
+            StringComparer.OrdinalIgnoreCase);
         var tracked = _tracking.Store.GetTrackedMatches(null, 5000)
             .Where(m => string.Equals(m.SessionId, id, StringComparison.OrdinalIgnoreCase))
+            .Where(m => string.IsNullOrWhiteSpace(m.ExternalId) || !archivedHashes.Contains(m.ExternalId))
             .ToList();
         return new { session, matches, tracked };
     }
