@@ -26,6 +26,12 @@ public sealed class SettingsService
         Current = Load();
     }
 
+    /// <summary>Read the settings again from the database (for example after restoring a backup).</summary>
+    public void Reload()
+    {
+        Current = Load();
+    }
+
     private AppSettings BuildDefaults()
     {
         var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);

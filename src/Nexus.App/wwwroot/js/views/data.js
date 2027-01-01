@@ -42,6 +42,7 @@ export async function renderData(root, ctx) {
             close();
             toast(r?.message || 'Database restored.', 'ok');
             repairResult = null;
+            await ctx.reloadCustomization?.();
             await ctx.refreshShellStatus();
             await load();
           } catch (err) {

@@ -105,26 +105,38 @@ export async function renderClips(root, ctx) {
       search = e.target.value;
       // Debounce the re-render so fast typing never lands on a replaced input.
       clearTimeout(searchTimer);
-      searchTimer = setTimeout(() => { searchTimer = 0; if (root.isConnected) render(); }, 160);
+      searchTimer = setTimeout(() => { searchTimer = 0; if (root.isConnected && ctx.appState?.route === 'clips') render(); }, 160);
     });
     root.querySelector('#cl-folder')?.addEventListener('change', (e) => { folderFilter = e.target.value; render(); });
     root.querySelector('#cl-fav')?.addEventListener('click', () => { favOnly = !favOnly; render(); });
 
-    const doScan = async () => {
-      clips = await invoke('clips:scan');
-      toast(`Indexed ${clips.length} clip(s).`, 'ok');
-      await ctx.refreshShellStatus();
-      render();
+    const doScan = async (e) => {
+      const btn = e?.currentTarget;
+      if (btn?.disabled) return;
+      if (btn) btn.disabled = true;
+      try {
+        clips = await invoke('clips:scan');
+        toast(`Indexed ${clips.length} clip(s).`, 'ok');
+        await ctx.refreshShellStatus();
+        render();
+      } catch (err) {
+        toast(err.message || 'Could not scan clips. Check the clip folders in Settings.', 'error');
+        if (btn) btn.disabled = false;
+      }
     };
     root.querySelector('#cl-rescan')?.addEventListener('click', doScan);
     root.querySelector('#cl-empty-scan')?.addEventListener('click', doScan);
     root.querySelector('#cl-empty-settings')?.addEventListener('click', () => ctx.navigate('settings'));
 
     root.querySelector('#cl-autolink')?.addEventListener('click', async () => {
-      const r = await invoke('clips:autoLink');
-      toast(`Linked ${r.linkedCount} clip(s) by matching timestamps.`, 'ok');
-      clips = await invoke('clips:list');
-      render();
+      try {
+        const r = await invoke('clips:autoLink');
+        toast(`Linked ${r.linkedCount} clip(s) by matching timestamps.`, 'ok');
+        clips = await invoke('clips:list');
+        render();
+      } catch (err) {
+        toast(err.message || 'Could not auto-link clips.', 'error');
+      }
     });
 
     root.querySelectorAll('.cl-accept-link').forEach((btn) => {
@@ -169,6 +181,7 @@ export async function renderClips(root, ctx) {
   };
 
   render();
+  return () => clearTimeout(searchTimer);
 }
 
 export function openClipPlayerModal(clip, matches, onUpdated) {
@@ -213,13 +226,22 @@ export function openClipPlayerModal(clip, matches, onUpdated) {
         toast('Clip path copied to clipboard.', 'ok');
       });
       el.querySelector('#cp-save').addEventListener('click', async () => {
-        await invoke('clips:update', {
-          id: clip.id,
-          matchId: el.querySelector('#cp-match').value || null,
-          isFavorite: el.querySelector('#cp-fav').checked,
-          tags: el.querySelector('#cp-tags').value.trim(),
-          notes: el.querySelector('#cp-notes').value.trim()
-        });
+        const btn = el.querySelector('#cp-save');
+        if (btn.disabled) return;
+        btn.disabled = true;
+        try {
+          await invoke('clips:update', {
+            id: clip.id,
+            matchId: el.querySelector('#cp-match').value || null,
+            isFavorite: el.querySelector('#cp-fav').checked,
+            tags: el.querySelector('#cp-tags').value.trim(),
+            notes: el.querySelector('#cp-notes').value.trim()
+          });
+        } catch (err) {
+          toast(err.message || 'Could not update the clip.', 'error');
+          btn.disabled = false;
+          return;
+        }
         toast('Clip updated.', 'ok');
         close();
         if (onUpdated) onUpdated();

@@ -485,6 +485,12 @@ public sealed class ReplayWatcherService : IDisposable
 
         foreach (var path in ordered)
         {
+            // Replays that Fortnite is still writing cannot be archived safely yet.
+            try
+            {
+                if (ReplayHeaderParser.Parse(path).IsLive) continue;
+            }
+            catch { /* unreadable header: let ArchiveReplayFile handle it */ }
             var record = ArchiveReplayFile(path, session, out bool wasDuplicate);
             if (wasDuplicate)
             {

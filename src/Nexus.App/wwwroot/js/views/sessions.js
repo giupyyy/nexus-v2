@@ -332,13 +332,20 @@ export async function renderSessions(root, ctx, options = {}) {
         onMount: (el, close) => {
           el.querySelector('#es-cancel').addEventListener('click', close);
           el.querySelector('#es-save').addEventListener('click', async () => {
-            await invoke('sessions:update', {
-              id: detail.session.id,
-              name: el.querySelector('#es-name').value.trim(),
-              mode: el.querySelector('#es-mode').value.trim(),
-              tournamentId: el.querySelector('#es-tourney').value || null,
-              notes: el.querySelector('#es-notes').value.trim()
-            });
+            const name = el.querySelector('#es-name').value.trim();
+            if (!name) { toast('Session name cannot be empty.', 'error'); return; }
+            try {
+              await invoke('sessions:update', {
+                id: detail.session.id,
+                name,
+                mode: el.querySelector('#es-mode').value.trim(),
+                tournamentId: el.querySelector('#es-tourney').value || null,
+                notes: el.querySelector('#es-notes').value.trim()
+              });
+            } catch (err) {
+              toast(err.message || 'Could not update the session.', 'error');
+              return;
+            }
             close();
             toast('Session updated.', 'ok');
             ctx.refreshShellStatus();
@@ -439,7 +446,7 @@ async function openImportReplaysModal(sessions, defaultSessionId, onDone) {
               <tbody>
                 ${candidates.map((c, idx) => `
                   <tr>
-                    <td><input type="checkbox" class="imp-cb" data-idx="${idx}" ${c.alreadyArchived ? 'disabled' : ''} /></td>
+                    <td><input type="checkbox" class="imp-cb" data-idx="${idx}" ${c.alreadyArchived || c.isLive ? 'disabled' : ''} title="${c.isLive ? 'Replay is still in progress' : ''}" /></td>
                     <td class="mono" style="font-size:11.5px">${esc(c.fileName)}</td>
                     <td style="font-size:11.5px;color:var(--text-secondary)">${fmtDateTime(c.recordedAtUtc)}</td>
                     <td class="mono">${fmtDuration(c.durationSeconds)}</td>

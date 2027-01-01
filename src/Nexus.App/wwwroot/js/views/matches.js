@@ -235,7 +235,7 @@ export async function renderMatches(root, ctx, options = {}) {
       search = e.target.value;
       // Debounce the re-render so fast typing never lands on a replaced input.
       clearTimeout(searchTimer);
-      searchTimer = setTimeout(() => { searchTimer = 0; if (root.isConnected) render(); }, 160);
+      searchTimer = setTimeout(() => { searchTimer = 0; if (root.isConnected && ctx.appState?.route === 'matches') render(); }, 160);
     });
     root.querySelector('#m-tourney-filter')?.addEventListener('change', (e) => { filterTourney = e.target.value; render(); });
     root.querySelector('#m-sort')?.addEventListener('change', (e) => { sortBy = e.target.value; render(); });
@@ -328,6 +328,7 @@ export async function renderMatches(root, ctx, options = {}) {
   };
 
   render();
+  return () => clearTimeout(searchTimer);
 }
 
 export function openEditMatchModal(match, tournaments, onSaved) {

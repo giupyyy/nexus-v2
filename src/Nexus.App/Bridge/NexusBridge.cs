@@ -653,7 +653,10 @@ public sealed class NexusBridge : IDisposable
             ["ocean"] = "Deep Ocean",
             ["violet"] = "Nightfall",
             ["mint"] = "Mint Core",
-            ["dusk"] = "Dusk"
+            ["dusk"] = "Dusk",
+            ["sakura"] = "Sakura",
+            ["synthwave"] = "Synthwave",
+            ["forest"] = "Forest"
         };
         var list = new List<object>();
         if (Directory.Exists(dir))
@@ -974,7 +977,11 @@ public sealed class NexusBridge : IDisposable
         var id = GetString(p, "id");
         var existing = _db.GetSessionById(id);
         if (existing == null) return null;
-        if (p?.ContainsKey("name") == true) existing.Name = GetString(p, "name");
+        if (p?.ContainsKey("name") == true)
+        {
+            var nextName = GetString(p, "name").Trim();
+            if (nextName.Length > 0) existing.Name = nextName;
+        }
         if (p?.ContainsKey("mode") == true) existing.Mode = GetString(p, "mode");
         if (p?.ContainsKey("tournamentId") == true) existing.TournamentId = GetStringOrNull(p, "tournamentId");
         if (p?.ContainsKey("notes") == true) existing.Notes = GetString(p, "notes");
@@ -1236,6 +1243,7 @@ public sealed class NexusBridge : IDisposable
             try { _watcher.StopSession(); } catch { }
         }
         var result = _dataSafety.RestoreFromFile(path);
+        try { _settings.Reload(); } catch { }
         try
         {
             foreach (var def in GameCatalog.All)

@@ -390,7 +390,7 @@ export function applyCustomization(raw) {
   // Judge light/dark from the theme colors only. A dark background image must not
   // flip a light card theme back to white text.
   const effectiveTransparency = adaptiveOn ? Math.max(c.transparency, 30) : c.transparency;
-  const effectiveDim = adaptiveOn ? Math.min(c.backgroundDim, 24) : c.backgroundDim;
+  const effectiveDim = adaptiveOn ? Math.min(c.backgroundDim, 55) : c.backgroundDim;
   const cardAlpha = 1 - effectiveTransparency / 100;
   const themeSurface = mix(c.backgroundColor, c.cardColor, 1 - c.transparency / 100);
   const lightTheme = adaptiveOn ? false : luminance(themeSurface) > 0.38;

@@ -33,11 +33,19 @@ public sealed class ClipLibraryService
         foreach (var root in folders)
         {
             var rootName = new DirectoryInfo(root).Name;
-            IEnumerable<string> files;
+            List<string> files;
             try
             {
-                files = Directory.EnumerateFiles(root, "*.*", SearchOption.AllDirectories)
-                    .Where(p => SupportedExtensions.Contains(Path.GetExtension(p)));
+                // Materialize inside the try so one unreadable subfolder cannot abort the whole scan.
+                var enumOptions = new EnumerationOptions
+                {
+                    RecurseSubdirectories = true,
+                    IgnoreInaccessible = true,
+                    AttributesToSkip = FileAttributes.None
+                };
+                files = Directory.EnumerateFiles(root, "*.*", enumOptions)
+                    .Where(p => SupportedExtensions.Contains(Path.GetExtension(p)))
+                    .ToList();
             }
             catch
             {

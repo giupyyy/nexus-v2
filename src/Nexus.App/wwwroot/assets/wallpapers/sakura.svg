@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1B0F24"/><stop offset="0.6" stop-color="#4A1D3F"/><stop offset="1" stop-color="#12081A"/>
+    </linearGradient>
+    <filter id="blur"><feGaussianBlur stdDeviation="60"/></filter>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg)"/>
+  <g filter="url(#blur)">
+    <circle cx="1180" cy="300" r="220" fill="#F472B6" opacity="0.5"/>
+    <ellipse cx="360" cy="720" rx="480" ry="240" fill="#FB7185" opacity="0.22"/>
+  </g>
+  <circle cx="1180" cy="300" r="130" fill="#FBCFE8" opacity="0.8"/>
+  <path d="M0 680C300 610 520 690 800 650S1320 580 1600 660V900H0Z" fill="#160B20"/>
+  <path d="M0 780C360 720 620 800 940 760S1400 720 1600 770V900H0Z" fill="#0C0614"/>
+  <g fill="#F9A8D4" opacity="0.75">
+    <ellipse cx="240" cy="220" rx="16" ry="8" transform="rotate(-24 240 220)"/>
+    <ellipse cx="520" cy="360" rx="12" ry="6" transform="rotate(18 520 360)"/>
+    <ellipse cx="760" cy="170" rx="14" ry="7" transform="rotate(-12 760 170)"/>
+    <ellipse cx="960" cy="470" rx="11" ry="5" transform="rotate(32 960 470)"/>
+    <ellipse cx="1360" cy="560" rx="15" ry="7" transform="rotate(-28 1360 560)"/>
+    <ellipse cx="420" cy="560" rx="10" ry="5" transform="rotate(14 420 560)"/>
+  </g>
+</svg>

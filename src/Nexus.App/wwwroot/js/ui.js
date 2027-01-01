@@ -74,8 +74,13 @@ export function fmtRelative(iso) {
 export function toast(message, level = 'info', action = null) {
   const root = document.getElementById('toast-root');
   if (!root) return;
+  // A repeated message replaces the visible copy instead of stacking duplicates.
+  for (const old of [...root.querySelectorAll('.toast')]) {
+    if (old.dataset.message === String(message) && !old.querySelector('.toast-action')) old.remove();
+  }
   const el = document.createElement('div');
   el.className = `toast ${level}`;
+  el.dataset.message = String(message);
   const iconName = level === 'ok' ? 'check' : level === 'error' ? 'close' : 'info';
   const iconColor = level === 'ok' ? 'var(--ok)' : level === 'warn' ? 'var(--warn)' : level === 'error' ? 'var(--danger)' : 'var(--accent-cyan)';
   el.innerHTML = `<span style="color:${iconColor};display:flex;margin-top:1px">${icon(iconName, 15)}</span><span>${esc(message)}</span>`;

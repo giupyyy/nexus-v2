@@ -58,13 +58,13 @@ function detailText(m) {
   return [m.agent, m.map, m.mode].filter((s) => s && String(s).trim().length > 0).join(' · ') || '—';
 }
 
-export async function renderTracker(root, ctx) {
+export async function renderTracker(root, ctx, options = {}) {
   let overview = null;
   let bundle = null;
   let activeTab = 'all';
   let disposed = false;
   let renderTimer = null;
-  let activePane = 'games';
+  let activePane = options?.pane === 'stats' ? 'stats' : 'games';
 
   const loadAll = async () => {
     const [ov, st] = await Promise.all([invoke('tracking:overview'), invoke('tracking:stats', {})]);
@@ -675,7 +675,7 @@ export async function renderTracker(root, ctx) {
             q('#wz-confirm-yes').innerHTML = `${icon('check', 13)}<span>${esc(label)}</span>`;
             confirmBox.classList.remove('hidden');
           };
-          q('#wz-confirm-no')?.addEventListener('click', () => { pendingAction = null; confirmBox.classList.add('hidden'); });
+          q('#wz-confirm-no')?.addEventListener('click', () => { pendingAction = null; confirmBox.classList.add('hidden'); refreshAll(); });
           q('#wz-confirm-yes')?.addEventListener('click', async () => {
             const action = pendingAction;
             pendingAction = null;
@@ -700,8 +700,8 @@ export async function renderTracker(root, ctx) {
                 return;
               }
               q('#wz-folder').value = found.folder;
-              const saved = await save(true);
-              q('#wz-enabled').checked = true;
+              // Save the folder path only. Tracking stays off until the config file is written.
+              const saved = await save();
               updateCfgInfo(saved);
               const path = saved.configFilePath;
               if (!path) { toast('Could not resolve the config file path.', 'error'); return; }
@@ -716,6 +716,9 @@ export async function renderTracker(root, ctx) {
                     badge.textContent = 'INSTALLED';
                     badge.className = 'badge badge-ok';
                     try { setResult(await invoke('tracking:test', { game })); } catch (_) { /* test is informational */ }
+                    q('#wz-enabled').checked = true;
+                    const enabledSaved = await save(true);
+                    updateCfgInfo(enabledSaved);
                     toast(`Setup complete. Start ${meta.name} (or restart it) and play a match.`, 'ok');
                     await ctx.refreshShellStatus();
                     await refreshAll();
@@ -942,11 +945,11 @@ export async function renderTracker(root, ctx) {
   root.innerHTML = `
     <div class="stack-16 tracker-page">
       <div class="tracker-pane-tabs" role="tablist">
-        <button class="tracker-tab active" type="button" data-pane="games">${icon('settings', 13)}<span>Games &amp; setup</span></button>
-        <button class="tracker-tab" type="button" data-pane="stats">${icon('matches', 13)}<span>History &amp; stats</span></button>
+        <button class="tracker-tab ${activePane === 'games' ? 'active' : ''}" type="button" data-pane="games">${icon('settings', 13)}<span>Games &amp; setup</span></button>
+        <button class="tracker-tab ${activePane === 'stats' ? 'active' : ''}" type="button" data-pane="stats">${icon('matches', 13)}<span>History &amp; stats</span></button>
       </div>
-      <div id="tracker-pane-games" class="tracker-pane"><div class="card">${icon('refresh', 16)} Loading tracking status…</div></div>
-      <div id="tracker-pane-stats" class="tracker-pane hidden"></div>
+      <div id="tracker-pane-games" class="tracker-pane${activePane === 'games' ? '' : ' hidden'}"><div class="card">${icon('refresh', 16)} Loading tracking status…</div></div>
+      <div id="tracker-pane-stats" class="tracker-pane${activePane === 'stats' ? '' : ' hidden'}"></div>
     </div>
   `;
   root.querySelectorAll('[data-pane]').forEach((b) => b.addEventListener('click', () => {

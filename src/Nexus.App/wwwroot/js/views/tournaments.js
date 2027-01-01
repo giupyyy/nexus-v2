@@ -308,7 +308,7 @@ function openTournamentModal(existing, onSaved) {
       };
       renderRules();
 
-      el.querySelectorAll('.t-preset').forEach((btn) => {
+      el.querySelectorAll('.t-preset-chip').forEach((btn) => {
         btn.addEventListener('click', () => {
           const p = PRESETS[btn.dataset.preset];
           if (!p) return;

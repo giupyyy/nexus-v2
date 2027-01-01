@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#03140E"/><stop offset="0.55" stop-color="#0B3B2C"/><stop offset="1" stop-color="#03100B"/>
+    </linearGradient>
+    <filter id="blur"><feGaussianBlur stdDeviation="80"/></filter>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg)"/>
+  <g filter="url(#blur)">
+    <ellipse cx="420" cy="280" rx="520" ry="240" fill="#10B981" opacity="0.35"/>
+    <ellipse cx="1200" cy="520" rx="520" ry="280" fill="#0D9488" opacity="0.35"/>
+  </g>
+  <circle cx="1150" cy="250" r="80" fill="#D1FAE5" opacity="0.55"/>
+  <g fill="#04170F">
+    <path d="M90 760L210 470L330 760Z"/><path d="M200 800L330 430L460 800Z"/>
+    <path d="M380 790L500 500L620 790Z"/><path d="M560 820L700 440L840 820Z"/>
+    <path d="M820 800L960 480L1100 800Z"/><path d="M1060 820L1200 450L1340 820Z"/>
+    <path d="M1280 800L1400 500L1520 800Z"/>
+  </g>
+  <g fill="#020D08">
+    <path d="M-20 860L140 540L300 860Z"/><path d="M260 880L430 510L600 880Z"/>
+    <path d="M620 880L800 530L980 880Z"/><path d="M980 880L1160 520L1340 880Z"/>
+    <path d="M1320 870L1480 560L1640 870Z"/>
+  </g>
+  <rect x="0" y="820" width="1600" height="80" fill="#020A06"/>
+  <g fill="none" stroke="#A7F3D0" stroke-opacity="0.12" stroke-width="2">
+    <path d="M0 640C320 590 560 660 880 620S1380 580 1600 630"/>
+    <path d="M0 720C360 660 620 740 960 700S1400 660 1600 710"/>
+  </g>
+</svg>

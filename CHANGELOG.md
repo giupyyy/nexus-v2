@@ -2,6 +2,27 @@
 
 Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 
+## [0.8.0] - 2027-01-02
+
+### Fixed
+
+- **Wallpaper and background selection is reliable now.** Picking a wallpaper or your own picture in Customization saves the new image first and then shows it, so you no longer see the previous background, a wrong image, or a missing image while the app is saving.
+- Repeated "Wallpaper applied." messages no longer stack up.
+- The Image Dim slider now works when "Match colors to background image" is on. In this mode dim is capped at 55% and the slider adjusts it from 0% to 55%. Turn adaptive colors off to dim up to 90%.
+- Tournament preset chips in the tournament editor now fill in the scoring rules when clicked.
+- Dashboard: the clip player keeps its links to all matches, **Scan Clips** shows an error message instead of failing silently, and **Open History** / **All stats** open the History & stats tab directly.
+- Replays that are still in progress can no longer be imported.
+- Auto Tracking one-click setup turns tracking on only after the game config file is written. Closing the setup wizard refreshes the page.
+- Session edit no longer accepts an empty name.
+- Restoring a backup now reloads settings, profile and the saved look without a restart.
+- Searching on Matches or Clips no longer re-renders a different page.
+- A clip scan no longer stops when one clip folder is unreadable. Clip scanning and clip details now show clear messages when something fails.
+- Settings: adding or removing a clip folder keeps your unsaved changes.
+
+### Added
+
+- Three new bundled wallpapers: **Sakura**, **Synthwave** and **Forest**.
+
 ## [0.7.1] - 2027-01-02
 
 ### Fixed

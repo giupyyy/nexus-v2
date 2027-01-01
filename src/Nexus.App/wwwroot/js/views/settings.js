@@ -79,19 +79,23 @@ export async function renderSettings(root, ctx) {
     profileTimer = setTimeout(() => { profileTimer = null; persistProfile(); }, 500);
   };
 
+  const syncFormToState = () => {
+    s.replaySourceFolder = root.querySelector('#set-demos')?.value.trim() ?? s.replaySourceFolder;
+    s.archiveFolder = root.querySelector('#set-archive')?.value.trim() ?? s.archiveFolder;
+    s.defaultGameMode = root.querySelector('#set-mode')?.value ?? s.defaultGameMode;
+    s.clipAutoMatchWindowMinutes = Number(root.querySelector('#set-window')?.value) || 15;
+    s.minimizeToTray = root.querySelector('#set-tray')?.checked ?? false;
+    s.closeToTray = root.querySelector('#set-close-tray')?.checked ?? true;
+    s.closePromptEnabled = root.querySelector('#set-close-prompt')?.checked ?? true;
+    s.startWithWindows = root.querySelector('#set-startup')?.checked ?? false;
+    s.notifyOnMatchSaved = root.querySelector('#set-notify')?.checked ?? true;
+    s.confirmStopSession = root.querySelector('#set-confirm')?.checked ?? true;
+  };
+
   const persist = async (showToast = true) => {
+    syncFormToState();
     const payload = {
       ...s,
-      replaySourceFolder: root.querySelector('#set-demos')?.value.trim() ?? s.replaySourceFolder,
-      archiveFolder: root.querySelector('#set-archive')?.value.trim() ?? s.archiveFolder,
-      defaultGameMode: root.querySelector('#set-mode')?.value ?? s.defaultGameMode,
-      clipAutoMatchWindowMinutes: Number(root.querySelector('#set-window')?.value) || 15,
-      minimizeToTray: root.querySelector('#set-tray')?.checked ?? false,
-      closeToTray: root.querySelector('#set-close-tray')?.checked ?? true,
-      closePromptEnabled: root.querySelector('#set-close-prompt')?.checked ?? true,
-      startWithWindows: root.querySelector('#set-startup')?.checked ?? false,
-      notifyOnMatchSaved: root.querySelector('#set-notify')?.checked ?? true,
-      confirmStopSession: root.querySelector('#set-confirm')?.checked ?? true,
       clipsEnabled: true,
       clipFolders
     };
@@ -253,7 +257,7 @@ export async function renderSettings(root, ctx) {
               </div>
               <div class="set-update-row">
                 <div>
-                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.7.1')}</div>
+                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.8.0')}</div>
                   <div class="set-hint">NEXUS checks for updates on every start. Updates install by themselves and restart NEXUS.</div>
                 </div>
                 <button class="btn btn-sm" id="btn-check-updates" type="button">${icon('refresh', 14)}<span>Check for Updates</span></button>
@@ -318,6 +322,7 @@ export async function renderSettings(root, ctx) {
     root.querySelector('#add-clip-folder').addEventListener('click', async () => {
       const p = await invoke('dialog:pickFolder', { title: 'Choose a folder containing your clips' });
       if (p && !clipFolders.includes(p)) {
+        syncFormToState();
         clipFolders.push(p);
         dirty = true;
         render();
@@ -325,6 +330,7 @@ export async function renderSettings(root, ctx) {
     });
     root.querySelectorAll('.rm-clip-folder').forEach((btn) => {
       btn.addEventListener('click', () => {
+        syncFormToState();
         clipFolders.splice(Number(btn.dataset.i), 1);
         dirty = true;
         render();

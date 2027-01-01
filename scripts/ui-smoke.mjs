@@ -44,6 +44,17 @@ const check = (name, ok, detail = '') => {
 
 let msgId = 1;
 const pending = new Map();
+const bgResponses = [];
+const bgPending = new Map();
+const waitBgResponse = async (url, sinceCount, timeoutMs = 6000) => {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const after = bgResponses.slice(sinceCount).filter((r) => r.url === url);
+    if (after.length) return after[after.length - 1];
+    await sleep(100);
+  }
+  return null;
+};
 function connect(url) {
   return new Promise((res, rej) => {
     const sock = new WebSocket(url);
@@ -56,6 +67,19 @@ function connect(url) {
         const { resolve, reject } = pending.get(m.id);
         pending.delete(m.id);
         if (m.error) reject(new Error(m.error.message)); else resolve(m.result);
+      } else if (m.method === 'Network.responseReceived') {
+        const r = m.params?.response;
+        if (r?.url && r.url.includes('/bg?v=')) bgPending.set(m.params.requestId, { url: r.url, status: r.status, mime: r.mimeType || '' });
+      } else if (m.method === 'Network.loadingFinished') {
+        const reqId = m.params?.requestId;
+        if (bgPending.has(reqId)) {
+          const entry = bgPending.get(reqId);
+          bgPending.delete(reqId);
+          send('Network.getResponseBody', { requestId: reqId }).then((r) => {
+            const body = r.base64Encoded ? Buffer.from(r.body, 'base64').toString('utf8') : r.body;
+            bgResponses.push({ ...entry, body });
+          }).catch(() => { });
+        }
       } else if (m.method === 'Runtime.exceptionThrown') {
         const d = m.params?.exceptionDetails;
         errors.push(d?.exception?.description || d?.text || 'JS exception');
@@ -115,6 +139,7 @@ async function main() {
 
   ws = await connect(targetUrl);
   await send('Runtime.enable');
+  await send('Network.enable');
   await waitFor(`document.readyState === 'complete' && !!document.getElementById('view-root')`, 8000);
   await sleep(700);
 
@@ -396,6 +421,9 @@ async function main() {
     firstBg.hasBg && firstBg.url.includes('/bg?v=') && firstBg.loaded.ok && firstBg.fetched.ok && firstBg.fetched.type.includes('image/png') && firstBg.path === customBgPath,
     JSON.stringify({ hasBg: firstBg.hasBg, url: firstBg.url, loaded: firstBg.loaded, fetched: firstBg.fetched, path: firstBg.path }));
 
+  const dimSlider = await evaluate(`(() => { const s = document.querySelector('[data-slider="backgroundDim"]'); return s ? { max: Number(s.max), value: Number(s.value), hint: !!document.querySelector('.range-field .field-hint') } : null; })()`);
+  check('Adaptive colors cap Image Dim at 55% and keep the slider usable', dimSlider !== null && dimSlider.max === 55 && dimSlider.value >= 0 && dimSlider.hint, JSON.stringify(dimSlider));
+
   const previewState = await evaluate(`(async () => {
     const imgs = [...document.querySelectorAll('#cust-wallpapers .wallpaper-card img')];
     await Promise.all(imgs.map((img) => img.complete ? null : new Promise((r) => { img.onload = r; img.onerror = r; setTimeout(r, 2500); })));
@@ -403,15 +431,21 @@ async function main() {
   })()`);
   check('All bundled wallpaper previews load', previewState.count >= 6 && previewState.loaded === previewState.count, JSON.stringify(previewState));
 
+  const beforeDusk = bgResponses.length;
   await evaluate(`document.querySelector('#cust-wallpapers [data-wallpaper$="dusk.svg"]')?.click()`);
   await sleep(1200);
   const duskBg = await bgSnapshot();
   check('Choosing a gallery wallpaper loads the new image (no stale background)',
     duskBg.hasBg && duskBg.url !== firstBg.url && duskBg.url.includes('/bg?v=') && duskBg.loaded.ok && duskBg.fetched.ok && duskBg.fetched.type.includes('image/svg+xml') && duskBg.fetched.svg && duskBg.active === 'Dusk' && duskBg.path.endsWith('dusk.svg'),
     JSON.stringify({ urlChanged: duskBg.url !== firstBg.url, active: duskBg.active, type: duskBg.fetched.type, path: duskBg.path }));
+  const duskNet = await waitBgResponse(duskBg.url, beforeDusk);
+  check('First wallpaper switch receives Dusk from /bg (not the previous image)',
+    !!duskNet && duskNet.status === 200 && /image\/svg\+xml/.test(duskNet.mime) && duskNet.body.includes('#D97736') && !duskNet.body.includes('#38BDF8'),
+    JSON.stringify(duskNet ? { status: duskNet.status, mime: duskNet.mime, hasDusk: duskNet.body.includes('#D97736'), hasOcean: duskNet.body.includes('#38BDF8') } : null));
 
   await sleep(1200);
   const duskAccent = (await bgSnapshot()).accent;
+  const beforeMint = bgResponses.length;
   await evaluate(`document.querySelector('#cust-wallpapers [data-wallpaper$="mint.svg"]')?.click()`);
   await sleep(500);
   await waitFor(`(() => { const a = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(); return a && a !== ${JSON.stringify(duskAccent)}; })()`, 6000, 200);
@@ -420,6 +454,10 @@ async function main() {
   check('Second wallpaper reloads and adaptive colors follow the image',
     mintBg.url !== duskBg.url && mintBg.loaded.ok && mintBg.fetched.ok && mintBg.fetched.svg && mintBg.active === 'Mint Core' && mintBg.accent !== duskAccent && /^#[0-9A-F]{6}$/i.test(mintBg.accent) && savedMint.endsWith('mint.svg'),
     JSON.stringify({ active: mintBg.active, duskAccent, mintAccent: mintBg.accent, savedMint }));
+  const mintNet = await waitBgResponse(mintBg.url, beforeMint);
+  check('Wallpaper switch to Mint receives Mint from /bg',
+    !!mintNet && mintNet.status === 200 && mintNet.body.includes('#10B981') && !mintNet.body.includes('#D97736'),
+    JSON.stringify(mintNet ? { status: mintNet.status, hasMint: mintNet.body.includes('#10B981'), hasDusk: mintNet.body.includes('#D97736') } : null));
 
   await click('#cust-shuffle-wallpaper');
   await sleep(1200);
@@ -437,12 +475,22 @@ async function main() {
     !removedBg.hasBg && removedBg.url === '' && removedBg.path === '' && savedRemoved === '',
     JSON.stringify({ hasBg: removedBg.hasBg, url: removedBg.url, path: removedBg.path, savedRemoved }));
 
+  const beforeReapply = bgResponses.length;
   await evaluate(`document.querySelector('#cust-wallpapers [data-wallpaper$="dusk.svg"]')?.click()`);
   await sleep(1000);
   const reapplied = await bgSnapshot();
   check('Wallpaper applies again after removal',
     reapplied.hasBg && reapplied.url !== mintBg.url && reapplied.loaded.ok && reapplied.fetched.ok && reapplied.fetched.svg && reapplied.active === 'Dusk' && reapplied.path.endsWith('dusk.svg'),
     JSON.stringify({ active: reapplied.active, path: reapplied.path, loaded: reapplied.loaded }));
+  const reapplyNet = await waitBgResponse(reapplied.url, beforeReapply);
+  check('Re-applied Dusk is served from /bg after removal',
+    !!reapplyNet && reapplyNet.status === 200 && reapplyNet.body.includes('#D97736'),
+    JSON.stringify(reapplyNet ? { status: reapplyNet.status, hasDusk: reapplyNet.body.includes('#D97736') } : null));
+
+  await evaluate(`(() => { const el = document.querySelector('#cust-wallpapers [data-wallpaper$="dusk.svg"]'); if (!el) return false; el.click(); el.click(); el.click(); return true; })()`);
+  await sleep(800);
+  const toastCount = await evaluate(`[...document.querySelectorAll('.toast')].filter(t => (t.textContent || '').includes('Wallpaper applied.')).length`);
+  check('Repeated wallpaper clicks show only one "Wallpaper applied." toast', toastCount === 1, `${toastCount} matching toast(s)`);
 
   // 5c. Clips: folder scan, thumbnail frame, video streaming and metadata edit.
   await evaluate(`(async () => {
@@ -503,6 +551,14 @@ async function main() {
   await sleep(500);
   const searchCount = await evaluate(`document.querySelectorAll('.clip-card').length`);
   check('Clip favorites filter and search work', favCount === 1 && noMatch.cards === 0 && noMatch.empty && searchCount === 1, JSON.stringify({ favCount, noMatch, searchCount }));
+
+  // Dashboard stats button opens the tracker History & stats pane directly.
+  await nav('dashboard');
+  await sleep(700);
+  await click('#dash-all-tracker');
+  await waitFor(`!!document.querySelector('.tracker-tab.active[data-pane="stats"]')`, 5000);
+  const dashStatsRoute = await evaluate(`({ active: document.querySelector('.tracker-tab.active')?.dataset.pane || '', statsVisible: !document.getElementById('tracker-pane-stats')?.classList.contains('hidden') })`);
+  check('Dashboard "All stats" opens the tracker History & stats pane directly', dashStatsRoute.active === 'stats' && dashStatsRoute.statsVisible, JSON.stringify(dashStatsRoute));
 
   // 6. Tracker stats table + sorting.
   await nav('tracker');
@@ -797,6 +853,8 @@ async function main() {
     presetChips: document.querySelectorAll('.t-preset-chip').length
   })`);
   check('Tournament editor uses clean scoring rows and custom dropdown', tModal.rows >= 8 && tModal.select && tModal.rulesPanel && tModal.presetChips >= 4, JSON.stringify(tModal));
+  const presetEffect = await evaluate(`(() => { const chip = document.querySelectorAll('.t-preset-chip')[1]; if (!chip) return null; const before = document.getElementById('tm-elim-pts').value + '|' + document.querySelectorAll('#tm-rules .t-rule-row').length; chip.click(); return { active: chip.classList.contains('active'), before, after: document.getElementById('tm-elim-pts').value + '|' + document.querySelectorAll('#tm-rules .t-rule-row').length, fmt: document.getElementById('tm-format')?.value || '' }; })()`);
+  check('Tournament preset chip applies its scoring rules', !!presetEffect && presetEffect.active, JSON.stringify(presetEffect));
   await click('#tm-cancel');
   await sleep(300);
 
@@ -991,6 +1049,11 @@ async function main() {
   const liveState = await evaluate(`({ stopBtn: !!document.getElementById('ses-stop-btn'), badge: document.getElementById('nav-badge-session')?.className || '', stopLabel: (document.getElementById('topbar-session-btn')?.innerText || '').trim() })`);
   await click('#ses-edit-btn');
   await waitFor(`!!document.getElementById('es-name')`, 3000);
+  await evaluate(`(() => { document.getElementById('es-name').value = '   '; return true; })()`);
+  await click('#es-save');
+  await sleep(500);
+  const emptyNameBlocked = await evaluate(`({ modalOpen: !!document.getElementById('es-name'), errorToast: [...document.querySelectorAll('.toast.error')].some(t => (t.textContent || '').includes('empty')) })`);
+  check('Session edit rejects an empty name', emptyNameBlocked.modalOpen && emptyNameBlocked.errorToast, JSON.stringify(emptyNameBlocked));
   await evaluate(`(() => { document.getElementById('es-name').value = 'Smoke Live Edited'; document.getElementById('es-notes').value = 'edited in smoke'; return true; })()`);
   await click('#es-save');
   await sleep(1000);

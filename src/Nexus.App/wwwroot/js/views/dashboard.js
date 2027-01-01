@@ -500,7 +500,7 @@ export async function renderDashboard(root, ctx) {
   root.querySelector('#dash-open-cust')?.addEventListener('click', () => ctx.navigate('customization'));
   root.querySelector('#dash-open-tracker')?.addEventListener('click', () => ctx.navigate('tracker'));
   root.querySelector('#dash-open-compare')?.addEventListener('click', () => ctx.navigate('compare'));
-  root.querySelector('#dash-all-tracker')?.addEventListener('click', () => ctx.navigate('tracker'));
+  root.querySelector('#dash-all-tracker')?.addEventListener('click', () => ctx.navigate('tracker', { pane: 'stats' }));
   root.querySelector('#dash-games-setup')?.addEventListener('click', () => ctx.navigate('tracker'));
   root.querySelector('#dash-recent-setup')?.addEventListener('click', () => ctx.navigate('tracker'));
   root.querySelector('#dash-manage-tracking')?.addEventListener('click', () => ctx.navigate('tracker'));
@@ -515,21 +515,29 @@ export async function renderDashboard(root, ctx) {
   root.querySelector('#dash-insights-matches')?.addEventListener('click', () => ctx.navigate('matches'));
   root.querySelector('#dash-view-sessions')?.addEventListener('click', () => ctx.navigate('sessions'));
   root.querySelector('#dash-sessions-link')?.addEventListener('click', () => ctx.navigate('sessions'));
-  root.querySelector('#dash-all-matches')?.addEventListener('click', () => ctx.navigate('tracker'));
+  root.querySelector('#dash-all-matches')?.addEventListener('click', () => ctx.navigate('tracker', { pane: 'stats' }));
   root.querySelector('#dash-all-clips')?.addEventListener('click', () => ctx.navigate('clips'));
   root.querySelector('#dash-all-tournaments')?.addEventListener('click', () => ctx.navigate('tournaments'));
   root.querySelector('#dash-create-tourney')?.addEventListener('click', () => ctx.navigate('tournaments', { openNew: true }));
-  root.querySelector('#dash-scan-clips')?.addEventListener('click', async () => {
-    const list = await invoke('clips:scan');
-    toast(`Indexed ${list.length} clip(s).`, 'ok');
-    await ctx.refreshShellStatus();
-    ctx.navigate('dashboard');
+  root.querySelector('#dash-scan-clips')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (btn.disabled) return;
+    btn.disabled = true;
+    try {
+      const list = await invoke('clips:scan');
+      toast(`Indexed ${list.length} clip(s).`, 'ok');
+      await ctx.refreshShellStatus();
+      ctx.navigate('dashboard');
+    } catch (err) {
+      toast(err.message || 'Could not scan clips. Check the clip folders in Settings.', 'error');
+      btn.disabled = false;
+    }
   });
 
   root.querySelectorAll('.dash-play-clip').forEach((el) => {
     el.addEventListener('click', () => {
       const c = dash.recentClips.find((x) => x.id === el.dataset.id);
-      if (c) ctx.openClipPlayerModal(c, dash.recentMatches, () => ctx.navigate('dashboard'));
+      if (c) ctx.openClipPlayerModal(c, allMatches, () => ctx.navigate('dashboard'));
     });
   });
   hydrateClipThumbs(root, dash.recentClips);

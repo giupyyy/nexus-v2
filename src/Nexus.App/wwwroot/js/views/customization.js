@@ -48,7 +48,7 @@ export async function renderCustomization(root, ctx) {
       <span>${esc(statusText)}</span>
     </span>`;
 
-  const rangeField = ({ field, label, min, max, value, unit = '' }) => `
+  const rangeField = ({ field, label, min, max, value, unit = '', hint = '' }) => `
     <div class="range-field">
       <div class="range-head">
         <span class="range-label">${esc(label)}</span>
@@ -56,6 +56,7 @@ export async function renderCustomization(root, ctx) {
       </div>
       <input class="cust-range" type="range" min="${min}" max="${max}" step="1" data-slider="${field}" value="${value}" style="--pct:${rangePct(value, min, max)}" />
       <div class="range-ends"><span>${min}${unit}</span><span>${max}${unit}</span></div>
+      ${hint ? `<div class="field-hint" style="margin-top:6px">${esc(hint)}</div>` : ''}
     </div>`;
 
   const wallpaperCardsHtml = (currentPath) => (wallpapersCache || []).map((w) => `
@@ -296,14 +297,14 @@ export async function renderCustomization(root, ctx) {
           ? `<div class="set-path mono" title="${esc(c.backgroundImagePath)}">${esc(c.backgroundImagePath)}</div>`
           : `<div class="set-hint">No background image selected.</div>`}
         <div class="form-grid-2">
-          ${rangeField({ field: 'backgroundDim', label: 'Image Dim', min: 0, max: 90, value: c.backgroundDim, unit: '%' })}
+          ${rangeField({ field: 'backgroundDim', label: 'Image Dim', min: 0, max: c.backgroundImagePath && c.adaptiveBackground ? 55 : 90, value: c.backgroundImagePath && c.adaptiveBackground ? Math.min(c.backgroundDim, 55) : c.backgroundDim, unit: '%', hint: c.backgroundImagePath && c.adaptiveBackground ? 'Adaptive colors keep the image clear, so dim is capped at 55% here. Turn off adaptive colors to dim up to 90%.' : '' })}
           ${rangeField({ field: 'backgroundBlur', label: 'Image Blur', min: 0, max: 24, value: c.backgroundBlur, unit: 'px' })}
         </div>
         <div class="set-rows">
           <label class="set-row set-row-toggle">
             <span class="set-row-text">
               <span class="set-row-title">Match colors to background image</span>
-              <span class="set-row-desc">Picks the main colors of your image for accents and glass surfaces, and keeps the image clear (at most 24% dim).</span>
+              <span class="set-row-desc">Picks the main colors of your image for accents and glass surfaces, and keeps the image visible (dim is capped at 55%).</span>
             </span>
             <span class="switch" title="Match colors to background image"><input type="checkbox" id="cust-adaptive" ${c.adaptiveBackground ? 'checked' : ''} ${c.backgroundImagePath ? '' : 'disabled'} /><span class="switch-track"></span></span>
           </label>
@@ -716,9 +717,15 @@ export async function renderCustomization(root, ctx) {
           if (label) label.textContent = `${field === 'fontScale' ? Math.round(applied.fontScale * 100) : applied[field]}${suffix}`;
           if (field === 'backgroundDim') {
             const slider = root.querySelector('[data-slider="backgroundDim"]');
-            if (slider && Number(slider.value) !== applied.backgroundDim) {
-              slider.value = String(applied.backgroundDim);
-              slider.style.setProperty('--pct', rangePct(applied.backgroundDim, 0, 90));
+            if (slider) {
+              const lo = Number(slider.min);
+              const hi = Number(slider.max);
+              const v = Math.max(lo, Math.min(hi, applied.backgroundDim));
+              if (Number(slider.value) !== v) {
+                slider.value = String(v);
+                slider.style.setProperty('--pct', rangePct(v, lo, hi));
+              }
+              if (label) label.textContent = `${v}${suffix}`;
             }
           }
         });
