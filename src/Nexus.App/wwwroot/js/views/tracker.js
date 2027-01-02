@@ -61,6 +61,7 @@ function detailText(m) {
 export async function renderTracker(root, ctx, options = {}) {
   let overview = null;
   let bundle = null;
+  let health = null;
   let sessionList = [];
   let activeTab = options?.game || 'all';
   let disposed = false;
@@ -71,13 +72,15 @@ export async function renderTracker(root, ctx, options = {}) {
   let activePane = options?.pane === 'stats' ? 'stats' : 'games';
 
   const loadAll = async () => {
-    const [ov, st, sessions] = await Promise.all([
+    const [ov, st, sessions, healthReport] = await Promise.all([
       invoke('tracking:overview'),
       invoke('tracking:stats', {}),
-      invoke('sessions:list').catch(() => [])
+      invoke('sessions:list').catch(() => []),
+      invoke('tracking:health').catch(() => null)
     ]);
     overview = ov;
     bundle = st;
+    health = healthReport;
     sessionList = Array.isArray(sessions) ? sessions : [];
   };
 
@@ -150,6 +153,54 @@ export async function renderTracker(root, ctx, options = {}) {
     `;
   };
 
+  const healthHtml = () => {
+    if (!health) return '';
+    const overall = health.overall || 'ok';
+    const overallBadge = overall === 'error' ? 'badge-danger' : overall === 'warning' ? 'badge-warn' : 'badge-ok';
+    const overallLabel = overall === 'error' ? 'Needs attention' : overall === 'warning' ? 'Check' : 'Healthy';
+    const totals = health.totals || {};
+    const rows = (health.games || []).map((g) => {
+      const meta = META[g.game] || { short: String(g.game || '').slice(0, 3).toUpperCase(), name: g.name || g.game || 'Game' };
+      const sevBadge = g.severity === 'error' ? 'badge-danger' : g.severity === 'warning' ? 'badge-warn' : 'badge-ok';
+      const sevText = g.severity === 'error' ? 'Problem' : g.severity === 'warning' ? 'Check' : (g.enabled ? 'OK' : 'Off');
+      const issues = Array.isArray(g.issues) ? g.issues : [];
+      const canSync = g.enabled && g.configured && g.supportsHistorySync;
+      return `
+        <div class="health-game-row" data-health-game="${esc(g.game)}">
+          <div class="health-main">
+            <span class="tracker-game-tag">${esc(meta.short || g.game)}</span>
+            <div style="min-width:0;flex:1">
+              <div class="health-name">${esc(g.name || meta.name || g.game)} <span class="badge ${sevBadge}">${esc(sevText)}</span>${g.recording ? ' <span class="badge badge-volt">LIVE</span>' : ''}${g.pendingCount > 0 ? ` <span class="badge badge-warn">${g.pendingCount} pending</span>` : ''}</div>
+              <div class="health-meta">${g.enabled ? esc(g.statusText || (g.configured ? 'Enabled' : 'Setup incomplete')) : 'Off'} · ${g.lastMatchAtUtc ? `Last match ${esc(fmtRelative(g.lastMatchAtUtc))}` : 'No match saved yet'}${g.lastMatchAtUtc ? ` (${esc(fmtDateTime(g.lastMatchAtUtc))})` : ''}</div>
+              ${issues.length ? `<div class="health-issues">${issues.map((issue) => `<div class="health-issue">${icon('info', 12)}<span>${esc(issue)}</span></div>`).join('')}</div>` : ''}
+              ${g.recommendation ? `<div class="health-reco">${esc(g.recommendation)}</div>` : ''}
+            </div>
+          </div>
+          <div class="row-wrap health-actions">
+            ${canSync ? `<button class="btn btn-sm health-sync" type="button" data-health-sync="${esc(g.game)}" title="Import recent matches from the API">${icon('refresh', 13)}<span>Sync history</span></button>` : ''}
+            <button class="btn btn-sm health-setup" type="button" data-health-setup="${esc(g.game)}">${icon('settings', 13)}<span>${g.configured ? 'Setup' : 'Set up'}</span></button>
+          </div>
+        </div>`;
+    }).join('');
+    return `
+      <section class="card stack-12" id="tracker-health-card" data-overall="${esc(overall)}">
+        <div class="card-header" style="margin-bottom:2px">
+          <div>
+            <div class="card-title">${icon('shield', 15)}<span>Tracking Health</span></div>
+            <div class="card-sub">Last matches, pending matches and clear problems for each game.</div>
+          </div>
+          <span class="badge ${overallBadge}" id="tracker-health-overall">${esc(overallLabel)}</span>
+        </div>
+        <div class="row-wrap">
+          <span class="stat-chip">Enabled <strong>${totals.enabled ?? 0}</strong></span>
+          <span class="stat-chip">Ready <strong>${totals.configured ?? 0}</strong></span>
+          <span class="stat-chip">Pending <strong>${totals.pending ?? health.pendingCount ?? 0}</strong></span>
+          <span class="stat-chip">Problems <strong>${totals.problems ?? 0}</strong></span>
+        </div>
+        <div class="health-list">${rows || `<div class="mini-empty">${icon('info', 15)}<span>No games to check yet.</span></div>`}</div>
+      </section>`;
+  };
+
   const liveHtml = () => {
     const games = (overview?.games || []).slice().sort((a, b) => GAME_ORDER.indexOf(a.game) - GAME_ORDER.indexOf(b.game));
     const cards = games.map((g) => {
@@ -191,6 +242,7 @@ export async function renderTracker(root, ctx, options = {}) {
     return `
       <div class="stack-16">
         ${heroHtml()}
+        ${healthHtml()}
         <section class="tracker-grid">${cards}</section>
         ${pendingHtml()}
         <section class="card stack-12">
@@ -360,6 +412,24 @@ export async function renderTracker(root, ctx, options = {}) {
         }
         el.disabled = false;
       });
+    });
+    scope.querySelectorAll('[data-health-sync]').forEach((el) => {
+      el.addEventListener('click', async () => {
+        const game = el.dataset.healthSync;
+        if (el.disabled) return;
+        el.disabled = true;
+        try {
+          const res = await invoke('tracking:syncHistory', { game });
+          toast(res.message || (res.ok ? 'History synced.' : 'History sync failed.'), res.ok ? 'ok' : 'error');
+          await refreshAll();
+        } catch (err) {
+          toast(err.message || 'History sync failed.', 'error');
+          el.disabled = false;
+        }
+      });
+    });
+    scope.querySelectorAll('[data-health-setup]').forEach((el) => {
+      el.addEventListener('click', () => openWizard(el.dataset.healthSetup));
     });
   };
 

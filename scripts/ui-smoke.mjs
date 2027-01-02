@@ -1609,6 +1609,9 @@ async function main() {
     d.close();
     return { id: s.id, folder: s.archive_path, oldPath };
   })();
+  if (liveArchive) {
+    await evaluate(`window.__nexusInvoke('notes:add', { sessionId: ${JSON.stringify(liveArchive.id)}, text: 'Smoke recap note' })`);
+  }
 
   await click('#ses-stop-btn');
   await waitFor(`!!document.getElementById('stop-confirm')`, 3000);
@@ -1632,6 +1635,9 @@ async function main() {
       chips,
       best: /Best match:/i.test(text),
       replay: text.includes('Smoke Live Edited - Game 01.replay'),
+      notesTitle: /Session notes/i.test(text),
+      note: text.includes('Smoke recap note'),
+      openReplayBtn: !!m?.querySelector('.recap-open-replay'),
       openFolder: !!document.getElementById('recap-open-folder'),
       shareBtn: !!document.getElementById('recap-share')
     };
@@ -1640,8 +1646,8 @@ async function main() {
   const recapShareOpen = await waitFor(`!!document.getElementById('share-preview') && /Share Session Image/i.test(document.querySelector('#modal-container .modal-title')?.textContent || '')`, 6000);
   await click('#share-close');
   await sleep(400);
-  check('Session recap after stop shows totals, best match, replay files and Share Image',
-    recapOpen && recapState.open && recapState.name && recapState.totals && recapState.best && recapState.replay && recapState.openFolder && recapState.shareBtn && recapShareOpen,
+  check('Session recap after stop shows totals, best match, notes, replay Open buttons and Share Image',
+    recapOpen && recapState.open && recapState.name && recapState.totals && recapState.best && recapState.replay && recapState.notesTitle && recapState.note && recapState.openReplayBtn && recapState.openFolder && recapState.shareBtn && recapShareOpen,
     JSON.stringify({ recapOpen, recapState, recapShareOpen }));
   const stopped = await evaluate(`({ badge: document.getElementById('nav-badge-session')?.className || '', hasStop: !!document.getElementById('ses-stop-btn'), hasStart: !!document.getElementById('ses-start-btn'), keptEdit: [...document.querySelectorAll('.ses-pick')].some(e => e.innerText.includes('Smoke Live Edited')), toast: [...document.querySelectorAll('.toast.ok')].some(t => /replay file.*renamed/i.test(t.textContent || '')) })`);
   check('Session start, edit and stop work', liveState.stopBtn && liveState.badge.includes('live') && liveState.stopLabel === 'Stop Session' && /Valorant/.test(liveState.gameBadge) && editedSes.picked && editedSes.detail && stopModal && stopped.hasStart && !stopped.hasStop && stopped.badge.includes('hidden') && stopped.keptEdit, JSON.stringify({ liveState, editedSes, stopModal, stopped }));
@@ -1797,6 +1803,202 @@ async function main() {
   check('Settings auto-save changes when you leave the page', typeof autoBefore === 'boolean' && autoAfter === !autoBefore, `before=${autoBefore} after=${autoAfter}`);
   await evaluate(`(() => { const el = document.getElementById('set-notify'); if (!el) return false; el.checked = ${autoBefore}; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
   await sleep(900);
+
+  // 14g-3. v0.15.0: replay mirror, notes, organizer, search, tracking health, insights, storage, guard, top plays, migration bundle.
+  const mirrorRoot = join(dataDir, 'Fortnite Replays Nexus');
+  const mirrorState = await evaluate(`(async () => {
+    const inv = window.__nexusInvoke;
+    const before = await inv('mirror:status');
+    const cfg = await inv('mirror:configure', { folder: ${JSON.stringify(mirrorRoot)}, includeClips: true, autoSync: true });
+    const synced = await inv('mirror:sync');
+    const verified = await inv('mirror:verify');
+    const restore = await inv('mirror:testRestore');
+    const list = await inv('mirror:list');
+    return { before, cfg, synced, verified, restore, list };
+  })()`);
+  const mirrorDisk = (() => {
+    const groups = mirrorState.list?.sessions || [];
+    const first = groups[0]?.replays?.[0];
+    return {
+      folderExists: existsSync(mirrorRoot),
+      sessionFolders: groups.filter((g) => g.folderPath && existsSync(g.folderPath)).length,
+      copyExists: !!first && existsSync(first.path),
+      sameBytes: !!first && existsSync(first.path) && existsSync(first.sourcePath) && readFileSync(first.path, 'utf8') === readFileSync(first.sourcePath, 'utf8'),
+      clipsFolder: existsSync(join(mirrorRoot, '_Clips'))
+    };
+  })();
+  check('Replay mirror copies replays into per-session folders and clips, verifies and tests restore',
+    String(mirrorState.before?.defaultFolder || '').replace(/\\/g, '/').endsWith('Fortnite Replays Nexus') &&
+    mirrorState.cfg?.folder === mirrorRoot && mirrorState.synced?.ok && mirrorState.synced?.totalReplays >= 1 &&
+    mirrorState.synced?.totalClips >= 1 && mirrorState.verified?.ok && mirrorState.verified?.checked >= 1 &&
+    mirrorState.restore?.ok && mirrorState.restore?.tested >= 1 && mirrorDisk.folderExists && mirrorDisk.sessionFolders >= 1 &&
+    mirrorDisk.copyExists && mirrorDisk.sameBytes && mirrorDisk.clipsFolder && (mirrorState.list?.clips?.length || 0) >= 1,
+    JSON.stringify({ before: mirrorState.before?.defaultFolder, cfg: mirrorState.cfg?.folder, synced: mirrorState.synced && { ok: mirrorState.synced.ok, replays: mirrorState.synced.totalReplays, clips: mirrorState.synced.totalClips }, verified: mirrorState.verified && { ok: mirrorState.verified.ok, checked: mirrorState.verified.checked }, restore: mirrorState.restore && { ok: mirrorState.restore.ok, tested: mirrorState.restore.tested }, mirrorDisk }));
+
+  await nav('replays');
+  await waitFor(`!!document.getElementById('mirror-sessions-card')`, 6000);
+  const mirrorUi = await evaluate(`({ title: document.querySelector('#view-root')?.innerText || '', folder: document.getElementById('mirror-folder')?.value || '', openBtn: document.querySelectorAll('.mirror-open-replay').length, syncBtn: !!document.getElementById('mirror-sync'), verifyBtn: !!document.getElementById('mirror-verify'), restoreBtn: !!document.getElementById('mirror-test-restore') })`);
+  check('Replay Copies view shows the mirror folder, session copies and Open buttons',
+    mirrorUi.folder === mirrorRoot && mirrorUi.openBtn >= 1 && mirrorUi.syncBtn && mirrorUi.verifyBtn && mirrorUi.restoreBtn && /Fortnite Replays Nexus/.test(mirrorUi.title),
+    JSON.stringify({ folder: mirrorUi.folder, openBtn: mirrorUi.openBtn, syncBtn: mirrorUi.syncBtn }));
+
+  await nav('sessions');
+  await waitFor(`!!document.querySelector('.ses-pick[data-id="smoke-sess-val"]')`, 6000);
+  await click('.ses-pick[data-id="smoke-sess-val"]');
+  await waitFor(`!!document.getElementById('ses-add-note-btn')`, 6000);
+  await click('#ses-add-note-btn');
+  await waitFor(`!!document.getElementById('note-text')`, 3000);
+  await evaluate(`(() => { const el = document.getElementById('note-text'); el.value = 'Smoke note: clutch round'; el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  await click('#note-save');
+  const noteVisible = await waitFor(`[...document.querySelectorAll('.ses-note-row')].some((r) => r.innerText.includes('Smoke note: clutch round'))`, 6000);
+  const notesApi = await evaluate(`window.__nexusInvoke('notes:list', { sessionId: 'smoke-sess-val' })`);
+  const note = (notesApi?.notes || []).find((n) => (n.text || '').includes('Smoke note: clutch round'));
+  check('Session notes save with a time offset and show in the session timeline',
+    noteVisible && !!note && typeof note.offsetSeconds === 'number' && note.offsetSeconds >= 0,
+    JSON.stringify({ noteVisible, note: note && { offset: note.offsetSeconds, near: note.nearestMatchLabel || note.nearestClipLabel || '' } }));
+
+  const organizerUi = await evaluate(`({ merge: !!document.getElementById('ses-merge-btn'), move: !!document.getElementById('ses-move-btn'), split: !!document.getElementById('ses-split-btn'), trackedCb: document.querySelectorAll('.ses-tracked-cb').length, archiveCb: document.querySelectorAll('.ses-archive-cb').length })`);
+  const splitState = await evaluate(`(async () => {
+    const inv = window.__nexusInvoke;
+    const r = await inv('sessions:split', { sessionId: 'smoke-sess-fn2', newName: 'Smoke Split Session', matchIds: ['smoke-arch-fn-2'] });
+    const split = await inv('sessions:get', { id: r.newSessionId });
+    const undo = await inv('sessions:undoOrganize', { undoId: r.undoId });
+    const after = await inv('sessions:get', { id: 'smoke-sess-fn2' });
+    return { ok: r.ok, splitHas: (split.matches || []).some((m) => m.id === 'smoke-arch-fn-2'), undoOk: undo.ok, afterHas: (after.matches || []).some((m) => m.id === 'smoke-arch-fn-2') };
+  })()`);
+  await click('.ses-pick[data-id="smoke-sess-fn2"]');
+  const replayBtnShown = await waitFor(`!!document.querySelector('.ses-open-replay:not([disabled])')`, 5000);
+  check('Session organizer UI, split with Undo and Open replay button work',
+    organizerUi.merge && organizerUi.move && organizerUi.split && (organizerUi.trackedCb + organizerUi.archiveCb) >= 1 &&
+    splitState.ok && splitState.splitHas && splitState.undoOk && splitState.afterHas && replayBtnShown,
+    JSON.stringify({ organizerUi, splitState, replayBtnShown }));
+
+  await nav('search');
+  await waitFor(`!!document.getElementById('search-input')`, 6000);
+  await evaluate(`(() => { const el = document.getElementById('search-input'); el.value = 'Ascent'; el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  await click('#search-run');
+  const searchUi = await waitFor(`document.querySelectorAll('#search-results .search-result').length >= 1`, 6000);
+  const searchState = await evaluate(`({ rows: document.querySelectorAll('#search-results .search-result').length, groups: [...document.querySelectorAll('#search-results .search-group')].map((g) => g.dataset.group || ''), text: document.getElementById('search-results')?.innerText || '' })`);
+  await click('#search-save-view');
+  await waitFor(`!!document.getElementById('sv-name')`, 3000);
+  await evaluate(`(() => { document.getElementById('sv-name').value = 'Smoke Search View'; return true; })()`);
+  await click('#sv-save');
+  await sleep(700);
+  const viewsSaved = await evaluate(`window.__nexusInvoke('search:savedViews')`);
+  const savedView = (Array.isArray(viewsSaved) ? viewsSaved : []).find((v) => v.name === 'Smoke Search View');
+  let viewDeleteOk = false;
+  if (savedView) {
+    const del = await evaluate(`window.__nexusInvoke('search:deleteView', { id: ${JSON.stringify(savedView.id)} })`);
+    viewDeleteOk = !!del?.ok;
+  }
+  check('Unified search finds results, groups them and saves and deletes a view',
+    searchUi && searchState.rows >= 1 && /Ascent/i.test(searchState.text) && searchState.groups.length >= 1 && !!savedView && viewDeleteOk,
+    JSON.stringify({ rows: searchState.rows, groups: searchState.groups, savedView: savedView?.name || '', viewDeleteOk }));
+
+  await nav('tracker');
+  await waitFor(`!!document.getElementById('tracker-health-card') || !!document.querySelector('.tracker-tab[data-pane="games"]')`, 6000);
+  if (!(await evaluate(`!!document.getElementById('tracker-health-card')`))) {
+    await click('.tracker-tab[data-pane="games"]');
+    await sleep(500);
+  }
+  await waitFor(`!!document.getElementById('tracker-health-card')`, 5000);
+  const healthState = await evaluate(`(async () => { const api = await window.__nexusInvoke('tracking:health'); return { card: !!document.getElementById('tracker-health-card'), overall: document.getElementById('tracker-health-overall')?.textContent?.trim() || '', rows: document.querySelectorAll('#tracker-health-card .health-game-row').length, apiOverall: api.overall || '', apiGames: (api.games || []).length, totals: !!api.totals }; })()`);
+  check('Tracking Health Center shows per-game status, last sync and pending counts',
+    healthState.card && healthState.rows >= 1 && healthState.apiGames >= 1 && healthState.apiOverall.length > 0 && healthState.totals && healthState.overall.length > 0,
+    JSON.stringify(healthState));
+
+  await nav('insights');
+  await waitFor(`!!document.getElementById('ins-period') && document.querySelectorAll('.ins-metric').length >= 1`, 6000);
+  const insWeek = await evaluate(`({ metrics: document.querySelectorAll('.ins-metric').length, title: document.querySelector('.ins-head')?.innerText || '', csvBtn: !!document.getElementById('ins-export-csv'), shareBtn: !!document.getElementById('ins-share') })`);
+  await evaluate(`(() => { const el = document.getElementById('ins-period'); el.value = 'month'; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  await sleep(900);
+  const insMonth = await evaluate(`({ value: document.getElementById('ins-period')?.value || '', head: document.querySelector('.ins-head')?.innerText || '' })`);
+  const csvPath = join(dataDir, 'insights-smoke.csv');
+  const csvRes = await evaluate(`window.__nexusInvoke('insights:exportCsv', { period: 'week', path: ${JSON.stringify(csvPath)} })`);
+  const csvOk = !!csvRes?.ok && existsSync(csvPath) && readFileSync(csvPath, 'utf8').replace(/^\uFEFF/, '').startsWith('Section,Metric,Current,Previous,Delta');
+  await click('#ins-share');
+  const insShareOpen = await waitFor(`!!document.querySelector('#ins-share-preview') && document.getElementById('ins-share-preview').width > 0`, 5000);
+  await click('#ins-share-close');
+  check('Insights report compares week/month, exports CSV and builds a share card',
+    insWeek.metrics >= 6 && insWeek.csvBtn && insWeek.shareBtn && /This week/i.test(insWeek.title) && insMonth.value === 'month' && /This month/i.test(insMonth.head) && csvOk && insShareOpen,
+    JSON.stringify({ metrics: insWeek.metrics, month: insMonth.value, csvOk, insShareOpen }));
+
+  await nav('data');
+  await waitFor(`!!document.getElementById('storage-card') && document.querySelectorAll('.storage-session-row').length >= 1`, 8000);
+  const storageUi = await evaluate(`({ title: document.getElementById('storage-card')?.innerText || '', rows: document.querySelectorAll('.storage-session-row').length, moveBtn: !!document.getElementById('storage-move-btn'), chips: document.querySelectorAll('#storage-card .stat-chip').length })`);
+  const beforeStorage = await evaluate(`(async () => { const d = await window.__nexusInvoke('sessions:get', { id: 'smoke-sess-fn2' }); const m = (d.matches || []).find((x) => x.id === 'smoke-arch-fn-2'); return { folder: d.session?.archivePath || '', file: m?.archivedFilePath || '' }; })()`);
+  const targetMove = join(dataDir, 'MovedReplays');
+  const storageMove = await evaluate(`(async () => {
+    const inv = window.__nexusInvoke;
+    const ov = await inv('storage:overview');
+    const pv = await inv('storage:previewMove', { sessionIds: ['smoke-sess-fn2'] });
+    const mv = await inv('storage:moveSessions', { sessionIds: ['smoke-sess-fn2'], targetFolder: ${JSON.stringify(targetMove)} });
+    const mid = await inv('sessions:get', { id: 'smoke-sess-fn2' });
+    const und = await inv('storage:undoMove', { undoId: mv.undoId });
+    return { ovOk: !!ov && Array.isArray(ov.sessions) && typeof ov.archiveBytes === 'number' && typeof ov.mirrorBytes === 'number', pvOk: !!pv && pv.totalFiles >= 1, mvOk: mv.ok, movedFiles: mv.movedFiles, undoOk: und.ok, midFolder: mid.session?.archivePath || '' };
+  })()`);
+  const afterStorage = await evaluate(`(async () => { const d = await window.__nexusInvoke('sessions:get', { id: 'smoke-sess-fn2' }); const m = (d.matches || []).find((x) => x.id === 'smoke-arch-fn-2'); return { folder: d.session?.archivePath || '', file: m?.archivedFilePath || '' }; })()`);
+  const storageDiskOk = existsSync(beforeStorage.file) && afterStorage.file === beforeStorage.file && afterStorage.folder === beforeStorage.folder && storageMove.midFolder !== beforeStorage.folder;
+  check('Storage planner shows sizes, previews moves, moves session files and Undo restores them',
+    storageUi.moveBtn && storageUi.rows >= 1 && /Archive/i.test(storageUi.title) && /Mirror/i.test(storageUi.title) && storageUi.chips >= 4 &&
+    storageMove.ovOk && storageMove.pvOk && storageMove.mvOk && storageMove.movedFiles >= 1 && storageMove.undoOk && storageDiskOk,
+    JSON.stringify({ rows: storageUi.rows, chips: storageUi.chips, storageMove, storageDiskOk }));
+
+  const guard = await evaluate(`window.__nexusInvoke('archive:guardCheck')`);
+  check('Archive guard returns a quiet background status without repeating alerts',
+    !!guard && guard.enabled === true && typeof guard.shouldAlert === 'boolean' && typeof guard.summary === 'string' && guard.summary.length > 0 && guard.totalMissingFiles >= 0,
+    JSON.stringify({ enabled: guard?.enabled, shouldAlert: guard?.shouldAlert, total: guard?.totalIssues, summary: guard?.summary }));
+
+  const tpApi = await evaluate(`(async () => {
+    const inv = window.__nexusInvoke;
+    const scopes = await inv('topPlays:scopes');
+    const s = (scopes.sessions || []).find((x) => x.clipCount >= 1);
+    const plays = s ? await inv('topPlays:get', { scope: 'session', id: s.id }) : null;
+    return { scopeCount: (scopes.sessions || []).length, clipCount: s?.clipCount || 0, plays: plays?.plays || [], title: plays?.title || '' };
+  })()`);
+  await nav('clips');
+  await waitFor(`!!document.getElementById('clips-top-plays')`, 6000);
+  await click('#clips-top-plays');
+  await waitFor(`!!document.getElementById('tp-modal')`, 5000);
+  await sleep(500);
+  const tpUi = await evaluate(`(async () => {
+    const sel = document.getElementById('tp-scope-id');
+    const opt = [...(sel?.options || [])].find((o) => o.value);
+    if (opt) { sel.value = opt.value; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+    document.getElementById('tp-load')?.click();
+    await new Promise((r) => setTimeout(r, 800));
+    const listText = document.getElementById('tp-list')?.innerText || '';
+    const shareBtn = document.getElementById('tp-share');
+    return { hasOption: !!opt, text: listText, playButtons: document.querySelectorAll('#tp-list .tp-play').length, shareEnabled: !!shareBtn && !shareBtn.disabled };
+  })()`);
+  let tpShareOpen = false;
+  if (tpUi.shareEnabled) {
+    await click('#tp-share');
+    tpShareOpen = await waitFor(`!!document.querySelector('#tp-share-preview') && document.getElementById('tp-share-preview').width > 0`, 5000);
+    await click('#tp-share-close');
+  }
+  check('Top Plays ranks linked session clips and opens a share card',
+    tpApi.clipCount >= 1 && tpApi.plays.length >= 1 && tpApi.plays.some((p) => /smoke-clip/i.test(p.fileName || '')) && tpUi.hasOption && tpUi.playButtons >= 1 && /smoke-clip/i.test(tpUi.text) && tpUi.shareEnabled && tpShareOpen,
+    JSON.stringify({ clipCount: tpApi.clipCount, plays: tpApi.plays.length, ui: { hasOption: tpUi.hasOption, plays: tpUi.playButtons, shareEnabled: tpUi.shareEnabled }, tpShareOpen }));
+
+  const bundlePath = join(dataDir, 'smoke-migration.nexusbundle.zip');
+  const mig = await evaluate(`(async () => {
+    const inv = window.__nexusInvoke;
+    const ex = await inv('migration:export', { path: ${JSON.stringify(bundlePath)}, includeReplays: true });
+    const pv = await inv('migration:preview', { path: ${JSON.stringify(bundlePath)} });
+    const bad = await inv('migration:preview', { path: ${JSON.stringify(join(dataDir, 'missing.nexusbundle.zip'))} });
+    return { ex, pv, bad };
+  })()`);
+  await nav('settings');
+  await waitFor(`!!document.getElementById('mig-export') && !!document.getElementById('mig-import')`, 6000);
+  await click('#mig-export');
+  const migModal = await waitFor(`!!document.getElementById('mig-include-replays')`, 6000);
+  const migCopy = await evaluate(`/replay/i.test(document.getElementById('modal-container')?.innerText || '')`);
+  await click('#mig-export-cancel');
+  await sleep(300);
+  check('Migration bundle exports with checksums, previews counts and shows Settings controls',
+    mig.ex?.ok && existsSync(bundlePath) && mig.pv?.valid && mig.pv?.includeReplays && mig.pv?.replayFileCount >= 1 && (mig.pv?.counts?.sessions || 0) >= 4 && mig.bad?.valid === false && migModal && migCopy,
+    JSON.stringify({ exOk: mig.ex?.ok, bytes: mig.ex?.bytes || 0, replayFiles: mig.pv?.replayFileCount || 0, counts: mig.pv?.counts, badValid: mig.bad?.valid, migModal }));
 
   // 14h. Your Games categories: two played games share the width 50/50, one game takes 100%.
   {

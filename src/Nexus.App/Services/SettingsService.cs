@@ -48,6 +48,10 @@ public sealed class SettingsService
             ArchiveFolder = defaultArchive,
             BackupFolder = string.Empty,
             AutoImportReplays = false,
+            ReplayMirrorFolder = string.Empty,
+            ReplayMirrorClips = true,
+            ReplayMirrorAutoSync = true,
+            ArchiveGuardEnabled = true,
             ClipFolders = new List<string>(),
             ClipsEnabled = true,
             ClipAutoLink = true,
@@ -74,6 +78,7 @@ public sealed class SettingsService
             loaded.ClipFolders ??= new List<string>();
             loaded.SkippedUpdateVersion ??= string.Empty;
             loaded.BackupFolder ??= string.Empty;
+            loaded.ReplayMirrorFolder ??= string.Empty;
             // Clips are always available; a folder must still be chosen before anything is scanned.
             loaded.ClipsEnabled = true;
             if (string.IsNullOrWhiteSpace(loaded.ArchiveFolder))
@@ -97,6 +102,7 @@ public sealed class SettingsService
             .ToList();
         settings.ClipAutoMatchWindowMinutes = Math.Clamp(settings.ClipAutoMatchWindowMinutes, 1, 180);
         settings.BackupFolder = (settings.BackupFolder ?? string.Empty).Trim();
+        settings.ReplayMirrorFolder = (settings.ReplayMirrorFolder ?? string.Empty).Trim();
 
         // Clips are always on. Without a valid folder the clip library stays empty.
         settings.ClipsEnabled = true;

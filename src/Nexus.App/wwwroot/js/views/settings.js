@@ -1,6 +1,6 @@
 import { invoke } from '../bridge.js';
 import { icon } from '../icons.js';
-import { esc, toast, openModal } from '../ui.js';
+import { esc, toast, openModal, fmtBytes } from '../ui.js';
 import { shrinkImage } from '../share.js';
 import { showUpdateModal } from '../update.js';
 
@@ -94,6 +94,7 @@ export async function renderSettings(root, ctx) {
     s.trackAllGamesWhenEnabled = root.querySelector('#set-track-all')?.checked ?? false;
     s.backupFolder = root.querySelector('#set-backup-folder')?.value.trim() ?? s.backupFolder ?? '';
     s.autoImportReplays = root.querySelector('#set-auto-import')?.checked ?? false;
+    s.archiveGuardEnabled = root.querySelector('#set-archive-guard')?.checked ?? true;
     s.clipAutoLink = root.querySelector('#set-clip-autolink')?.checked ?? true;
   };
 
@@ -220,6 +221,7 @@ export async function renderSettings(root, ctx) {
                 </div>
               </div>
               ${toggleRow({ id: 'set-auto-import', title: 'Import new replays automatically', desc: 'Checks the replay folder every 20 seconds. New finished .replay files are copied read-only into a new imported session. Originals stay untouched.', checked: Boolean(s.autoImportReplays) })}
+              ${toggleRow({ id: 'set-archive-guard', title: 'Background archive guard', desc: 'Checks archived replay files every few minutes and warns when files are moved or missing. You can relink the file or open Archive Health.', checked: s.archiveGuardEnabled !== false })}
               <div class="set-note">${icon('shield', 13)}<span>Watches .replay files (Unreal Engine games, for example Fortnite) while a session is open and copies finished replays to the archive folder. Originals stay untouched.</span></div>
             </section>
 
@@ -283,6 +285,17 @@ export async function renderSettings(root, ctx) {
               </div>
             </section>
 
+            <section class="card set-card" id="migration-card">
+              <div class="set-card-head">
+                <div class="set-card-title">${icon('external', 15)}<span>Move to a New PC</span></div>
+              </div>
+              <div class="set-note">${icon('shield', 13)}<span>Export one bundle with your database, settings, themes, profile, archive manifest and checksums. Replay files are optional. Import it on another PC with a preview.</span></div>
+              <div class="row-wrap">
+                <button class="btn btn-sm btn-primary" id="mig-export" type="button">${icon('download', 14)}<span>Export Bundle…</span></button>
+                <button class="btn btn-sm" id="mig-import" type="button">${icon('upload', 14)}<span>Import Bundle…</span></button>
+              </div>
+            </section>
+
             <section class="card set-card">
               <div class="set-card-head">
                 <div class="set-card-title">${icon('sparkles', 15)}<span>Help &amp; Updates</span></div>
@@ -293,7 +306,7 @@ export async function renderSettings(root, ctx) {
               </div>
               <div class="set-update-row">
                 <div>
-                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.14.0')}</div>
+                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.15.0')}</div>
                   <div class="set-hint">NEXUS checks for updates on every start. Updates install by themselves and restart NEXUS.</div>
                 </div>
                 <button class="btn btn-sm" id="btn-check-updates" type="button">${icon('refresh', 14)}<span>Check for Updates</span></button>
@@ -405,6 +418,93 @@ export async function renderSettings(root, ctx) {
     root.querySelector('#btn-theme-quick').addEventListener('click', () => ctx.toggleLightTheme());
     root.querySelector('#btn-tour').addEventListener('click', () => ctx.startTour());
     root.querySelector('#btn-shortcuts').addEventListener('click', () => ctx.openShortcuts());
+
+    // ---- Migration bundle: move NEXUS to another PC ----
+    root.querySelector('#mig-export')?.addEventListener('click', () => {
+      openModal({
+        title: 'Export Migration Bundle',
+        bodyHtml: `
+          <div class="notice-bar">${icon('shield', 16)}<span>The bundle contains a copy of your database (sessions, matches, tracked stats, clips index, tournaments, profile, settings and themes) plus a manifest with SHA-256 checksums and your archive list.</span></div>
+          <label class="row-between" style="padding:10px 0;gap:12px">
+            <span><strong style="font-size:12.5px">Include replay files</strong><br><span class="set-hint">Adds the archived .replay files from this PC. The bundle can be large.</span></span>
+            <span class="switch"><input type="checkbox" id="mig-include-replays" /><span class="switch-track"></span></span>
+          </label>`,
+        footerHtml: `<button class="btn btn-ghost" id="mig-export-cancel" type="button">Cancel</button><button class="btn btn-primary" id="mig-export-confirm" type="button">${icon('download', 14)}<span>Save Bundle…</span></button>`,
+        onMount: (el, close) => {
+          el.querySelector('#mig-export-cancel').addEventListener('click', close);
+          el.querySelector('#mig-export-confirm').addEventListener('click', async () => {
+            const btn = el.querySelector('#mig-export-confirm');
+            if (btn.disabled) return;
+            btn.disabled = true;
+            try {
+              const r = await invoke('migration:export', { includeReplays: el.querySelector('#mig-include-replays').checked });
+              if (!r || r.cancelled) { btn.disabled = false; return; }
+              if (!r.ok) throw new Error(r.message || 'Export failed.');
+              close();
+              toast(`${r.message || 'Migration bundle saved.'} ${fmtBytes(r.bytes || 0)} · ${r.path}`, 'ok');
+            } catch (err) {
+              toast(err.message || 'Could not export the migration bundle.', 'error');
+              btn.disabled = false;
+            }
+          });
+        }
+      });
+    });
+
+    root.querySelector('#mig-import')?.addEventListener('click', async () => {
+      try {
+        const path = await invoke('dialog:pickFile', {
+          title: 'Choose NEXUS migration bundle',
+          filter: 'NEXUS bundle (*.nexusbundle.zip)|*.nexusbundle.zip'
+        });
+        if (!path) return;
+        const preview = await invoke('migration:preview', { path });
+        if (!preview?.valid) { toast(preview?.message || 'This migration bundle is not valid.', 'error'); return; }
+        const counts = preview.counts || {};
+        const hasReplays = (preview.replayFileCount || 0) > 0 && preview.includeReplays;
+        openModal({
+          title: 'Import Migration Bundle?',
+          bodyHtml: `
+            <div class="notice-bar warn">${icon('shield', 16)}<span>This replaces your current NEXUS data with the data in the bundle. Your current database is saved first as a safety backup. Settings, profile and themes come from the bundle.</span></div>
+            <div class="row-wrap" style="margin:10px 0">
+              <span class="stat-chip">Sessions <strong>${counts.sessions ?? 0}</strong></span>
+              <span class="stat-chip">Matches <strong>${counts.matches ?? 0}</strong></span>
+              <span class="stat-chip">Tracked <strong>${counts.trackedMatches ?? 0}</strong></span>
+              <span class="stat-chip">Tournaments <strong>${counts.tournaments ?? 0}</strong></span>
+              <span class="stat-chip">Clips <strong>${counts.clips ?? 0}</strong></span>
+            </div>
+            <div class="data-row-sub" style="margin-bottom:8px">${preview.profileName ? `Profile: ${esc(preview.profileName)} · ` : ''}Bundle from NEXUS v${esc(preview.appVersion || '?')} · ${fmtBytes(preview.sizeBytes || 0)} · Replays: ${preview.replayFileCount || 0} file(s), ${fmtBytes(preview.replayBytes || 0)}</div>
+            <label class="row-between" style="padding:8px 0;gap:12px">
+              <span><strong style="font-size:12.5px">Restore replay files from the bundle</strong><br><span class="set-hint">${hasReplays ? 'Extracts replay copies into this PC\'s archive folder and links them to their matches.' : 'This bundle has no replay files included. Match paths stay as recorded in the database.'}</span></span>
+              <span class="switch"><input type="checkbox" id="mig-import-replays" ${hasReplays ? 'checked' : ''} ${hasReplays ? '' : 'disabled'} /><span class="switch-track"></span></span>
+            </label>`,
+          footerHtml: `<button class="btn btn-ghost" id="mig-import-cancel" type="button">Cancel</button><button class="btn btn-danger" id="mig-import-confirm" type="button">${icon('upload', 14)}<span>Import Bundle</span></button>`,
+          onMount: (el, close) => {
+            el.querySelector('#mig-import-cancel').addEventListener('click', close);
+            el.querySelector('#mig-import-confirm').addEventListener('click', async () => {
+              const btn = el.querySelector('#mig-import-confirm');
+              if (btn.disabled) return;
+              btn.disabled = true;
+              try {
+                const cb = el.querySelector('#mig-import-replays');
+                const r = await invoke('migration:import', { path, includeReplays: Boolean(cb && cb.checked && !cb.disabled) });
+                if (!r?.ok) throw new Error(r?.message || 'Import failed.');
+                close();
+                toast(r.message || 'Migration bundle imported.', 'ok');
+                try { await ctx.reloadCustomization?.(); } catch { }
+                try { await ctx.refreshShellStatus?.(); } catch { }
+                if (Array.isArray(r.warnings) && r.warnings.length) toast(r.warnings[0], 'warn');
+              } catch (err) {
+                toast(err.message || 'Could not import the migration bundle.', 'error');
+                btn.disabled = false;
+              }
+            });
+          }
+        });
+      } catch (err) {
+        toast(err.message || 'Could not open the migration bundle.', 'error');
+      }
+    });
     root.querySelector('#btn-rollback')?.addEventListener('click', () => {
       const nextVersion = cfg.rollback?.previousVersion ? `v${cfg.rollback.previousVersion}` : 'the previous version';
       openModal({

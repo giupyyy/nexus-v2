@@ -9,6 +9,15 @@ const GAME_NAMES = {
   dota2: 'Dota 2', pubg: 'PUBG: Battlegrounds', rocketleague: 'Rocket League', general: 'Any game'
 };
 const gameLabel = (id) => GAME_NAMES[id] || (id ? String(id) : 'Game');
+const fmtOffset = (sec) => {
+  const total = Math.max(0, Math.round(Number(sec) || 0));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const mm = String(m).padStart(2, '0');
+  const ss = String(s).padStart(2, '0');
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+};
 
 export async function showSessionRecap(sessionId, ctx) {
   if (!sessionId) return;
@@ -24,6 +33,11 @@ export async function showSessionRecap(sessionId, ctx) {
   const t = recap.totals || {};
   const replays = Array.isArray(recap.replays) ? recap.replays : [];
   const best = recap.bestMatch;
+  let notes = [];
+  try {
+    const notesRes = await invoke('notes:list', { sessionId });
+    notes = Array.isArray(notesRes?.notes) ? notesRes.notes : [];
+  } catch { }
 
   openModal({
     title: 'Session Recap',
@@ -54,6 +68,22 @@ export async function showSessionRecap(sessionId, ctx) {
             <span><strong>Best match:</strong> ${esc(best.title)} · ${esc(best.result)} · ${esc(best.line)}</span>
           </div>` : ''}
         <div>
+          <div class="card-title" style="margin-bottom:6px">${icon('info', 14)}<span>Session notes (${notes.length})</span></div>
+          ${notes.length === 0
+            ? `<div class="mini-empty">${icon('info', 15)}<span>No notes were added during this session.</span></div>`
+            : `<div class="data-list" style="max-height:170px;overflow:auto" id="recap-notes">
+                ${notes.map((n) => `
+                  <div class="data-row" style="padding:8px 10px">
+                    <div class="data-row-main">
+                      <div class="data-row-title" style="font-size:12px">
+                        <span class="mono" style="color:var(--accent-cyan);margin-right:8px">+${esc(fmtOffset(n.offsetSeconds))}</span>${esc(n.text || '')}
+                      </div>
+                      ${(n.nearestMatchLabel || n.nearestClipLabel) ? `<div class="card-sub" style="font-size:11px">Near ${esc(n.nearestMatchLabel || n.nearestClipLabel)}</div>` : ''}
+                    </div>
+                  </div>`).join('')}
+              </div>`}
+        </div>
+        <div>
           <div class="card-title" style="margin-bottom:6px">${icon('folder', 14)}<span>Replay files (${replays.length})</span></div>
           ${replays.length === 0
             ? `<div class="mini-empty">${icon('info', 15)}<span>No archived replay files in this session.</span></div>`
@@ -64,6 +94,7 @@ export async function showSessionRecap(sessionId, ctx) {
                       <div class="data-row-title" style="font-size:12px">${esc(r.label)} ${r.exists ? '' : '<span class="badge badge-warn">Missing file</span>'}</div>
                       <div class="mono" style="font-size:11px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(r.fileName || '')}">${esc(r.fileName || '')}</div>
                     </div>
+                    ${r.exists ? `<button class="btn btn-sm recap-open-replay" type="button" data-path="${esc(r.path || '')}" title="Open this replay in its Windows app">${icon('play', 13)}<span>Open</span></button>` : ''}
                   </div>`).join('')}
               </div>`}
         </div>
@@ -77,6 +108,14 @@ export async function showSessionRecap(sessionId, ctx) {
     `,
     onMount: (el, close) => {
       el.querySelector('#recap-close').addEventListener('click', close);
+      el.querySelectorAll('.recap-open-replay').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const path = btn.dataset.path || '';
+          if (!path) return;
+          try { await invoke('replays:open', { path }); }
+          catch (err) { toast(err.message || 'Could not open the replay file.', 'warn'); }
+        });
+      });
       el.querySelector('#recap-open-folder')?.addEventListener('click', async () => {
         try {
           await invoke('sessions:openArchive', { id: s.id });

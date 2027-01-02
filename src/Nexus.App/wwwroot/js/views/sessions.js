@@ -2,6 +2,7 @@ import { invoke, on } from '../bridge.js';
 import { icon } from '../icons.js';
 import { esc, fmtBytes, fmtDuration, fmtDateTime, fmtElapsed, emptyState, openModal, toast } from '../ui.js';
 import { openSessionShareModal } from '../share.js';
+import { openAddNoteModal } from '../session-notes.js';
 
 const GAME_ORDER = ['fortnite', 'valorant', 'cs2', 'lol', 'dota2', 'pubg', 'rocketleague', 'general'];
 const GAME_META = {
@@ -17,6 +18,38 @@ const GAME_META = {
 const gameIdOf = (s) => String(s?.game || 'general').toLowerCase();
 const gameMetaOf = (id) => GAME_META[id] || { name: id ? String(id).replace(/^\w/, (c) => c.toUpperCase()) : 'Other', icon: 'sessions' };
 const baseName = (p) => String(p || '').split(/[\\/]/).pop();
+const offsetLabel = (sec) => {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const m = Math.floor(s / 60);
+  return `${m}m ${String(s % 60).padStart(2, '0')}s`;
+};
+const notesSectionHtml = (notes) => `
+  <div class="ses-section" id="ses-notes-section">
+    <div class="ses-section-head">
+      <div class="card-title">${icon('edit', 14)}<span>Session notes</span></div>
+      <div class="row" style="gap:8px;align-items:center">
+        <span class="badge">${notes.length}</span>
+        <button class="btn btn-sm" id="ses-add-note-btn" type="button">${icon('plus', 13)}<span>Add Note</span></button>
+      </div>
+    </div>
+    ${notes.length === 0
+      ? `<div class="mini-empty ses-notes-empty">${icon('info', 15)}<span>No notes yet. Add a quick note during or after a session to remember key moments.</span></div>`
+      : `<div class="ses-notes-list">
+          ${notes.map((n) => `
+            <div class="ses-note-row" data-note-id="${esc(n.id)}">
+              <div class="ses-note-time" title="Time since the session started">+${esc(offsetLabel(n.offsetSeconds))}</div>
+              <div class="ses-note-main">
+                <div class="ses-note-text">${esc(n.text)}</div>
+                <div class="ses-note-meta">
+                  <span>${esc(fmtDateTime(n.createdAtUtc))}</span>
+                  ${n.nearestMatchLabel ? `<span class="ses-note-link">${icon('matches', 11)} Near ${esc(n.nearestMatchLabel)}</span>` : ''}
+                  ${n.nearestClipLabel ? `<span class="ses-note-link">${icon('clips', 11)} Near ${esc(n.nearestClipLabel)}</span>` : ''}
+                </div>
+              </div>
+              <button class="icon-btn ses-note-del" data-id="${esc(n.id)}" type="button" title="Delete note" aria-label="Delete note">${icon('trash', 13)}</button>
+            </div>`).join('')}
+        </div>`}
+  </div>`;
 
 export async function renderSessions(root, ctx, options = {}) {
   const [sessions, tournaments, dash] = await Promise.all([
@@ -29,8 +62,14 @@ export async function renderSessions(root, ctx, options = {}) {
   const watcher = dash.watcher;
   let selectedId = options.selectedId || active?.id || sessions[0]?.id || null;
   let detail = null;
+  let notes = [];
   if (selectedId) {
-    detail = await invoke('sessions:get', { id: selectedId });
+    const [detailRes, notesRes] = await Promise.all([
+      invoke('sessions:get', { id: selectedId }),
+      invoke('notes:list', { sessionId: selectedId }).catch(() => ({ notes: [] }))
+    ]);
+    detail = detailRes;
+    notes = Array.isArray(notesRes?.notes) ? notesRes.notes : [];
   }
   const archived = detail?.matches || [];
   const tracked = detail?.tracked || [];
@@ -150,6 +189,10 @@ export async function renderSessions(root, ctx, options = {}) {
                   <div class="card-sub">${fmtDateTime(detail.session.startedAtUtc)} · ${esc(detail.session.mode || 'No mode')} ${detail.session.tournamentName ? `· ${esc(detail.session.tournamentName)}` : ''}</div>
                 </div>
                 <div class="ses-detail-actions">
+                  <span class="ses-selected-count" id="ses-selected-count">0 selected</span>
+                  <button class="btn btn-sm" id="ses-merge-btn" type="button" title="Merge this session into another session" ${detail.session.status === 'active' ? 'disabled' : ''}>${icon('arrowRight', 14)}<span>Merge</span></button>
+                  <button class="btn btn-sm" id="ses-move-btn" type="button" title="Move selected matches to another session" ${detail.session.status === 'active' ? 'disabled' : ''}>${icon('folder', 14)}<span>Move Selected</span></button>
+                  <button class="btn btn-sm" id="ses-split-btn" type="button" title="Split selected matches into a new session" ${detail.session.status === 'active' ? 'disabled' : ''}>${icon('sessions', 14)}<span>Split Selected</span></button>
                   <button class="btn btn-sm" id="ses-share-btn" type="button">${icon('share', 14)}<span>Share Image</span></button>
                   <button class="btn btn-sm" id="ses-open-archive" type="button" title="Copy archive folder path">${icon('copy', 14)}<span>Copy Path</span></button>
                   <button class="btn btn-sm" id="ses-edit-btn" type="button">${icon('edit', 14)}<span>Edit</span></button>
@@ -207,7 +250,8 @@ export async function renderSessions(root, ctx, options = {}) {
                             ${[...archived].sort((a, b) => a.gameNumber - b.gameNumber).map((m) => `
                               <tr>
                                 <td>
-                                  <div class="row" style="gap:6px">
+                                  <div class="row" style="gap:6px;align-items:center">
+                                    <input type="checkbox" class="ses-select-cb ses-archive-cb" data-id="${esc(m.id)}" title="Select replay" aria-label="Select ${esc(m.label)}" />
                                     <span style="font-weight:700">${esc(m.label)}</span>
                                     ${m.isEncrypted ? `<span class="badge" title="Encrypted replay internals">${icon('lock', 10)} Enc</span>` : ''}
                                   </div>
@@ -222,6 +266,8 @@ export async function renderSessions(root, ctx, options = {}) {
                                 <td class="mono">${m.damageDealt !== null && m.damageDealt !== undefined ? m.damageDealt : '—'}</td>
                                 <td class="mono" style="color:var(--text-muted)">${fmtBytes(m.fileSizeBytes)}</td>
                                 <td style="text-align:right;white-space:nowrap">
+                                  <button class="icon-btn ses-open-replay" data-path="${esc(m.archivedFilePath)}" title="Open replay in its Windows app" aria-label="Open replay" ${m.archivedFilePath ? '' : 'disabled'}>${icon('play', 14)}</button>
+                                  <button class="icon-btn ses-reveal-replay" data-path="${esc(m.archivedFilePath)}" title="Show replay file in its folder" aria-label="Show replay in folder" ${m.archivedFilePath ? '' : 'disabled'}>${icon('folder', 14)}</button>
                                   <button class="icon-btn ses-edit-match" data-id="${esc(m.id)}" title="Edit stats">${icon('edit', 14)}</button>
                                   <button class="icon-btn ses-reveal-match" data-path="${esc(m.archivedFilePath)}" title="Copy archived copy path">${icon('copy', 14)}</button>
                                 </td>
@@ -263,7 +309,7 @@ export async function renderSessions(root, ctx, options = {}) {
                               const sub = [m.mode && m.map ? m.mode : '', fmtDateTime(m.startedAtUtc)].filter(Boolean).join(' · ');
                               return `
                                 <tr class="ses-tracked-row">
-                                  <td><div class="ses-row-title">${esc(title)}</div><div class="ses-row-sub">${esc(sub)}</div></td>
+                                  <td><div class="ses-row-title ses-row-title-check"><input type="checkbox" class="ses-select-cb ses-tracked-cb" data-id="${esc(m.id)}" title="Select match" aria-label="Select ${esc(title)}" /><span>${esc(title)}</span></div><div class="ses-row-sub">${esc(sub)}</div></td>
                                   <td><span class="${isWin ? 'tr-result win' : isLoss ? 'tr-result loss' : ''}">${esc(resultText)}</span></td>
                                   <td class="mono num">${k !== null && k !== undefined ? esc(k) : '—'}</td>
                                   <td class="mono num">${d !== null && d !== undefined ? esc(d) : '—'}</td>
@@ -278,6 +324,7 @@ export async function renderSessions(root, ctx, options = {}) {
                       </div>
                     </div>` : ''}
                 `}
+              ${notesSectionHtml(notes)}
             `}
         </div>
       </section>
@@ -327,6 +374,211 @@ export async function renderSessions(root, ctx, options = {}) {
   });
 
   if (detail) {
+    const updateSelectedCount = () => {
+      const n = root.querySelectorAll('.ses-select-cb:checked').length;
+      const el = root.querySelector('#ses-selected-count');
+      if (el) el.textContent = `${n} selected`;
+    };
+    root.querySelectorAll('.ses-select-cb').forEach((cb) => cb.addEventListener('change', updateSelectedCount));
+    const selectedItems = () => ({
+      matchIds: [...root.querySelectorAll('.ses-archive-cb:checked')].map((cb) => cb.dataset.id).filter(Boolean),
+      trackedIds: [...root.querySelectorAll('.ses-tracked-cb:checked')].map((cb) => cb.dataset.id).filter(Boolean)
+    });
+    const afterOrganize = async (res, selectedAfter) => {
+      await ctx.refreshShellStatus();
+      ctx.navigate('sessions', selectedAfter ? { selectedId: selectedAfter } : {});
+      toast(res?.message || 'Session updated.', 'ok', res?.undoId ? {
+        label: 'Undo',
+        onClick: async () => {
+          try {
+            const r = await invoke('sessions:undoOrganize', { undoId: res.undoId });
+            toast(r?.message || 'Session changes undone.', 'ok');
+            await ctx.refreshShellStatus();
+            ctx.navigate('sessions', { selectedId: detail.session.id });
+          } catch (err) {
+            toast(err.message || 'Could not undo the session change.', 'error');
+          }
+        }
+      } : null);
+    };
+
+    root.querySelector('#ses-add-note-btn')?.addEventListener('click', () => {
+      openAddNoteModal(detail.session.id, () => ctx.navigate('sessions', { selectedId: detail.session.id }), ctx);
+    });
+    root.querySelectorAll('.ses-note-del').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (btn.disabled) return;
+        btn.disabled = true;
+        try {
+          await invoke('notes:delete', { id: btn.dataset.id });
+          toast('Note removed.', 'ok');
+          await ctx.refreshShellStatus();
+          ctx.navigate('sessions', { selectedId: detail.session.id });
+        } catch (err) {
+          toast(err.message || 'Could not remove the note.', 'error');
+          btn.disabled = false;
+        }
+      });
+    });
+
+    root.querySelectorAll('.ses-open-replay').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (btn.disabled) return;
+        const path = btn.dataset.path || '';
+        if (!path) { toast('This match has no archived replay file.', 'warn'); return; }
+        btn.disabled = true;
+        try {
+          await invoke('replays:open', { path });
+          toast('Replay opened in its Windows app.', 'ok');
+        } catch (err) {
+          toast(err.message || 'Could not open the replay. Choose the default app for .replay files.', 'error');
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+    root.querySelectorAll('.ses-reveal-replay').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (btn.disabled) return;
+        const path = btn.dataset.path || '';
+        if (!path) return;
+        try { await invoke('replays:reveal', { path }); }
+        catch (err) { toast(err.message || 'Could not show the replay file.', 'error'); }
+      });
+    });
+
+    root.querySelector('#ses-merge-btn')?.addEventListener('click', () => {
+      const others = sessions.filter((s) => s.id !== detail.session.id);
+      if (others.length === 0) { toast('Create another session before merging.', 'warn'); return; }
+      openModal({
+        title: 'Merge Session',
+        bodyHtml: `
+          <div class="notice-bar">${icon('info', 16)}<span>All archived replays, tracked matches and notes from <strong>${esc(detail.session.name)}</strong> move into the session you choose. The old session is removed. Replay files on disk stay where they are. You can undo this.</span></div>
+          <div class="field">
+            <label class="field-label" for="org-merge-target">Merge into</label>
+            <select class="select" id="org-merge-target">
+              ${others.map((s) => `<option value="${esc(s.id)}" ${s.status === 'active' ? 'disabled' : ''}>${esc(s.name)} · ${esc(gameMetaOf(gameIdOf(s)).name)}${s.status === 'active' ? ' (active)' : ''}</option>`).join('')}
+            </select>
+          </div>`,
+        footerHtml: `<button class="btn btn-ghost" id="org-cancel" type="button">Cancel</button><button class="btn btn-primary" id="org-confirm" type="button">${icon('check', 14)}<span>Merge Sessions</span></button>`,
+        onMount: (el, close) => {
+          el.querySelector('#org-cancel').addEventListener('click', close);
+          el.querySelector('#org-confirm').addEventListener('click', async () => {
+            const btn = el.querySelector('#org-confirm');
+            if (btn.disabled) return;
+            const targetId = el.querySelector('#org-merge-target')?.value || '';
+            btn.disabled = true;
+            try {
+              const res = await invoke('sessions:merge', { sourceId: detail.session.id, targetId });
+              close();
+              await afterOrganize(res, res?.targetSessionId || targetId);
+            } catch (err) {
+              toast(err.message || 'Could not merge the sessions.', 'error');
+              btn.disabled = false;
+            }
+          });
+        }
+      });
+    });
+
+    const openMoveModal = () => {
+      const sel = selectedItems();
+      const count = sel.matchIds.length + sel.trackedIds.length;
+      if (count === 0) { toast('Tick at least one replay or tracked match first.', 'warn'); return; }
+      const others = sessions.filter((s) => s.id !== detail.session.id);
+      openModal({
+        title: 'Move Selected Matches',
+        bodyHtml: `
+          <div class="notice-bar">${icon('info', 16)}<span>Move ${count} selected match${count === 1 ? '' : 'es'} from <strong>${esc(detail.session.name)}</strong> to another session or a new session. You can undo this.</span></div>
+          <div class="field">
+            <label class="field-label" for="org-target">Destination</label>
+            <select class="select" id="org-target">
+              <option value="" selected>Create a new session…</option>
+              ${others.map((s) => `<option value="${esc(s.id)}" ${s.status === 'active' ? 'disabled' : ''}>${esc(s.name)} · ${esc(gameMetaOf(gameIdOf(s)).name)}${s.status === 'active' ? ' (active)' : ''}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field" id="org-new-name-wrap">
+            <label class="field-label" for="org-new-name">New session name</label>
+            <input class="input" id="org-new-name" maxlength="80" autocomplete="off" spellcheck="false" placeholder="For example: Ranked session part 2" />
+          </div>`,
+        footerHtml: `<button class="btn btn-ghost" id="org-cancel" type="button">Cancel</button><button class="btn btn-primary" id="org-confirm" type="button">${icon('check', 14)}<span>Move Selected</span></button>`,
+        onMount: (el, close) => {
+          const targetSel = el.querySelector('#org-target');
+          const nameWrap = el.querySelector('#org-new-name-wrap');
+          const nameInput = el.querySelector('#org-new-name');
+          const syncName = () => {
+            const creating = !targetSel.value;
+            nameWrap.style.display = creating ? '' : 'none';
+            nameInput.disabled = !creating;
+          };
+          targetSel.addEventListener('change', syncName);
+          syncName();
+          el.querySelector('#org-cancel').addEventListener('click', close);
+          el.querySelector('#org-confirm').addEventListener('click', async () => {
+            const btn = el.querySelector('#org-confirm');
+            if (btn.disabled) return;
+            const targetId = targetSel.value || null;
+            const newSessionName = targetId ? null : (nameInput.value.trim() || null);
+            btn.disabled = true;
+            try {
+              const res = await invoke('sessions:moveItems', {
+                sourceId: detail.session.id,
+                targetId,
+                newSessionName,
+                matchIds: sel.matchIds,
+                trackedIds: sel.trackedIds
+              });
+              close();
+              await afterOrganize(res, res?.targetSessionId || detail.session.id);
+            } catch (err) {
+              toast(err.message || 'Could not move the selected matches.', 'error');
+              btn.disabled = false;
+            }
+          });
+        }
+      });
+    };
+    root.querySelector('#ses-move-btn')?.addEventListener('click', openMoveModal);
+
+    root.querySelector('#ses-split-btn')?.addEventListener('click', () => {
+      const sel = selectedItems();
+      const count = sel.matchIds.length + sel.trackedIds.length;
+      if (count === 0) { toast('Tick at least one replay or tracked match first.', 'warn'); return; }
+      openModal({
+        title: 'Split Selected Matches',
+        bodyHtml: `
+          <div class="notice-bar">${icon('info', 16)}<span>Create a new session from ${count} selected match${count === 1 ? '' : 'es'}. The matches move out of <strong>${esc(detail.session.name)}</strong>. You can undo this.</span></div>
+          <div class="field">
+            <label class="field-label" for="org-split-name">New session name</label>
+            <input class="input" id="org-split-name" maxlength="80" autocomplete="off" spellcheck="false" value="${esc(detail.session.name)} (split)" />
+          </div>`,
+        footerHtml: `<button class="btn btn-ghost" id="org-cancel" type="button">Cancel</button><button class="btn btn-primary" id="org-confirm" type="button">${icon('check', 14)}<span>Split Selected</span></button>`,
+        onMount: (el, close) => {
+          el.querySelector('#org-cancel').addEventListener('click', close);
+          el.querySelector('#org-confirm').addEventListener('click', async () => {
+            const btn = el.querySelector('#org-confirm');
+            if (btn.disabled) return;
+            const newName = el.querySelector('#org-split-name')?.value.trim() || '';
+            if (!newName) { toast('Enter a name for the new session.', 'warn'); return; }
+            btn.disabled = true;
+            try {
+              const res = await invoke('sessions:split', {
+                sessionId: detail.session.id,
+                newName,
+                matchIds: sel.matchIds,
+                trackedIds: sel.trackedIds
+              });
+              close();
+              await afterOrganize(res, res?.newSessionId || detail.session.id);
+            } catch (err) {
+              toast(err.message || 'Could not split the selected matches.', 'error');
+              btn.disabled = false;
+            }
+          });
+        }
+      });
+    });
+
     root.querySelector('#ses-share-btn')?.addEventListener('click', async () => {
       try {
         const profile = await invoke('profile:get');

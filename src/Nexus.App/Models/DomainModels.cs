@@ -10,6 +10,12 @@ public sealed class AppSettings
     public string BackupFolder { get; set; } = string.Empty;
     // Automatically copy new finished replays from the replay folder into NEXUS.
     public bool AutoImportReplays { get; set; }
+    // Separate mirror folder for replay copies. Empty = Documents\Fortnite Replays Nexus.
+    public string ReplayMirrorFolder { get; set; } = string.Empty;
+    public bool ReplayMirrorClips { get; set; } = true;
+    public bool ReplayMirrorAutoSync { get; set; } = true;
+    // Quiet background check that warns when archived replay files disappear.
+    public bool ArchiveGuardEnabled { get; set; } = true;
     public List<string> ClipFolders { get; set; } = new();
     public bool ClipsEnabled { get; set; }
     public bool ClipAutoLink { get; set; } = true;

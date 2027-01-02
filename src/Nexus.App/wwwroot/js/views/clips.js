@@ -2,6 +2,7 @@ import { invoke } from '../bridge.js';
 import { icon } from '../icons.js';
 import { esc, fmtBytes, fmtDateTime, emptyState, openModal, toast } from '../ui.js';
 import { hydrateClipThumbs } from '../clip-thumbs.js';
+import { openTopPlaysModal } from '../top-plays.js';
 
 export async function renderClips(root, ctx, options = {}) {
   let [clips, matches] = await Promise.all([
@@ -39,6 +40,7 @@ export async function renderClips(root, ctx, options = {}) {
           </div>
           <div class="row-wrap">
             ${suggestedCount > 0 ? `<button class="btn btn-sm btn-cyan" id="cl-autolink" type="button">${icon('link', 14)}<span>Auto-Link (${suggestedCount})</span></button>` : ''}
+            <button class="btn btn-sm btn-cyan" id="clips-top-plays" type="button">${icon('star', 14)}<span>Top Plays</span></button>
             <button class="btn btn-sm" id="cl-rescan" type="button">${icon('refresh', 14)}<span>Rescan Folders</span></button>
           </div>
         </div>
@@ -126,6 +128,11 @@ export async function renderClips(root, ctx, options = {}) {
     };
     root.querySelector('#cl-rescan')?.addEventListener('click', doScan);
     root.querySelector('#cl-empty-scan')?.addEventListener('click', doScan);
+    root.querySelector('#clips-top-plays')?.addEventListener('click', () => {
+      openTopPlaysModal({
+        playClip: (c) => openClipPlayerModal(c, matches, async () => { clips = await invoke('clips:list'); render(); })
+      });
+    });
     root.querySelector('#cl-empty-settings')?.addEventListener('click', () => ctx.navigate('settings'));
 
     root.querySelector('#cl-autolink')?.addEventListener('click', async () => {

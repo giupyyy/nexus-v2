@@ -12,7 +12,7 @@ using Nexus.App.Services.Tracking;
 
 namespace Nexus.App.Bridge;
 
-public sealed class NexusBridge : IDisposable
+public sealed partial class NexusBridge : IDisposable
 {
     private readonly Window _window;
     private readonly Action<SystemSnapshot> _onSnapshot;
@@ -227,6 +227,42 @@ public sealed class NexusBridge : IDisposable
                     : throw new InvalidOperationException("Choose a clips folder in Settings first."),
                 "clips:update" => UpdateClip(p),
                 "clips:autoLink" => new { linkedCount = _clips.AutoLinkSuggestedClips() },
+
+                // Session notes, organizer, search, health, insights, storage, migration, top plays
+                "notes:list" => NotesListAction(p),
+                "notes:add" => NoteAddAction(p),
+                "notes:delete" => NoteDeleteAction(p),
+                "sessions:merge" => SessionsMergeAction(p),
+                "sessions:moveItems" => SessionsMoveItemsAction(p),
+                "sessions:split" => SessionsSplitAction(p),
+                "sessions:undoOrganize" => SessionsUndoOrganizeAction(p),
+                "search:query" => SearchQueryAction(p),
+                "search:savedViews" => SearchSavedViewsAction(),
+                "search:saveView" => SearchSaveViewAction(p),
+                "search:deleteView" => SearchDeleteViewAction(p),
+                "tracking:health" => TrackingHealthAction(),
+                "insights:report" => InsightsReportAction(p),
+                "insights:exportCsv" => InsightsExportCsvAction(p),
+                "storage:overview" => StorageOverviewAction(),
+                "storage:previewMove" => StoragePreviewMoveAction(p),
+                "storage:moveSessions" => StorageMoveSessionsAction(p),
+                "storage:undoMove" => StorageUndoMoveAction(p),
+                "migration:export" => MigrationExportAction(p),
+                "migration:preview" => MigrationPreviewAction(p),
+                "migration:import" => MigrationImportAction(p),
+                "topPlays:scopes" => TopPlaysScopesAction(),
+                "topPlays:get" => TopPlaysGetAction(p),
+                "mirror:status" => MirrorStatusAction(),
+                "mirror:list" => MirrorListAction(),
+                "mirror:sync" => MirrorSyncAction(),
+                "mirror:verify" => MirrorVerifyAction(),
+                "mirror:testRestore" => MirrorTestRestoreAction(),
+                "mirror:configure" => MirrorConfigureAction(p),
+                "mirror:openFolder" => MirrorOpenFolderAction(),
+                "mirror:openReplay" => MirrorOpenReplayAction(p),
+                "replays:open" => ReplayOpenAction(p),
+                "replays:reveal" => ReplayRevealAction(p),
+                "archive:guardCheck" => ArchiveGuardCheckAction(),
 
                 // System Monitor
                 "system:history" => _monitor.GetHistory(),
@@ -1081,7 +1117,22 @@ public sealed class NexusBridge : IDisposable
     {
         var stopped = _watcher.StopSession();
         _tracking.OnSessionChanged();
+        if (stopped != null) QueueMirrorSync("session stop");
         return stopped;
+    }
+
+    private void QueueMirrorSync(string reason)
+    {
+        try
+        {
+            if (!_settings.Current.ReplayMirrorAutoSync) return;
+            _ = Task.Run(() =>
+            {
+                try { Mirror.SyncAll(); }
+                catch (Exception ex) { CrashLogger.Log("Replay mirror sync (" + reason + ")", ex); }
+            });
+        }
+        catch { }
     }
 
     private SessionRecord? UpdateSession(JsonObject? p)
@@ -1167,6 +1218,7 @@ public sealed class NexusBridge : IDisposable
     private object RunAutoImport()
     {
         var r = _watcher.AutoImportNewReplays();
+        QueueMirrorSync("auto import");
         return new { imported = r.Imported, sessionId = r.SessionId, sessionName = r.SessionName };
     }
 

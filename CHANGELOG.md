@@ -2,6 +2,29 @@
 
 Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 
+## [0.15.0] - 2027-01-02
+
+### Added
+
+- **Replay Copies.** NEXUS keeps a second copy of archived replays in a separate folder, `Documents\Fortnite Replays Nexus` by default. Each session gets its own folder. Clips can be copied too under `_Clips`. The Replay Copies page shows sync status, copies new files, verifies SHA-256 checksums and runs a safe test restore. Open plays a copied replay with its Windows app (Fortnite for `.replay` files) and you can also show it in Explorer.
+- **Live session notes.** Add timed notes during or after a session from the Sessions page, the top-bar Note button or the `B` shortcut. Notes show their time offset, the nearest match or linked clip, the session page and the session recap.
+- **Unified Search.** One page searches sessions, archived matches, tracked matches, clips, tournaments and notes. Filters cover game, date range, win/loss, favorites and tags. Save views and apply or delete them later.
+- **Background archive guard.** A quiet check every few minutes in the tray and in the app warns when archived replay files or folders move or go missing. Open Archive Health to relink the file. The guard can be turned off in Settings.
+- **Tracking Health Center.** Auto Tracking shows a health card with each game's setup state, last match, pending matches, clear issues and setup or history sync actions.
+- **Session organizer.** Select matches in a session to move them to another session or split them into a new one, or merge a whole session into another. Every organizer action has Undo.
+- **Weekly and monthly insights.** Reports compare the current week (last 7 days) or month (last 30 days) with the previous period: games, wins, win rate, K/D, play time, best session, most improved game and top clips. Export CSV or share a PNG card.
+- **Storage planner.** Data & Repair shows disk use for the replay archive, clips, backups, mirror copies and database, lists session sizes and safely moves selected session replay files to a chosen folder after a preview. Undo moves them back and restores all paths.
+- **Migration bundle for a new PC.** Export one `.nexusbundle.zip` with the database (settings, themes, profile), archive manifest and SHA-256 checksums, plus optional replay files. On the new PC, preview the bundle and import it; a safety backup is created first.
+- **Top Plays.** Pick a session or tournament to rank its linked clips into a playlist. Play clips in the app and share the list as a PNG card.
+
+### Improved
+
+- **Open replays in the app.** Sessions, the session recap and Replay Copies have Open replay buttons that start the copied `.replay` file with its Windows file association.
+- **Session recap.** Shows session notes beside the match summary and adds Open buttons for replay files.
+- **Shortcuts and command palette.** `B` adds a timed note during a session. The palette includes Add Session Note.
+- **Mirror sync.** Automatic sync runs at startup, after a session stops and after automatic replay import. The mirror folder can be changed on the Replay Copies page.
+- **Tests.** 33 new unit tests cover the mirror, notes, organizer, search, tracking health, insights, storage, guard, migration and top plays.
+
 ## [0.14.0] - 2027-01-02
 
 ### Added

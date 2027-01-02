@@ -5,7 +5,7 @@ using Nexus.App.Models;
 
 namespace Nexus.App.Services;
 
-public sealed class DatabaseService
+public sealed partial class DatabaseService
 {
     private readonly string _dbPath;
     private readonly object _lock = new();

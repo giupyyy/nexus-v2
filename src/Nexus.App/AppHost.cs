@@ -24,6 +24,8 @@ public sealed class AppHost : IDisposable
     private readonly CustomizationService _customization;
     private readonly AutoTrackingService _tracking;
     private readonly DataSafetyService _dataSafety;
+    private readonly ReplayMirrorService _mirror;
+    private readonly ArchiveGuardService _archiveGuard;
 
     private System.Threading.CancellationTokenSource? _autoImportCts;
     private WinForms.NotifyIcon? _tray;
@@ -72,6 +74,8 @@ public sealed class AppHost : IDisposable
         _clips = new ClipLibraryService(_db, _settings);
         _customization = new CustomizationService(_db);
         _tracking = new AutoTrackingService(_db, _settings, _watcher);
+        _mirror = new ReplayMirrorService(_db, _settings, _clips);
+        _archiveGuard = new ArchiveGuardService(_db, _settings);
         _tracking.MatchSaved += OnMatchSaved;
         _tracking.StatusChanged += OnTrackingChanged;
     }
@@ -87,11 +91,23 @@ public sealed class AppHost : IDisposable
         _dataSafety.SetBackupDirectory(_settings.Current.BackupFolder);
         _ = Task.Run(() => _dataSafety.EnsureAutoBackup());
 
+        // Replay mirror: refresh the separate Fortnite Replays Nexus copies on startup when auto sync is on.
+        if (_settings.Current.ReplayMirrorAutoSync)
+        {
+            _ = Task.Run(() =>
+            {
+                try { _mirror.SyncAll(); }
+                catch (Exception ex) { CrashLogger.Log("Replay mirror startup sync", ex); }
+            });
+        }
+
         // Background replay import: checks the replay folder every 20 seconds when enabled in Settings.
+        // The same loop also runs the archive guard every 5 minutes and shows a tray warning.
         _autoImportCts = new System.Threading.CancellationTokenSource();
         var autoImportToken = _autoImportCts.Token;
         _ = Task.Run(async () =>
         {
+            var nextGuard = DateTime.UtcNow.AddSeconds(30);
             while (!autoImportToken.IsCancellationRequested)
             {
                 try { await Task.Delay(20000, autoImportToken); } catch (OperationCanceledException) { break; }
@@ -102,6 +118,17 @@ public sealed class AppHost : IDisposable
                         _watcher.AutoImportNewReplays();
                 }
                 catch (Exception ex) { CrashLogger.Log("Auto replay import", ex); }
+                if (DateTime.UtcNow >= nextGuard)
+                {
+                    nextGuard = DateTime.UtcNow.AddMinutes(5);
+                    try
+                    {
+                        var guard = _archiveGuard.Check();
+                        if (guard.ShouldAlert)
+                            RunOnUi(() => ShowBalloon("Archive needs attention", guard.Summary, WinForms.ToolTipIcon.Warning, 8000));
+                    }
+                    catch (Exception ex) { CrashLogger.Log("Archive guard", ex); }
+                }
             }
         });
 

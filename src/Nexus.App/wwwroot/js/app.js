@@ -10,6 +10,9 @@ import { renderCompare } from './views/compare.js';
 import { renderTournaments } from './views/tournaments.js';
 import { renderMatches, openEditMatchModal } from './views/matches.js';
 import { renderClips, openClipPlayerModal } from './views/clips.js';
+import { renderSearch } from './views/search.js';
+import { renderInsights } from './views/insights.js';
+import { renderReplays } from './views/replays.js';
 import { renderMonitor } from './views/monitor.js';
 import { renderCustomization } from './views/customization.js';
 import { renderSettings } from './views/settings.js';
@@ -17,6 +20,7 @@ import { renderData } from './views/data.js';
 import { renderInfo } from './views/info.js';
 import { checkUpdatesOnStartup, showUpdateModal } from './update.js';
 import { showSessionRecap } from './session-recap.js';
+import { openQuickNoteModal } from './session-notes.js';
 
 export const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', subtitle: 'Your overview, live session and system status' },
@@ -26,6 +30,9 @@ export const NAV_ITEMS = [
   { id: 'tournaments', label: 'Tournaments', icon: 'trophy', subtitle: 'Configurable scoring and event tracking' },
   { id: 'matches', label: 'Matches & Stats', icon: 'matches', subtitle: 'Replay archive, manual stats and charts' },
   { id: 'clips', label: 'Clips', icon: 'clips', subtitle: 'Read-only clip library' },
+  { id: 'replays', label: 'Replay Copies', icon: 'folder', subtitle: 'Separate replay mirror with one folder per session' },
+  { id: 'search', label: 'Search', icon: 'search', subtitle: 'Find sessions, matches, tracked matches, clips, tournaments and notes' },
+  { id: 'insights', label: 'Insights', icon: 'trendUp', subtitle: 'Weekly and monthly report compared with the previous period' },
   { id: 'monitor', label: 'System Monitor', icon: 'monitor', subtitle: 'Real-time Windows hardware telemetry' },
   { id: 'customization', label: 'Customization', icon: 'palette', subtitle: 'Themes, colors, layout and widget studio' },
   { id: 'data', label: 'Data & Repair', icon: 'shield', subtitle: 'Backups, import/export, undo delete, repair and crash log' },
@@ -51,6 +58,8 @@ let saveTimer = null;
 let saveSeq = 0;
 let navSeq = 0;
 let lastSessionChrome = null;
+let lastGuardSignature = '';
+const shellNoteCtx = { appState, refreshShellStatus, navigate };
 
 export function isNavVisible() {
   return true;
@@ -193,6 +202,7 @@ export function navigate(route, options = {}) {
       if (onSaved) onSaved();
     }),
     openClipPlayerModal,
+    openQuickNoteModal: () => openQuickNoteModal(ctx),
     startTour: () => startTourWithDone({ force: false }),
     openShortcuts: openShortcutsModal,
     toggleLightTheme
@@ -206,6 +216,9 @@ export function navigate(route, options = {}) {
     tournaments: renderTournaments,
     matches: renderMatches,
     clips: renderClips,
+    replays: renderReplays,
+    search: renderSearch,
+    insights: renderInsights,
     monitor: renderMonitor,
     customization: renderCustomization,
     settings: renderSettings,
@@ -267,6 +280,8 @@ export function buildSidebar() {
       await openStartSessionModal();
     }
   };
+  const noteBtn = document.getElementById('topbar-note-btn');
+  if (noteBtn) noteBtn.onclick = () => openQuickNoteModal(shellNoteCtx);
 }
 
 export async function refreshShellStatus() {
@@ -310,6 +325,8 @@ function updateSessionChrome() {
   const btn = document.getElementById('topbar-session-btn');
   if (!btn) return;
   const active = Boolean(appState.activeSession);
+  const noteBtn = document.getElementById('topbar-note-btn');
+  if (noteBtn) noteBtn.classList.toggle('hidden', !active);
   // Only rewrite the button when its state changes, so keyboard focus is never lost.
   if (btn.dataset.sessionState === String(active)) return;
   btn.dataset.sessionState = String(active);
@@ -539,6 +556,7 @@ function openShortcutsModal() {
     ['Ctrl + K', 'Open the command palette'],
     ['Alt + 1…9', 'Jump to one of the first nine sidebar views'],
     ['N', 'Start or stop a session'],
+    ['B', 'Add a timed note during a session'],
     ['L', 'Toggle light / dark theme'],
     ['/', 'Focus the search box on Matches or Clips'],
     ['?', 'Show this shortcut list'],
@@ -589,6 +607,10 @@ const PALETTE_GAME_NAMES = {
 function openCommandPalette() {
   const actions = [
     ...getVisibleNavItems().map((p) => ({ label: `Go to ${p.label}`, hint: 'Navigate', icon: p.icon, run: () => navigate(p.id) })),
+    {
+      label: 'Add Session Note', hint: 'Session', icon: 'info',
+      run: () => openQuickNoteModal(shellNoteCtx)
+    },
     {
       label: appState.activeSession ? 'Stop Active Session' : 'Start New Session',
       hint: 'Session',
@@ -877,6 +899,21 @@ function initWindowChrome() {
   });
 }
 
+async function runArchiveGuardCheck() {
+  try {
+    const r = await invoke('archive:guardCheck');
+    if (!r?.shouldAlert) return;
+    const sig = (r.newIssues || []).map((i) => `${i.kind}|${i.matchId || ''}|${i.path || ''}`).join('\n');
+    if (sig && sig === lastGuardSignature) return;
+    lastGuardSignature = sig;
+    toast(r.summary || 'Some archived replay files were moved or are missing.', 'warn', {
+      label: 'Open Archive Health',
+      durationMs: 15000,
+      onClick: () => navigate('data')
+    });
+  } catch { }
+}
+
 async function init() {
   let initialSettings = null;
   try {
@@ -939,6 +976,10 @@ async function init() {
       e.preventDefault();
       if (appState.activeSession) stopActiveSessionWithFeedback();
       else openStartSessionModal();
+    } else if (e.key.toLowerCase() === 'b') {
+      e.preventDefault();
+      if (appState.activeSession) openQuickNoteModal(shellNoteCtx);
+      else toast('Start a session first to add a note.', 'warn');
     } else if (e.key === '/') {
       const searchEl = document.querySelector('#view-root #m-search, #view-root #cl-search');
       if (searchEl) {
@@ -988,6 +1029,8 @@ async function init() {
 
   await refreshShellStatus();
   navigate('dashboard');
+  setTimeout(() => { runArchiveGuardCheck(); }, 9000);
+  setInterval(() => { runArchiveGuardCheck(); }, 5 * 60 * 1000);
 
   // First-run tour: forced once until it is finished. Redo it any time from Settings.
   const tourWillStart = Boolean(initialSettings && initialSettings.tourCompleted === false);

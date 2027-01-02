@@ -9,16 +9,19 @@ const ARCHIVE_KIND_LABELS = { missing_file: 'Missing file', missing_folder: 'Mis
 export async function renderData(root, ctx) {
   let data = null;
   let health = null;
+  let storage = null;
   let repairResult = null;
 
   const load = async () => {
     try {
-      const [diag, scan] = await Promise.all([
+      const [diag, scan, store] = await Promise.all([
         invoke('data:diagnostics'),
-        invoke('archive:health').catch(() => null)
+        invoke('archive:health').catch(() => null),
+        invoke('storage:overview').catch(() => null)
       ]);
       data = diag;
       health = scan;
+      storage = store;
     } catch (err) {
       root.innerHTML = `<div class="notice-bar warn">${icon('info', 16)}<span>Could not load data diagnostics: ${esc(err.message)}</span></div>`;
       return;
@@ -161,6 +164,42 @@ export async function renderData(root, ctx) {
           </div>
 
           <div class="col-span-5 stack-16">
+            <!-- Storage usage & cleanup planner -->
+            <section class="card stack-12" id="storage-card">
+              <div class="card-header" style="margin-bottom:4px">
+                <div>
+                  <div class="card-title">${icon('hardDrive', 15)}<span>Storage Usage</span></div>
+                  <div class="card-sub">Shows disk use for replays, clips, backups, the mirror folder and the database. Moving old replays never deletes files.</div>
+                </div>
+                <span class="badge" id="storage-total-badge">${storage ? fmtBytes(storage.totalBytes ?? 0) : '—'}</span>
+              </div>
+              ${!storage ? `<div class="mini-empty">${icon('info', 15)}<span>Storage sizes are not available yet.</span></div>` : `
+                <div class="row-wrap">
+                  <span class="stat-chip">Archive <strong>${fmtBytes(storage.archiveBytes ?? 0)}</strong></span>
+                  <span class="stat-chip">Clips <strong>${fmtBytes(storage.clipsBytes ?? 0)}</strong></span>
+                  <span class="stat-chip">Backups <strong>${fmtBytes(storage.backupsBytes ?? 0)}</strong></span>
+                  <span class="stat-chip">Mirror <strong>${fmtBytes(storage.mirrorBytes ?? 0)}</strong></span>
+                  <span class="stat-chip">Database <strong>${fmtBytes(storage.databaseBytes ?? 0)}</strong></span>
+                </div>
+                <div class="data-row-sub">Replay files: ${storage.replayFileCount ?? 0} · ${fmtBytes(storage.replayBytes ?? 0)}. Mirror folder: <span class="mono">${esc(storage.mirrorPath || '')}</span></div>
+                ${(storage.sessions || []).length === 0
+                  ? `<div class="mini-empty">${icon('folder', 15)}<span>No session replay files yet.</span></div>`
+                  : `<div class="data-list" id="storage-session-list">
+                      ${storage.sessions.map((s) => `
+                        <label class="data-row storage-session-row" style="cursor:pointer">
+                          <input type="checkbox" class="storage-session-cb" data-id="${esc(s.id)}" />
+                          <div class="data-row-main" style="margin-left:8px;min-width:0;flex:1">
+                            <div class="data-row-title">${esc(s.name)} ${s.missingFiles ? '<span class="badge badge-warn">Missing file</span>' : ''}</div>
+                            <div class="data-row-sub">${esc(s.game || 'Any game')} · ${s.fileCount ?? 0} file${(s.fileCount ?? 0) === 1 ? '' : 's'} · ${fmtBytes(s.replayBytes ?? 0)}</div>
+                          </div>
+                        </label>`).join('')}
+                    </div>`}
+              `}
+              <div class="row-wrap">
+                <button class="btn btn-sm" id="storage-move-btn" type="button" ${storage ? '' : 'disabled'}>${icon('folder', 14)}<span>Move Selected…</span></button>
+              </div>
+            </section>
+
             <!-- Archive health -->
             <section class="card stack-12" id="archive-health-card">
               <div class="card-header" style="margin-bottom:4px">
@@ -292,6 +331,90 @@ export async function renderData(root, ctx) {
       try { await invoke('data:openFolder', { which: 'backups' }); } catch (err) { toast(err.message || 'Could not open the backup folder.', 'error'); }
     });
     root.querySelector('#data-backup-settings')?.addEventListener('click', () => ctx.navigate('settings'));
+
+    root.querySelector('#storage-move-btn')?.addEventListener('click', async () => {
+      const ids = Array.from(root.querySelectorAll('.storage-session-cb:checked')).map((cb) => cb.dataset.id).filter(Boolean);
+      if (ids.length === 0) { toast('Select at least one session to move.', 'warn'); return; }
+      let preview = null;
+      try {
+        preview = await invoke('storage:previewMove', { sessionIds: ids });
+      } catch (err) {
+        toast(err.message || 'Could not prepare the move.', 'error');
+        return;
+      }
+      const sessions = preview?.sessions || [];
+      const sampleFiles = sessions.flatMap((s) => s.files || []).slice(0, 8);
+      openModal({
+        title: 'Move old replay files?',
+        size: 'wide',
+        bodyHtml: `
+          <div class="notice-bar">
+            ${icon('folder', 16)}
+            <span>Files are moved to the folder you choose. Sessions and match links update automatically. Nothing is deleted, and you can Undo after the move.</span>
+          </div>
+          <div class="row-wrap" style="margin:10px 0">
+            <span class="stat-chip">Sessions <strong>${sessions.length}</strong></span>
+            <span class="stat-chip">Files <strong>${preview?.totalFiles ?? 0}</strong></span>
+            <span class="stat-chip">Size <strong>${fmtBytes(preview?.totalBytes ?? 0)}</strong></span>
+          </div>
+          ${sessions.length ? `<div class="data-list" style="max-height:190px;overflow:auto" id="st-preview-sessions">
+            ${sessions.map((s) => `
+              <div class="data-row" style="padding:8px 10px">
+                <div class="data-row-main">
+                  <div class="data-row-title" style="font-size:12px">${esc(s.name)}</div>
+                  <div class="data-row-sub">${s.fileCount ?? 0} file${(s.fileCount ?? 0) === 1 ? '' : 's'} · ${fmtBytes(s.totalBytes ?? 0)} → ${esc(s.newArchivePath || '')}</div>
+                </div>
+              </div>`).join('')}
+          </div>` : `<div class="mini-empty">${icon('info', 15)}<span>No replay files were found for these sessions.</span></div>`}
+          ${sampleFiles.length ? `<div class="field-hint" style="margin-top:6px">Files include: ${sampleFiles.map((f) => esc(String(f.oldPath || '').split(/[\\/]/).pop() || '')).join(', ')}${(preview?.totalFiles || 0) > sampleFiles.length ? '…' : ''}</div>` : ''}
+          <div class="field" style="margin-top:12px">
+            <label class="field-label" for="st-target-folder">Destination folder</label>
+            <div class="input-group">
+              <input class="input mono" id="st-target-folder" spellcheck="false" placeholder="Choose a folder for the moved replay files" />
+              <button class="btn btn-sm" id="st-pick-folder" type="button">${icon('folder', 14)}<span>Choose Folder…</span></button>
+            </div>
+            <div class="field-hint" style="margin-top:5px">A subfolder for each session is created inside this folder. The archive keeps working.</div>
+          </div>
+        `,
+        footerHtml: `<button class="btn btn-ghost" id="st-cancel" type="button">Cancel</button><button class="btn btn-primary" id="st-move-confirm" type="button">${icon('folder', 14)}<span>Move Files</span></button>`,
+        onMount: (el, close) => {
+          const targetInput = el.querySelector('#st-target-folder');
+          el.querySelector('#st-cancel').addEventListener('click', close);
+          el.querySelector('#st-pick-folder').addEventListener('click', async () => {
+            try {
+              const picked = await invoke('dialog:pickFolder', { title: 'Select folder for moved replay files' });
+              if (picked) targetInput.value = picked;
+            } catch (err) { toast(err.message || 'Could not open the folder picker.', 'error'); }
+          });
+          el.querySelector('#st-move-confirm').addEventListener('click', async () => {
+            const btn = el.querySelector('#st-move-confirm');
+            if (btn.disabled) return;
+            const targetFolder = targetInput.value.trim();
+            if (!targetFolder) { toast('Choose a destination folder first.', 'warn'); return; }
+            btn.disabled = true;
+            try {
+              const res = await invoke('storage:moveSessions', { sessionIds: ids, targetFolder });
+              close();
+              toast(res?.message || 'Replay files moved.', 'ok', res?.undoId ? {
+                label: 'Undo',
+                onClick: async () => {
+                  try {
+                    const undo = await invoke('storage:undoMove', { undoId: res.undoId });
+                    toast(undo?.message || 'Move undone.', 'ok');
+                  } catch (err) { toast(err.message || 'Could not undo the move.', 'error'); }
+                  await load();
+                }
+              } : null);
+              await ctx.refreshShellStatus?.();
+              await load();
+            } catch (err) {
+              toast(err.message || 'Could not move the selected files.', 'error');
+              btn.disabled = false;
+            }
+          });
+        }
+      });
+    });
     root.querySelector('#data-open-archive')?.addEventListener('click', async () => {
       try { await invoke('data:openFolder', { which: 'archive' }); } catch (err) { toast(err.message || 'Could not open the archive folder.', 'error'); }
     });
