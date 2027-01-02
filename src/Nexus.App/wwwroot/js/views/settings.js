@@ -1,6 +1,6 @@
 import { invoke } from '../bridge.js';
 import { icon } from '../icons.js';
-import { esc, toast } from '../ui.js';
+import { esc, toast, openModal } from '../ui.js';
 import { shrinkImage } from '../share.js';
 import { showUpdateModal } from '../update.js';
 
@@ -92,6 +92,9 @@ export async function renderSettings(root, ctx) {
     s.notifyOnMatchSaved = root.querySelector('#set-notify')?.checked ?? true;
     s.confirmStopSession = root.querySelector('#set-confirm')?.checked ?? true;
     s.trackAllGamesWhenEnabled = root.querySelector('#set-track-all')?.checked ?? false;
+    s.backupFolder = root.querySelector('#set-backup-folder')?.value.trim() ?? s.backupFolder ?? '';
+    s.autoImportReplays = root.querySelector('#set-auto-import')?.checked ?? false;
+    s.clipAutoLink = root.querySelector('#set-clip-autolink')?.checked ?? true;
   };
 
   const persist = async (showToast = true) => {
@@ -216,6 +219,7 @@ export async function renderSettings(root, ctx) {
                   </select>
                 </div>
               </div>
+              ${toggleRow({ id: 'set-auto-import', title: 'Import new replays automatically', desc: 'Checks the replay folder every 20 seconds. New finished .replay files are copied read-only into a new imported session. Originals stay untouched.', checked: Boolean(s.autoImportReplays) })}
               <div class="set-note">${icon('shield', 13)}<span>Watches .replay files (Unreal Engine games, for example Fortnite) while a session is open and copies finished replays to the archive folder. Originals stay untouched.</span></div>
             </section>
 
@@ -225,6 +229,7 @@ export async function renderSettings(root, ctx) {
                 ${clipFolders.length > 0 ? `<span class="badge badge-ok">${clipFolders.length} folder(s)</span>` : ''}
               </div>
               <div class="set-note">${icon('shield', 13)}<span>Read-only clip indexing. Choose a folder to scan your clips; files are never moved or changed.</span></div>
+              ${toggleRow({ id: 'set-clip-autolink', title: 'Link clips to matches automatically', desc: 'When a rescan runs, clips near a match time are linked to that match. You can still change or remove any link on the Clips page.', checked: s.clipAutoLink !== false })}
               <div class="stack-8" id="clip-folders-list">
                 ${clipFolders.length === 0
                   ? `<div class="mini-empty">${icon('folder', 15)}<span>No clips folder chosen.</span></div>`
@@ -262,7 +267,15 @@ export async function renderSettings(root, ctx) {
                 <div class="set-card-title">${icon('hardDrive', 15)}<span>Data &amp; Backups</span></div>
               </div>
               <div class="set-path mono" title="${esc(cfg.databasePath)}">${esc(cfg.databasePath)}</div>
-              <div class="set-note">Automatic backups (7 kept), import/export, undo delete and repair.</div>
+              <div class="set-note">One automatic backup per day (newest 7 kept) and a safety backup before every update or restore. Backups include sessions, matches, profile, settings and archive records.</div>
+              <div class="set-field-row">
+                <label class="set-field-label" for="set-backup-folder">Backup folder (empty = default)</label>
+                <div class="input-group">
+                  <input class="input mono" id="set-backup-folder" value="${esc(s.backupFolder || '')}" placeholder="${esc(cfg.defaultBackupDirectory || '')}" spellcheck="false" />
+                  <button class="btn btn-sm" id="pick-backup-folder" type="button">Browse</button>
+                </div>
+                <div class="set-hint">Current: ${esc(cfg.backupDirectory || '')}</div>
+              </div>
               <div class="row-wrap">
                 <button class="btn btn-sm" id="btn-backup" type="button">${icon('download', 14)}<span>Backup Database</span></button>
                 <button class="btn btn-sm" id="btn-copy-data" type="button">${icon('copy', 14)}<span>Copy Path</span></button>
@@ -280,11 +293,19 @@ export async function renderSettings(root, ctx) {
               </div>
               <div class="set-update-row">
                 <div>
-                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.13.0')}</div>
+                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.14.0')}</div>
                   <div class="set-hint">NEXUS checks for updates on every start. Updates install by themselves and restart NEXUS.</div>
                 </div>
                 <button class="btn btn-sm" id="btn-check-updates" type="button">${icon('refresh', 14)}<span>Check for Updates</span></button>
               </div>
+              ${cfg.rollback?.available ? `
+                <div class="set-update-row" id="set-rollback-row">
+                  <div>
+                    <div style="font-weight:600;font-size:12.5px">Previous version saved${cfg.rollback.previousVersion ? ` (v${esc(cfg.rollback.previousVersion)})` : ''}</div>
+                    <div class="set-hint">NEXUS keeps the app files from before your last update. You can go back to that version. Your data stays untouched.</div>
+                  </div>
+                  <button class="btn btn-sm" id="btn-rollback" type="button">${icon('rotate', 14)}<span>Go Back</span></button>
+                </div>` : ''}
               <div id="set-update-result" class="set-update-result"></div>
             </section>
           </div>
@@ -292,7 +313,7 @@ export async function renderSettings(root, ctx) {
       </div>
     `;
 
-    root.querySelectorAll('#set-demos, #set-archive, #set-mode, #set-window, #set-track-all, #set-confirm, #set-tray, #set-close-prompt, #set-close-tray, #set-startup, #set-notify').forEach((el) => {
+    root.querySelectorAll('#set-demos, #set-archive, #set-backup-folder, #set-mode, #set-window, #set-track-all, #set-confirm, #set-tray, #set-close-prompt, #set-close-tray, #set-startup, #set-notify, #set-auto-import, #set-clip-autolink').forEach((el) => {
       el.addEventListener('input', markDirty);
       el.addEventListener('change', markDirty);
     });
@@ -342,6 +363,10 @@ export async function renderSettings(root, ctx) {
       const p = await invoke('dialog:pickFolder', { title: 'Select NEXUS archive destination folder' });
       if (p) { root.querySelector('#set-archive').value = p; markDirty(); }
     });
+    root.querySelector('#pick-backup-folder').addEventListener('click', async () => {
+      const p = await invoke('dialog:pickFolder', { title: 'Select NEXUS backup folder' });
+      if (p) { root.querySelector('#set-backup-folder').value = p; markDirty(); }
+    });
     root.querySelector('#add-clip-folder').addEventListener('click', async () => {
       const p = await invoke('dialog:pickFolder', { title: 'Choose a folder containing your clips' });
       if (p && !clipFolders.includes(p)) {
@@ -380,6 +405,31 @@ export async function renderSettings(root, ctx) {
     root.querySelector('#btn-theme-quick').addEventListener('click', () => ctx.toggleLightTheme());
     root.querySelector('#btn-tour').addEventListener('click', () => ctx.startTour());
     root.querySelector('#btn-shortcuts').addEventListener('click', () => ctx.openShortcuts());
+    root.querySelector('#btn-rollback')?.addEventListener('click', () => {
+      const nextVersion = cfg.rollback?.previousVersion ? `v${cfg.rollback.previousVersion}` : 'the previous version';
+      openModal({
+        title: 'Go back to the previous version?',
+        bodyHtml: `<div class="notice-bar warn">${icon('rotate', 16)}<span>NEXUS will close, replace its app files with ${esc(nextVersion)} and start again. Your data, settings and replays stay untouched.</span></div>`,
+        footerHtml: `<button class="btn btn-ghost" id="rb-cancel" type="button">Cancel</button><button class="btn btn-primary" id="rb-confirm" type="button">${icon('rotate', 14)}<span>Go Back</span></button>`,
+        onMount: (el, close) => {
+          el.querySelector('#rb-cancel').addEventListener('click', close);
+          el.querySelector('#rb-confirm').addEventListener('click', async () => {
+            const btn = el.querySelector('#rb-confirm');
+            if (btn.disabled) return;
+            btn.disabled = true;
+            try {
+              const r = await invoke('update:rollback');
+              if (!r?.ok) throw new Error(r?.message || 'Could not start the rollback.');
+              close();
+              toast(r.message || 'NEXUS will go back to the previous version.', 'ok');
+            } catch (err) {
+              toast(err.message || 'Could not start the rollback.', 'error');
+              el.querySelector('#rb-cancel').click();
+            }
+          });
+        }
+      });
+    });
     root.querySelector('#btn-check-updates').addEventListener('click', async () => {
       const resultEl = root.querySelector('#set-update-result');
       const btn = root.querySelector('#btn-check-updates');

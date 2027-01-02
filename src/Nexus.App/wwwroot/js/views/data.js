@@ -3,15 +3,22 @@ import { icon } from '../icons.js';
 import { esc, toast, openModal, fmtDateTime, fmtRelative, fmtBytes } from '../ui.js';
 
 const KIND_LABELS = { session: 'Session', match: 'Match', tournament: 'Tournament', tracked_match: 'Tracked match' };
-const BACKUP_KIND_LABELS = { auto: 'Automatic', manual: 'Manual', safety: 'Safety (before restore)', backup: 'Backup' };
+const BACKUP_KIND_LABELS = { auto: 'Automatic', manual: 'Manual', safety: 'Safety (before restore)', 'pre-update': 'Before update', backup: 'Backup' };
+const ARCHIVE_KIND_LABELS = { missing_file: 'Missing file', missing_folder: 'Missing folder', duplicate_entry: 'Duplicate entry', orphan_file: 'Orphan file' };
 
 export async function renderData(root, ctx) {
   let data = null;
+  let health = null;
   let repairResult = null;
 
   const load = async () => {
     try {
-      data = await invoke('data:diagnostics');
+      const [diag, scan] = await Promise.all([
+        invoke('data:diagnostics'),
+        invoke('archive:health').catch(() => null)
+      ]);
+      data = diag;
+      health = scan;
     } catch (err) {
       root.innerHTML = `<div class="notice-bar warn">${icon('info', 16)}<span>Could not load data diagnostics: ${esc(err.message)}</span></div>`;
       return;
@@ -19,7 +26,25 @@ export async function renderData(root, ctx) {
     render();
   };
 
-  const confirmRestore = (backup) => {
+  const confirmRestore = async (backup, knownPreview) => {
+    let preview = knownPreview || null;
+    if (!preview) {
+      try {
+        const info = await invoke('data:inspectBackup', { path: backup.path });
+        if (info && info.valid === false) { toast(`Cannot restore this file: ${info.message || 'invalid backup'}`, 'error'); return; }
+        preview = info?.preview || null;
+        if (info?.backup) backup = { ...backup, ...info.backup };
+      } catch { }
+    }
+    const previewHtml = preview ? `
+      <div class="row-wrap" style="margin:10px 0">
+        <span class="stat-chip">Sessions <strong>${preview.sessions ?? 0}</strong></span>
+        <span class="stat-chip">Matches <strong>${preview.matches ?? 0}</strong></span>
+        <span class="stat-chip">Tracked <strong>${preview.trackedMatches ?? 0}</strong></span>
+        <span class="stat-chip">Tournaments <strong>${preview.tournaments ?? 0}</strong></span>
+        <span class="stat-chip">Clips <strong>${preview.clips ?? 0}</strong></span>
+      </div>
+      <div class="data-row-sub">${preview.profileName ? `Profile: ${esc(preview.profileName)} · ` : ''}${preview.latestActivityUtc ? `Latest activity: ${esc(fmtDateTime(preview.latestActivityUtc))}` : 'No activity recorded yet'}</div>` : '';
     openModal({
       title: 'Restore this backup?',
       bodyHtml: `
@@ -32,7 +57,8 @@ export async function renderData(root, ctx) {
             <div class="data-row-title">${esc(backup.name)}</div>
             <div class="data-row-sub">${esc(backup.createdAtUtc ? fmtDateTime(backup.createdAtUtc) : 'Imported file')}${backup.sizeBytes ? ` · ${fmtBytes(backup.sizeBytes)}` : ''}</div>
           </div>
-        </div>`,
+        </div>
+        ${previewHtml}`,
       footerHtml: `<button class="btn btn-ghost" id="dr-cancel" type="button">Cancel</button><button class="btn btn-danger" id="dr-confirm" type="button">${icon('rotate', 14)}<span>Restore Backup</span></button>`,
       onMount: (el, close) => {
         el.querySelector('#dr-cancel').addEventListener('click', close);
@@ -88,10 +114,13 @@ export async function renderData(root, ctx) {
                 </div>
                 <span class="badge ${autoCount > 0 ? 'badge-ok' : ''}">${autoCount} automatic</span>
               </div>
+              <div class="mono" style="font-size:11px;color:var(--text-muted)">Backup folder: ${esc(data.backupDirectory || '')}</div>
               <div class="row-wrap">
                 <button class="btn btn-sm btn-primary" id="data-backup-now" type="button">${icon('download', 14)}<span>Back Up Now</span></button>
                 <button class="btn btn-sm" id="data-export" type="button">${icon('external', 14)}<span>Export Backup (.db)…</span></button>
                 <button class="btn btn-sm" id="data-import" type="button">${icon('upload', 14)}<span>Import Backup (.db)…</span></button>
+                <button class="btn btn-sm" id="data-open-backups" type="button">${icon('folder', 14)}<span>Open Backup Folder</span></button>
+                <button class="btn btn-sm btn-ghost" id="data-backup-settings" type="button">${icon('settings', 14)}<span>Change Folder</span></button>
               </div>
               ${backups.length === 0
                 ? `<div class="mini-empty">${icon('hardDrive', 15)}<span>No backups yet. NEXUS creates the first automatic backup on the next start, or press “Back Up Now”.</span></div>`
@@ -132,6 +161,49 @@ export async function renderData(root, ctx) {
           </div>
 
           <div class="col-span-5 stack-16">
+            <!-- Archive health -->
+            <section class="card stack-12" id="archive-health-card">
+              <div class="card-header" style="margin-bottom:4px">
+                <div>
+                  <div class="card-title">${icon('folder', 15)}<span>Archive Health</span></div>
+                  <div class="card-sub">Checks archived replay files, session folders and duplicate entries. Repairs never delete files from disk.</div>
+                </div>
+                <span class="badge ${health?.ok ? 'badge-ok' : 'badge-warn'}" id="archive-health-badge">${!health ? 'Not checked' : health.ok ? 'Healthy' : 'Needs attention'}</span>
+              </div>
+              ${!health ? `<div class="mini-empty">${icon('info', 15)}<span>Archive health has not been checked yet.</span></div>` : `
+                <div class="row-wrap">
+                  <span class="stat-chip">Files <strong>${health.existingFiles}/${health.totalMatches}</strong></span>
+                  <span class="stat-chip">Missing <strong>${health.missingFiles}</strong></span>
+                  <span class="stat-chip">Folders <strong>${health.missingFolders}</strong></span>
+                  <span class="stat-chip">Duplicates <strong>${health.duplicateEntries}</strong></span>
+                  <span class="stat-chip">Orphans <strong>${health.orphanFiles}</strong></span>
+                  <span class="stat-chip">Size <strong>${fmtBytes(health.archiveBytes ?? 0)}</strong></span>
+                </div>
+                ${health.issues?.length
+                  ? `<div class="data-list" id="archive-issue-list">
+                      ${health.issues.slice(0, 40).map((it) => `
+                        <div class="data-row archive-issue-row" data-kind="${esc(it.kind)}">
+                          <div class="data-row-main">
+                            <div class="data-row-title">${esc(it.label || it.fileName || 'Archive item')} <span class="badge ${it.kind === 'orphan_file' ? '' : 'badge-warn'}">${esc(ARCHIVE_KIND_LABELS[it.kind] || it.kind)}</span></div>
+                            <div class="data-row-sub">${esc([it.sessionName, it.detail].filter(Boolean).join(' · '))}</div>
+                            ${it.path ? `<div class="mono" style="font-size:11px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(it.path)}">${esc(it.path)}</div>` : ''}
+                          </div>
+                          <div class="row-wrap" style="gap:6px;justify-content:flex-end">
+                            ${it.canRelink ? `<button class="btn btn-sm archive-relink" data-id="${esc(it.matchId)}" data-label="${esc(it.label || it.fileName || '')}" type="button">${icon('search', 13)}<span>Find File…</span></button>` : ''}
+                            ${it.canRemove ? `<button class="btn btn-sm btn-ghost archive-remove" data-id="${esc(it.matchId)}" data-label="${esc(it.label || it.fileName || '')}" type="button">${icon('trash', 13)}<span>Remove Entry</span></button>` : ''}
+                            ${it.kind === 'orphan_file' ? `<button class="btn btn-sm btn-ghost archive-copy-path" data-path="${esc(it.path)}" type="button">${icon('copy', 13)}<span>Copy Path</span></button>` : ''}
+                          </div>
+                        </div>`).join('')}
+                    </div>
+                    ${(health.issues.length > 40) ? `<div class="data-row-sub">Showing 40 of ${health.issues.length} items. The first 100 orphan files are listed.</div>` : ''}`
+                  : `<div class="mini-empty">${icon('check', 15)}<span>All archived replay files are present and linked correctly.</span></div>`}
+              `}
+              <div class="row-wrap">
+                <button class="btn btn-sm btn-primary" id="archive-scan" type="button">${icon('refresh', 14)}<span>Check Archive</span></button>
+                <button class="btn btn-sm" id="data-open-archive" type="button">${icon('folder', 14)}<span>Open Archive Folder</span></button>
+              </div>
+            </section>
+
             <!-- Database health & repair -->
             <section class="card stack-12">
               <div class="card-header" style="margin-bottom:4px">
@@ -205,7 +277,7 @@ export async function renderData(root, ctx) {
         if (!r || r.cancelled) return;
         if (!r.valid) { toast(`Cannot import this file: ${r.message}`, 'error'); return; }
         const name = String(r.path || '').split(/[\\/]/).pop() || 'Backup file';
-        confirmRestore({ name, path: r.path, createdAtUtc: r.backup?.createdAtUtc, sizeBytes: r.backup?.sizeBytes });
+        confirmRestore({ name, path: r.path, createdAtUtc: r.backup?.createdAtUtc, sizeBytes: r.backup?.sizeBytes }, r.preview);
       } catch (err) { toast(err.message, 'error'); }
     });
 
@@ -213,6 +285,90 @@ export async function renderData(root, ctx) {
       btn.addEventListener('click', () => {
         const b = backups.find((x) => x.path === btn.dataset.path);
         if (b) confirmRestore(b);
+      });
+    });
+
+    root.querySelector('#data-open-backups')?.addEventListener('click', async () => {
+      try { await invoke('data:openFolder', { which: 'backups' }); } catch (err) { toast(err.message || 'Could not open the backup folder.', 'error'); }
+    });
+    root.querySelector('#data-backup-settings')?.addEventListener('click', () => ctx.navigate('settings'));
+    root.querySelector('#data-open-archive')?.addEventListener('click', async () => {
+      try { await invoke('data:openFolder', { which: 'archive' }); } catch (err) { toast(err.message || 'Could not open the archive folder.', 'error'); }
+    });
+
+    root.querySelector('#archive-scan')?.addEventListener('click', async () => {
+      const btn = root.querySelector('#archive-scan');
+      if (!btn || btn.disabled) return;
+      btn.disabled = true;
+      try {
+        health = await invoke('archive:health');
+        toast(health.ok ? 'Archive check finished. Everything is healthy.' : 'Archive check finished. Review the items below.', health.ok ? 'ok' : 'warn');
+        render();
+      } catch (err) {
+        toast(err.message || 'Could not check the archive.', 'error');
+        btn.disabled = false;
+      }
+    });
+
+    root.querySelectorAll('.archive-relink').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (btn.disabled) return;
+        btn.disabled = true;
+        try {
+          const chosen = await invoke('archive:pickReplay');
+          if (!chosen) { btn.disabled = false; return; }
+          await invoke('archive:relink', { matchId: btn.dataset.id, path: chosen });
+          toast(`Linked ${btn.dataset.label || 'match'} to the chosen replay file.`, 'ok');
+          await load();
+        } catch (err) {
+          toast(err.message || 'Could not relink that file.', 'error');
+          btn.disabled = false;
+        }
+      });
+    });
+
+    root.querySelectorAll('.archive-remove').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        openModal({
+          title: 'Remove this archive entry?',
+          bodyHtml: `<div class="notice-bar warn">${icon('shield', 16)}<span>This removes the library entry <strong>${esc(btn.dataset.label || '')}</strong> only. No replay files on disk are deleted. You can undo this from the toast or from Recently Deleted.</span></div>`,
+          footerHtml: `<button class="btn btn-ghost" id="ar-cancel" type="button">Cancel</button><button class="btn btn-danger" id="ar-confirm" type="button">${icon('trash', 14)}<span>Remove Entry</span></button>`,
+          onMount: (el, close) => {
+            el.querySelector('#ar-cancel').addEventListener('click', close);
+            el.querySelector('#ar-confirm').addEventListener('click', async () => {
+              const cbtn = el.querySelector('#ar-confirm');
+              if (cbtn.disabled) return;
+              cbtn.disabled = true;
+              try {
+                const res = await invoke('archive:removeEntry', { matchId: btn.dataset.id });
+                close();
+                toast('Archive entry removed.', 'ok', res?.undoId ? {
+                  label: 'Undo',
+                  onClick: async () => {
+                    const r = await invoke('data:restoreDeleted', { id: res.undoId });
+                    toast(r?.message || (r?.ok ? 'Entry restored.' : 'Could not restore entry.'), r?.ok ? 'ok' : 'error');
+                    await ctx.refreshShellStatus();
+                    await load();
+                  }
+                } : null);
+                await ctx.refreshShellStatus();
+                await load();
+              } catch (err) {
+                toast(err.message || 'Could not remove the entry.', 'error');
+                cbtn.disabled = false;
+              }
+            });
+          }
+        });
+      });
+    });
+
+    root.querySelectorAll('.archive-copy-path').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await invoke('clipboard:copy', { text: btn.dataset.path || '' });
+          toast('Archive file path copied to clipboard.', 'ok');
+        } catch (err) { toast(err.message || 'Could not copy the path.', 'error'); }
       });
     });
 

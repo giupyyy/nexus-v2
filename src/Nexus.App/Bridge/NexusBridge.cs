@@ -31,6 +31,7 @@ public sealed class NexusBridge : IDisposable
     private readonly ClipLibraryService _clips;
     private readonly SystemMonitorService _monitor;
     private readonly DataSafetyService _dataSafety;
+    private readonly ArchiveHealthService _archiveHealth;
     private readonly Action<string> _sendEvent;
     private readonly Action? _requestQuit;
 
@@ -65,6 +66,7 @@ public sealed class NexusBridge : IDisposable
         _clips = clips;
         _monitor = monitor;
         _dataSafety = dataSafety;
+        _archiveHealth = new ArchiveHealthService(db, settings);
         _sendEvent = sendEvent;
         _requestQuit = requestQuit;
 
@@ -140,7 +142,8 @@ public sealed class NexusBridge : IDisposable
                     progress => Emit("update:progress", progress),
                     () => _dataSafety.CreateBackup("pre-update"),
                     logDirectory: Path.Combine(_db.DataDirectory, "logs"),
-                    webViewDataDirectory: Path.Combine(_db.DataDirectory, "WebView2")).ConfigureAwait(false);
+                    webViewDataDirectory: Path.Combine(_db.DataDirectory, "WebView2"),
+                    rollbackRoot: RollbackRoot).ConfigureAwait(false);
                 if (installResult.Ok && installResult.Started && _requestQuit != null)
                 {
                     _ = Task.Run(async () =>
@@ -150,6 +153,12 @@ public sealed class NexusBridge : IDisposable
                     });
                 }
                 return JsonSerializer.Serialize(new { type = "response", id = reqId, ok = true, result = installResult }, JsonOpts);
+            }
+
+            if (method == "update:rollback")
+            {
+                var rollbackResult = StartRollbackUpdate();
+                return JsonSerializer.Serialize(new { type = "response", id = reqId, ok = true, result = rollbackResult }, JsonOpts);
             }
 
             object? result = method switch
@@ -193,6 +202,9 @@ public sealed class NexusBridge : IDisposable
                 "sessions:stop" => StopSession(),
                 "sessions:update" => UpdateSession(p),
                 "sessions:organizeArchive" => OrganizeSessionArchive(),
+                "sessions:recap" => GetSessionRecap(GetString(p, "id")),
+                "sessions:openArchive" => OpenSessionArchiveFolder(GetString(p, "id")),
+                "sessions:autoImport" => RunAutoImport(),
                 "sessions:delete" => DeleteSession(GetString(p, "id")),
                 "sessions:scanCandidates" => _watcher.ScanExistingReplays(GetInt(p, "limit") ?? 60),
                 "sessions:importReplays" => ImportReplays(p),
@@ -211,7 +223,7 @@ public sealed class NexusBridge : IDisposable
                 // Clips (read-only; needs at least one folder in Settings)
                 "clips:list" => _clips.GetAllWithSuggestions(),
                 "clips:scan" => ClipsEnabled()
-                    ? _clips.ScanAndRefresh()
+                    ? _clips.ScanAndRefresh(_settings.Current.ClipAutoLink)
                     : throw new InvalidOperationException("Choose a clips folder in Settings first."),
                 "clips:update" => UpdateClip(p),
                 "clips:autoLink" => new { linkedCount = _clips.AutoLinkSuggestedClips() },
@@ -247,7 +259,12 @@ public sealed class NexusBridge : IDisposable
                 "data:createBackup" => _dataSafety.CreateBackup("manual"),
                 "data:exportBackup" => BackupDatabase(),
                 "data:pickBackupFile" => PickBackupFile(),
+                "data:inspectBackup" => _dataSafety.InspectBackupFile(GetString(p, "path")),
                 "data:restoreBackup" => RestoreBackup(p),
+                "archive:health" => _archiveHealth.Scan(),
+                "archive:relink" => RelinkArchiveMatch(p),
+                "archive:pickReplay" => PickReplayFile(),
+                "archive:removeEntry" => RemoveArchiveEntry(p),
                 "data:repair" => _db.Repair(),
                 "data:listDeleted" => _db.ListDeleted(),
                 "data:restoreDeleted" => RestoreDeleted(GetString(p, "id")),
@@ -683,6 +700,9 @@ public sealed class NexusBridge : IDisposable
         databasePath = _db.DatabasePath,
         demosFolderExists = Directory.Exists(_settings.Current.ReplaySourceFolder),
         clipsEnabled = ClipsEnabled(),
+        backupDirectory = _dataSafety.BackupDirectory,
+        defaultBackupDirectory = _dataSafety.DefaultBackupDirectory,
+        rollback = UpdateInstaller.GetRollbackInfo(RollbackRoot),
         appVersion = UpdateService.CurrentVersion,
         releasesUrl = UpdateService.ReleasesPage
     };
@@ -1116,14 +1136,155 @@ public sealed class NexusBridge : IDisposable
                 if (!string.IsNullOrWhiteSpace(s)) paths.Add(s);
             }
         }
-        var imported = _watcher.ImportReplays(paths, GetStringOrNull(p, "sessionId"), out var duplicates);
+        var imported = _watcher.ImportReplays(paths, GetStringOrNull(p, "sessionId"), GetStringOrNull(p, "sessionName"), out var duplicates);
         return new
         {
             importedCount = imported.Count,
             matches = imported,
             duplicateCount = duplicates.Count,
-            duplicates
+            duplicates,
+            sessionId = imported.FirstOrDefault()?.SessionId,
+            sessionName = imported.FirstOrDefault()?.SessionName
         };
+    }
+
+    private string RollbackRoot => Path.Combine(_db.DataDirectory, "updates", "rollback");
+
+    private UpdateInstallResult StartRollbackUpdate()
+    {
+        var result = UpdateInstaller.StartRollback(RollbackRoot, logDirectory: Path.Combine(_db.DataDirectory, "logs"));
+        if (result.Ok && result.Started && _requestQuit != null)
+        {
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(1200).ConfigureAwait(false);
+                try { _ = _window.Dispatcher.BeginInvoke(new Action(() => _requestQuit())); } catch { }
+            });
+        }
+        return result;
+    }
+
+    private object RunAutoImport()
+    {
+        var r = _watcher.AutoImportNewReplays();
+        return new { imported = r.Imported, sessionId = r.SessionId, sessionName = r.SessionName };
+    }
+
+    private object OpenSessionArchiveFolder(string id)
+    {
+        var session = _db.GetSessionById(id);
+        if (session == null) throw new InvalidOperationException("Session was not found.");
+        var folder = session.ArchivePath ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
+            throw new InvalidOperationException("The session archive folder was not found.");
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{folder}\"")
+            {
+                UseShellExecute = true
+            });
+        }
+        catch { }
+        return new { ok = true, path = folder };
+    }
+
+    private object? GetSessionRecap(string id)
+    {
+        var session = _db.GetSessionById(id);
+        if (session == null) return null;
+        var matches = GetMatches(id, null);
+        var archivedHashes = new HashSet<string>(
+            matches.Where(m => !string.IsNullOrWhiteSpace(m.FileHash)).Select(m => m.FileHash),
+            StringComparer.OrdinalIgnoreCase);
+        var tracked = _tracking.Store.GetTrackedMatches(null, 5000)
+            .Where(m => string.Equals(m.SessionId, id, StringComparison.OrdinalIgnoreCase))
+            .Where(m => string.IsNullOrWhiteSpace(m.ExternalId) || !archivedHashes.Contains(m.ExternalId))
+            .ToList();
+
+        int games = matches.Count + tracked.Count;
+        int kills = 0, deaths = 0, assists = 0, wins = 0, losses = 0, playedSeconds = 0;
+        var candidates = new List<(string Title, string Game, string Result, string Line, int Kills, int WinRank)>();
+
+        foreach (var m in matches)
+        {
+            int k = m.Eliminations ?? 0;
+            int? d = m.Deaths ?? (m.Placement.HasValue ? (m.Placement.Value == 1 ? 0 : 1) : null);
+            int a = m.Assists ?? 0;
+            kills += k; deaths += d ?? 0; assists += a; playedSeconds += m.DurationSeconds ?? 0;
+            bool isWin = m.Placement == 1;
+            if (isWin) wins++;
+            else if (m.Placement.HasValue) losses++;
+            var game = string.IsNullOrWhiteSpace(session.Game) ? "general" : session.Game;
+            var result = m.Placement == 1 ? "Win" : m.Placement.HasValue ? $"#{m.Placement}" : "—";
+            var titleBits = new List<string> { m.Label };
+            if (!string.IsNullOrWhiteSpace(m.DropSpot)) titleBits.Add(m.DropSpot);
+            candidates.Add((string.Join(" · ", titleBits), game, result, $"{k} K / {(d.HasValue ? d.Value.ToString() : "—")} D / {a} A", k, isWin ? 1 : 0));
+        }
+        foreach (var m in tracked)
+        {
+            int k = m.Kills ?? 0;
+            int? d = m.Deaths ?? (m.Placement.HasValue ? (m.Placement.Value == 1 ? 0 : 1) : null);
+            int a = m.Assists ?? 0;
+            kills += k; deaths += d ?? 0; assists += a; playedSeconds += m.DurationSeconds ?? 0;
+            bool decided = m.Win.HasValue || m.Placement.HasValue;
+            bool isWin = m.Win == true || (!m.Win.HasValue && m.Placement == 1);
+            if (isWin) wins++;
+            else if (decided) losses++;
+            var result = isWin ? "Win" : m.Win == false ? "Loss" : m.Placement.HasValue ? $"#{m.Placement}" : "—";
+            var title = new[] { m.Map, m.Agent, m.Mode }.Where(x => !string.IsNullOrWhiteSpace(x)).DefaultIfEmpty("Match").FirstOrDefault()!;
+            candidates.Add((title!, m.Game ?? "general", result, $"{k} K / {(d.HasValue ? d.Value.ToString() : "—")} D / {a} A", k, isWin ? 1 : 0));
+        }
+        var best = candidates.OrderByDescending(c => c.Kills).ThenByDescending(c => c.WinRank).FirstOrDefault();
+        var replays = matches.OrderBy(m => m.GameNumber).Select(m => new
+        {
+            label = m.Label,
+            fileName = Path.GetFileName(m.ArchivedFilePath) ?? m.OriginalFileName,
+            path = m.ArchivedFilePath,
+            exists = !string.IsNullOrWhiteSpace(m.ArchivedFilePath) && File.Exists(m.ArchivedFilePath)
+        }).ToList();
+        return new
+        {
+            session,
+            totals = new
+            {
+                games,
+                wins,
+                losses,
+                kills,
+                deaths,
+                assists,
+                kd = deaths > 0 ? Math.Round((double)kills / deaths, 2) : (double?)null,
+                playedSeconds
+            },
+            bestMatch = best == default ? null : new { best.Title, best.Game, best.Result, best.Line, best.Kills },
+            replays,
+            archiveFolder = session.ArchivePath
+        };
+    }
+
+    private object RelinkArchiveMatch(JsonObject? p)
+    {
+        var ok = _archiveHealth.Relink(GetString(p, "matchId"), GetString(p, "path"));
+        return new { ok };
+    }
+
+    private string? PickReplayFile()
+    {
+        return InvokeUi(() =>
+        {
+            var ofd = new OpenFileDialog
+            {
+                Title = "Find the moved replay file",
+                Filter = "Replay files (*.replay)|*.replay|All files (*.*)|*.*"
+            };
+            return ofd.ShowDialog(_window) == true ? ofd.FileName : null;
+        });
+    }
+
+    private object RemoveArchiveEntry(JsonObject? p)
+    {
+        var undoId = _archiveHealth.RemoveEntry(GetString(p, "matchId"));
+        return new { ok = true, undoId };
     }
 
     private List<MatchRecord> GetMatches(string? sessionId, string? tournamentId)
@@ -1283,12 +1444,13 @@ public sealed class NexusBridge : IDisposable
         if (p["autoUpdateCheck"] == null) updated.AutoUpdateCheck = _settings.Current.AutoUpdateCheck;
         if (p["skippedUpdateVersion"] == null) updated.SkippedUpdateVersion = _settings.Current.SkippedUpdateVersion;
         var saved = _settings.Save(updated);
+        _dataSafety.SetBackupDirectory(saved.BackupFolder);
         _watcher.Reconfigure();
         StartupService.Apply(saved.StartWithWindows);
         _tracking.OnSettingsChanged();
         if (_settings.HasValidClipFolders())
         {
-            _ = Task.Run(() => _clips.ScanAndRefresh());
+            _ = Task.Run(() => _clips.ScanAndRefresh(_settings.Current.ClipAutoLink));
         }
         return new { ok = true, settings = saved, clipsEnabled = ClipsEnabled() };
     }
@@ -1316,6 +1478,7 @@ public sealed class NexusBridge : IDisposable
             database = _db.GetDiagnostics(),
             backups = _dataSafety.ListBackups(),
             backupDirectory = _dataSafety.BackupDirectory,
+            defaultBackupDirectory = _dataSafety.DefaultBackupDirectory,
             autoBackupKeep = DataSafetyService.AutoBackupKeep,
             deleted = _db.ListDeleted(50),
             dataDirectory = _db.DataDirectory,
@@ -1354,6 +1517,7 @@ public sealed class NexusBridge : IDisposable
         }
         var result = _dataSafety.RestoreFromFile(path);
         try { _settings.Reload(); } catch { }
+        try { _dataSafety.SetBackupDirectory(_settings.Current.BackupFolder); } catch { }
         try { _watcher.Reconfigure(); } catch { }
         try
         {
@@ -1383,6 +1547,7 @@ public sealed class NexusBridge : IDisposable
         {
             "logs" => CrashLogger.LogDirectory,
             "backups" => _dataSafety.BackupDirectory,
+            "archive" => _settings.Current.ArchiveFolder,
             _ => _db.DataDirectory
         };
         Directory.CreateDirectory(dir);

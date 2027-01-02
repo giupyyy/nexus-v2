@@ -718,6 +718,22 @@ public sealed class DatabaseService
         }
     }
 
+    /// <summary>Points a match entry at a moved replay file and updates its size and hash.</summary>
+    public void RelinkMatchArchive(string id, string archivedFilePath, long fileSizeBytes, string fileHash)
+    {
+        lock (_lock)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE matches SET archived_file_path = $apath, file_size_bytes = $size, file_hash = $hash WHERE id = $id";
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.Parameters.AddWithValue("$apath", archivedFilePath ?? string.Empty);
+            cmd.Parameters.AddWithValue("$size", fileSizeBytes);
+            cmd.Parameters.AddWithValue("$hash", fileHash ?? string.Empty);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
     public string? DeleteSession(string id, bool recordUndo = true)
     {
         lock (_lock)

@@ -46,8 +46,11 @@ public sealed class SettingsService
         {
             ReplaySourceFolder = defaultReplayFolder,
             ArchiveFolder = defaultArchive,
+            BackupFolder = string.Empty,
+            AutoImportReplays = false,
             ClipFolders = new List<string>(),
             ClipsEnabled = true,
+            ClipAutoLink = true,
             ClipAutoMatchWindowMinutes = 15,
             ConfirmStopSession = true,
             DefaultGameMode = "Standard",
@@ -70,6 +73,7 @@ public sealed class SettingsService
             var loaded = JsonSerializer.Deserialize<AppSettings>(raw, _jsonOpts) ?? BuildDefaults();
             loaded.ClipFolders ??= new List<string>();
             loaded.SkippedUpdateVersion ??= string.Empty;
+            loaded.BackupFolder ??= string.Empty;
             // Clips are always available; a folder must still be chosen before anything is scanned.
             loaded.ClipsEnabled = true;
             if (string.IsNullOrWhiteSpace(loaded.ArchiveFolder))
@@ -92,6 +96,7 @@ public sealed class SettingsService
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
         settings.ClipAutoMatchWindowMinutes = Math.Clamp(settings.ClipAutoMatchWindowMinutes, 1, 180);
+        settings.BackupFolder = (settings.BackupFolder ?? string.Empty).Trim();
 
         // Clips are always on. Without a valid folder the clip library stays empty.
         settings.ClipsEnabled = true;

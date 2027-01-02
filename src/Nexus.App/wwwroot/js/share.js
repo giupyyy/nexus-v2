@@ -294,11 +294,11 @@ function fmtExtraValue(unit, v) {
 }
 
 async function renderComparisonCanvas(model, options = {}) {
-  const opts = { player: true, avatar: true, branding: true, ...options };
+  const opts = { player: true, avatar: true, branding: true, private: false, ...options };
   const accent = safeAccent();
   const accent2 = safeAccent2();
   let avatarImg = null;
-  if (opts.avatar && model.avatar) { try { avatarImg = await loadImage(model.avatar); } catch { avatarImg = null; } }
+  if (!opts.private && opts.avatar && model.avatar) { try { avatarImg = await loadImage(model.avatar); } catch { avatarImg = null; } }
   const rowsDef = [
     ['Matches', (s) => String(s.matches ?? 0), null],
     ['Record', (s) => Number(s.decided) > 0 ? `${s.wins}W–${s.losses}L` : 'N/A', null],
@@ -343,7 +343,11 @@ async function renderComparisonCanvas(model, options = {}) {
     ctx.fillText('COMPARISON', W - PADX, y + 6); ctx.textAlign = 'left';
   }
   y += 40;
-  if (opts.player) {
+  if (opts.private) {
+    // Private mode: hide the player name and picture; show a neutral label instead.
+    ctx.font = `600 19px ${SANS_FONT}`; ctx.fillStyle = '#E7EEF6'; ctx.fillText('NEXUS Player', PADX, y + 25);
+    y += 56;
+  } else if (opts.player) {
     let x = PADX;
     if (avatarImg) {
       ctx.save(); ctx.beginPath(); ctx.arc(x + 22, y + 18, 22, 0, Math.PI * 2); ctx.closePath(); ctx.clip();
@@ -437,10 +441,10 @@ async function renderComparisonCanvas(model, options = {}) {
 
 export async function renderShareCanvas(model, options = {}) {
   if (model && model.kind === 'comparison') return renderComparisonCanvas(model, options);
-  const opts = { player: true, avatar: true, games: true, branding: true, ...options };
+  const opts = { player: true, avatar: true, stats: true, games: true, branding: true, private: false, ...options };
   const accent = safeAccent();
   const accent2 = safeAccent2();
-  const avatarImg = opts.avatar && model.avatar ? await loadImage(model.avatar) : null;
+  const avatarImg = !opts.private && opts.avatar && model.avatar ? await loadImage(model.avatar) : null;
 
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
@@ -457,7 +461,7 @@ export async function renderShareCanvas(model, options = {}) {
   ctx.font = `700 52px ${DISPLAY_FONT}`;
   if (isSession) {
     nameLines = wrapText(ctx, s.name || 'Session', innerW, 2);
-    blocks.push({ type: 'player', h: 78 });
+    if (!opts.private) blocks.push({ type: 'player', h: 78 });
     blocks.push({ type: 'sessionTitle', nameLines, h: nameLines.length * 60 + 44 });
     const tiles = [
       ['Games', String(s.games ?? 0)],
@@ -470,13 +474,13 @@ export async function renderShareCanvas(model, options = {}) {
       ['Avg Placement', s.placement === null ? 'N/A' : `#${Number(s.placement).toFixed(1)}`]
     ];
     const rows = Math.ceil(tiles.length / 4);
-    blocks.push({ type: 'tiles', tiles, h: 36 + rows * 124 + (rows - 1) * 14 });
+    if (opts.stats) blocks.push({ type: 'tiles', tiles, h: 36 + rows * 124 + (rows - 1) * 14 });
     if (opts.games && s.rows.length) {
       blocks.push({ type: 'rows', title: 'MATCHES', rows: s.rows, h: 42 + s.rows.length * 64 + 10 });
     }
   } else {
     nameLines = wrapText(ctx, t.name || 'Tournament', innerW, 2);
-    blocks.push({ type: 'player', h: 78 });
+    if (!opts.private) blocks.push({ type: 'player', h: 78 });
     blocks.push({ type: 'sessionTitle', nameLines, h: nameLines.length * 60 + 44, meta: [t.format, t.region, t.eventDate, t.status ? String(t.status).toUpperCase() : ''].filter(Boolean).join('  ·  ') });
     const tiles = [
       ['Points', Number(t.points || 0).toLocaleString('en-US')],
@@ -486,7 +490,7 @@ export async function renderShareCanvas(model, options = {}) {
       ['Avg Placement', t.avgPlacement === null || t.avgPlacement === undefined ? 'N/A' : `#${Number(t.avgPlacement).toFixed(1)}`]
     ];
     const rows = Math.ceil(tiles.length / 4);
-    blocks.push({ type: 'tiles', tiles, h: 36 + rows * 124 + (rows - 1) * 14 });
+    if (opts.stats) blocks.push({ type: 'tiles', tiles, h: 36 + rows * 124 + (rows - 1) * 14 });
     if (opts.games && t.topGames && t.topGames.length) {
       blocks.push({
         type: 'rows', title: 'TOP GAMES',
@@ -720,9 +724,42 @@ export async function renderShareCanvas(model, options = {}) {
 }
 
 // ---------- Shared share modal ----------
+const SHARE_OPTS_KEY = 'nexus_share_opts_v1';
+
+function loadShareOptions() {
+  const saved = {};
+  try {
+    const raw = JSON.parse(localStorage.getItem(SHARE_OPTS_KEY) || '{}');
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      for (const [key, value] of Object.entries(raw)) {
+        if (typeof value === 'boolean') saved[key] = value;
+      }
+    }
+  } catch { }
+  return saved;
+}
+
+function saveShareOptions(opts) {
+  try {
+    const saved = loadShareOptions();
+    for (const [key, value] of Object.entries(opts || {})) {
+      if (typeof value !== 'boolean') continue;
+      // Do not remember the temporary player/avatar off state that Private mode applies.
+      if (opts.private === true && (key === 'player' || key === 'avatar')) continue;
+      saved[key] = value;
+    }
+    localStorage.setItem(SHARE_OPTS_KEY, JSON.stringify(saved));
+  } catch { }
+}
+
 function openCardModal({ model, title, kindsMeta, optionsList, defaultName }) {
   const defaults = (Array.isArray(optionsList) && optionsList.find((x) => x && typeof x === 'object' && !Array.isArray(x))) || {};
   const opts = { ...defaults };
+  const optionDefs = Array.isArray(kindsMeta?.options) ? kindsMeta.options : [];
+  const saved = loadShareOptions();
+  for (const [key] of optionDefs) {
+    if (typeof saved[key] === 'boolean') opts[key] = saved[key];
+  }
   const slug = (v) => String(v || 'nexus').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'nexus';
 
   openModal({
@@ -732,7 +769,7 @@ function openCardModal({ model, title, kindsMeta, optionsList, defaultName }) {
       <div class="share-layout">
         <div class="share-preview-col">
           <div class="share-preview-wrap"><canvas id="share-preview" class="share-canvas"></canvas></div>
-          <div class="share-preview-note">${icon('shield', 14)}<span>Only your name, picture and stats are included. Local file paths and private data are never added.</span></div>
+          <div class="share-preview-note">${icon('shield', 14)}<span>Only your name, picture and stats are included. Turn on Private mode to hide your name and picture. Local file paths and private data are never added.</span></div>
         </div>
         <div class="share-controls stack-12">
           <div>
@@ -766,15 +803,65 @@ function openCardModal({ model, title, kindsMeta, optionsList, defaultName }) {
         }
       };
 
-      optsEl.innerHTML = kindsMeta.options.map(([key, label]) => `
-        <label class="share-check"><input type="checkbox" data-opt="${key}" ${opts[key] ? 'checked' : ''} /><span>${esc(label)}</span></label>
+      optsEl.innerHTML = optionDefs.map(([key, label]) => `
+        <label class="share-check" data-opt-row="${key}"><input type="checkbox" data-opt="${key}" ${opts[key] ? 'checked' : ''} /><span>${esc(label)}</span></label>
       `).join('');
+
+      const playerCb = optsEl.querySelector('[data-opt="player"]');
+      const avatarCb = optsEl.querySelector('[data-opt="avatar"]');
+      const privateCb = optsEl.querySelector('[data-opt="private"]');
+      let beforePrivate = {
+        player: opts.player !== false,
+        avatar: opts.avatar !== false
+      };
+
+      const setDisabled = (cb, disabled) => {
+        if (!cb) return;
+        cb.disabled = disabled;
+        cb.closest('.share-check')?.classList.toggle('is-disabled', disabled);
+      };
+
+      const applyPrivateState = () => {
+        const isPrivate = Boolean(opts.private);
+        if (isPrivate) {
+          opts.player = false;
+          opts.avatar = false;
+          if (playerCb) playerCb.checked = false;
+          if (avatarCb) avatarCb.checked = false;
+        } else if (playerCb || avatarCb) {
+          opts.player = beforePrivate.player;
+          opts.avatar = beforePrivate.avatar;
+          if (playerCb) playerCb.checked = beforePrivate.player;
+          if (avatarCb) avatarCb.checked = beforePrivate.avatar;
+        }
+        setDisabled(playerCb, isPrivate);
+        setDisabled(avatarCb, isPrivate);
+      };
+      applyPrivateState();
+
       optsEl.querySelectorAll('[data-opt]').forEach((cb) => {
         cb.addEventListener('change', async () => {
-          opts[cb.dataset.opt] = cb.checked;
+          const key = cb.dataset.opt;
+          if (key === 'private') {
+            if (cb.checked) {
+              // Remember the player/avatar choices so unchecking Private restores them.
+              beforePrivate = {
+                player: playerCb ? playerCb.checked : opts.player !== false,
+                avatar: avatarCb ? avatarCb.checked : opts.avatar !== false
+              };
+            }
+            opts.private = cb.checked;
+            applyPrivateState();
+            saveShareOptions(opts);
+            await refreshPreview();
+            return;
+          }
+          opts[key] = cb.checked;
+          saveShareOptions(opts);
           await refreshPreview();
         });
       });
+      if (privateCb) privateCb.checked = Boolean(opts.private);
       refreshPreview();
 
       const pngData = () => canvas.toDataURL('image/png');
@@ -802,8 +889,8 @@ export function openSessionShareModal({ profile, session, matches, tracked }) {
   openCardModal({
     model,
     title: 'Share Session Image',
-    kindsMeta: { options: [['player', 'Player name'], ['avatar', 'Avatar picture'], ['games', 'Match list'], ['branding', 'NEXUS branding']] },
-    optionsList: [null, null, { player: true, avatar: true, games: true, branding: true }],
+    kindsMeta: { options: [['player', 'Player name'], ['avatar', 'Avatar picture'], ['stats', 'Session stat tiles'], ['games', 'Match list'], ['branding', 'NEXUS branding'], ['private', 'Private mode (hide name and avatar)']] },
+    optionsList: [null, null, { player: true, avatar: true, stats: true, games: true, branding: true, private: false }],
     defaultName: () => `NEXUS-session-${slug}.png`
   });
 }
@@ -815,8 +902,8 @@ export function openComparisonShareModal({ profile, result }) {
   openCardModal({
     model,
     title: 'Share Comparison Image',
-    kindsMeta: { options: [['player', 'Player name'], ['avatar', 'Avatar picture'], ['branding', 'NEXUS branding']] },
-    optionsList: [null, null, { player: true, avatar: true, branding: true }],
+    kindsMeta: { options: [['player', 'Player name'], ['avatar', 'Avatar picture'], ['branding', 'NEXUS branding'], ['private', 'Private mode (hide name and avatar)']] },
+    optionsList: [null, null, { player: true, avatar: true, branding: true, private: false }],
     defaultName: () => `NEXUS-comparison-${slug}.png`
   });
 }

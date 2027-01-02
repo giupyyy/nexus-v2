@@ -6,8 +6,13 @@ public sealed class AppSettings
 {
     public string ReplaySourceFolder { get; set; } = string.Empty;
     public string ArchiveFolder { get; set; } = string.Empty;
+    // Empty = default folder inside the NEXUS data directory (backups).
+    public string BackupFolder { get; set; } = string.Empty;
+    // Automatically copy new finished replays from the replay folder into NEXUS.
+    public bool AutoImportReplays { get; set; }
     public List<string> ClipFolders { get; set; } = new();
     public bool ClipsEnabled { get; set; }
+    public bool ClipAutoLink { get; set; } = true;
     public int ClipAutoMatchWindowMinutes { get; set; } = 15;
     public bool MinimizeToTray { get; set; }
     public bool CloseToTray { get; set; } = true;

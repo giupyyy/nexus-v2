@@ -2,7 +2,7 @@
 // It runs with a temporary data folder (NEXUS_DATA_DIR), so real user data is never touched.
 // Usage: bun scripts/ui-smoke.mjs [path-to-NEXUS.exe]
 import { Database } from 'bun:sqlite';
-import { mkdtempSync, rmSync, existsSync, copyFileSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, copyFileSync, mkdirSync, writeFileSync, readFileSync, readdirSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -759,6 +759,37 @@ async function main() {
     !!favRowBefore && favRowDbBefore.is_favorite === 0 && favRowDbBefore.corrected === 0 && favRowDbOn.is_favorite === 1 && favRowDbOn.corrected === 0 && favRowDbOff.is_favorite === 0 && favRowDbOff.corrected === 0,
     JSON.stringify({ favRowBefore, favRowDbBefore, favRowDbOn, favRowDbOff }));
 
+  // 6c-4. Dashboard Recent Matches: bigger star, Edit/Open actions and Favorites filter.
+  const dashFav2 = await evaluate(`(() => { const b = [...document.querySelectorAll('[data-dash-fav]')].find(x => !x.classList.contains('is-fav')); return b ? { id: b.dataset.dashFav, starW: Math.round(b.getBoundingClientRect().width), starH: Math.round(b.getBoundingClientRect().height), edit: !!document.querySelector('[data-dash-edit]'), open: !!document.querySelector('[data-dash-open]'), filter: !!document.getElementById('dash-fav-filter') } : null; })()`);
+  if (dashFav2) {
+    await evaluate(`document.querySelector('[data-dash-fav="${dashFav2.id}"]')?.click()`);
+    await waitFor(`document.querySelector('[data-dash-fav="${dashFav2.id}"]')?.classList.contains('is-fav')`, 5000);
+  }
+  await click('#dash-fav-filter');
+  await waitFor(`document.getElementById('dash-fav-filter')?.getAttribute('aria-pressed') === 'true'`, 5000);
+  await sleep(400);
+  const dashFilterOn = await evaluate(`(() => { const rows = [...document.querySelectorAll('[data-widget="recentMatches"] tbody tr')]; return { pressed: document.getElementById('dash-fav-filter')?.getAttribute('aria-pressed'), rows: rows.length, allFav: rows.length > 0 && rows.every(r => !!r.querySelector('.dash-fav-btn.is-fav')) }; })()`);
+  await click('#dash-fav-filter');
+  await waitFor(`document.getElementById('dash-fav-filter')?.getAttribute('aria-pressed') === 'false'`, 5000);
+  await sleep(300);
+  await evaluate(`document.querySelector('[data-dash-fav="${dashFav2?.id}"]')?.click()`);
+  await waitFor(`document.querySelector('[data-dash-fav="${dashFav2?.id}"]') && !document.querySelector('[data-dash-fav="${dashFav2?.id}"]')?.classList.contains('is-fav')`, 5000);
+  await click('[data-dash-edit]');
+  await waitFor(`!!document.getElementById('em-save')`, 5000);
+  const dashEditOpen = await evaluate(`({ title: document.querySelector('#modal-container .modal-title')?.textContent || '', tracker: document.getElementById('page-title')?.textContent === 'Auto Tracking', statsPane: !!document.querySelector('.tracker-tab.active[data-pane="stats"]') });`);
+  await click('#em-cancel');
+  await sleep(300);
+  await nav('dashboard');
+  await waitFor(`!!document.querySelector('[data-dash-open]')`, 4000);
+  await click('[data-dash-open]');
+  const dashOpenOk = await waitFor(`!!document.querySelector('.tracker-table tr.tr-highlight')`, 5000);
+  check('Dashboard Recent Matches has a bigger star, Edit/Open actions and a Favorites filter',
+    !!dashFav2 && dashFav2.starW >= 22 && dashFav2.starH >= 22 && dashFav2.edit && dashFav2.open && dashFav2.filter &&
+    dashFilterOn.pressed === 'true' && dashFilterOn.rows >= 1 && dashFilterOn.allFav &&
+    /Details & Correction|^Edit /.test(dashEditOpen.title) && dashEditOpen.tracker && dashEditOpen.statsPane && dashOpenOk,
+    JSON.stringify({ dashFav2, dashFilterOn, dashEditOpen, dashOpenOk }));
+  await nav('dashboard');
+
   // 6d. Clips page is always available and free of Rewind branding.
   await nav('clips');
   await sleep(500);
@@ -1211,6 +1242,139 @@ async function main() {
   const repairState = await evaluate(`({ notices: document.querySelectorAll('.data-page .notice-bar').length, integrity: [...document.querySelectorAll('.data-page .badge')].some(b => (b.textContent || '').trim() === 'Integrity OK'), errors: [...document.querySelectorAll('.toast.error')].map(t => t.innerText) })`);
   check('Data view backup now adds a backup and repair finishes cleanly', backupsAfter === dataViewBefore.backups + 1 && repairState.integrity === true && repairState.notices >= 2 && repairState.errors.length === 0, JSON.stringify({ backupsAfter, repairState }));
 
+  // 13b. Archive health: missing file, duplicate entry and orphan file, then relink and remove with Undo.
+  const movedReplayDir = join(dataDir, 'Replays', 'Moved');
+  mkdirSync(movedReplayDir, { recursive: true });
+  const movedReplayPath = join(movedReplayDir, 'smoke-moved.replay');
+  writeFileSync(movedReplayPath, Buffer.alloc(48, 5));
+  mkdirSync(join(dataDir, 'Replays'), { recursive: true });
+  const orphanReplayPath = join(dataDir, 'Replays', 'orphan-smoke.replay');
+  writeFileSync(orphanReplayPath, Buffer.alloc(32, 3));
+  {
+    const d = new Database(join(dataDir, 'nexus.db'));
+    d.exec('PRAGMA busy_timeout = 4000;');
+    const existingFnFile = d.query("SELECT archived_file_path FROM matches WHERE id = 'smoke-arch-fn-1'").get()?.archived_file_path || '';
+    const insIssue = d.prepare(`INSERT OR REPLACE INTO matches (id, session_id, tournament_id, game_number, label, original_file_name, original_file_path, archived_file_path, file_hash, file_size_bytes, recorded_at_utc, duration_seconds, changelist, is_encrypted, mode, placement, eliminations, deaths, assists, damage_dealt, damage_taken, drop_spot, tags, notes, created_at_utc) VALUES (?, 'smoke-sess-fn', NULL, ?, ?, ?, ?, ?, ?, ?, ?, 600, NULL, 0, 'Solo', 4, ?, ?, ?, ?, NULL, 'Tilted', '', '', ?)`);
+    insIssue.run('smoke-arch-missing', 2, 'Missing Game', 'missing.replay', '', join(dataDir, 'Replays', 'Gone', 'missing.replay'), 'arch-smoke-missing-hash', 20, new Date(now).toISOString(), 2, 1, 0, 500, archivedCreated);
+    insIssue.run('smoke-arch-dup', 3, 'Duplicate Game', 'dup.replay', '', existingFnFile, 'arch-smoke-fn-1', 0, new Date(now).toISOString(), 1, 1, 0, 100, new Date(now + 5000).toISOString());
+    d.close();
+  }
+  await nav('data');
+  await waitFor(`document.querySelectorAll('#archive-issue-list .archive-issue-row').length >= 3`, 6000);
+  const healthBefore = await evaluate(`(async () => {
+    const kinds = [...document.querySelectorAll('#archive-issue-list .archive-issue-row')].map(r => r.dataset.kind);
+    const api = await window.__nexusInvoke('archive:health');
+    return {
+      badge: document.getElementById('archive-health-badge')?.textContent?.trim() || '',
+      kinds,
+      chips: [...document.querySelectorAll('#archive-health-card .stat-chip')].length,
+      relinkBtn: !!document.querySelector('.archive-relink'),
+      removeBtn: !!document.querySelector('.archive-remove'),
+      copyBtn: !!document.querySelector('.archive-copy-path'),
+      copyText: /Not linked to any match/i.test(document.querySelector('#archive-issue-list')?.innerText || ''),
+      api: { ok: api.ok, existingFiles: api.existingFiles, missingFiles: api.missingFiles, duplicateEntries: api.duplicateEntries, orphanFiles: api.orphanFiles, totalMatches: api.totalMatches }
+    };
+  })()`);
+  const relinkRes = await evaluate(`window.__nexusInvoke('archive:relink', { matchId: 'smoke-arch-missing', path: ${JSON.stringify(movedReplayPath)} })`);
+  await click('#archive-scan');
+  await waitFor(`!document.querySelector('.archive-issue-row[data-kind="missing_file"]') && !!document.querySelector('.archive-remove[data-id="smoke-arch-dup"]')`, 6000);
+  const relinkDb = (() => {
+    const d = new Database(join(dataDir, 'nexus.db'), { readonly: true });
+    const m = d.query("SELECT archived_file_path, file_size_bytes, file_hash FROM matches WHERE id = 'smoke-arch-missing'").get();
+    d.close();
+    return { path: m?.archived_file_path || '', size: m?.file_size_bytes || 0, hash: m?.file_hash || '' };
+  })();
+  await click('.archive-remove[data-id="smoke-arch-dup"]');
+  await waitFor(`!!document.getElementById('ar-confirm')`, 3000);
+  const removeConfirm = await evaluate(`(document.getElementById('modal-container')?.innerText || '')`);
+  await click('#ar-confirm');
+  let dupGone = false;
+  for (let i = 0; i < 25 && !dupGone; i++) {
+    try { const d = new Database(join(dataDir, 'nexus.db'), { readonly: true }); dupGone = !d.query("SELECT id FROM matches WHERE id = 'smoke-arch-dup'").get(); d.close(); } catch { }
+    if (!dupGone) await sleep(150);
+  }
+  const removeUndo = await evaluate(`({ undo: [...document.querySelectorAll('.toast-action')].pop()?.textContent?.trim() || '', rowGone: !document.querySelector('.archive-remove[data-id="smoke-arch-dup"]') })`);
+  await evaluate(`[...document.querySelectorAll('.toast-action')].pop()?.click()`);
+  let dupBack = false;
+  for (let i = 0; i < 25 && !dupBack; i++) {
+    try { const d = new Database(join(dataDir, 'nexus.db'), { readonly: true }); dupBack = !!d.query("SELECT id FROM matches WHERE id = 'smoke-arch-dup'").get(); d.close(); } catch { }
+    if (!dupBack) await sleep(150);
+  }
+  await waitFor(`!!document.querySelector('.archive-remove[data-id="smoke-arch-dup"]')`, 5000);
+  const healthAfter = await evaluate(`window.__nexusInvoke('archive:health')`);
+  check('Archive Health finds missing files, duplicates and orphan files; relink and remove with Undo work',
+    healthBefore.badge === 'Needs attention' && healthBefore.chips >= 6 && healthBefore.kinds.includes('missing_file') && healthBefore.kinds.includes('duplicate_entry') && healthBefore.kinds.includes('orphan_file') && healthBefore.relinkBtn && healthBefore.removeBtn && healthBefore.copyBtn && healthBefore.copyText &&
+    relinkRes?.ok === true && relinkDb.path === movedReplayPath && relinkDb.size === 48 && relinkDb.hash.length === 64 &&
+    /No replay files on disk are deleted/i.test(removeConfirm) && dupGone && removeUndo.undo === 'Undo' && removeUndo.rowGone && dupBack &&
+    !!healthAfter && healthAfter.existingFiles === healthBefore.api.existingFiles + 1 && healthAfter.missingFiles === healthBefore.api.missingFiles - 1 && healthAfter.orphanFiles === healthBefore.api.orphanFiles - 1 && healthAfter.duplicateEntries === healthBefore.api.duplicateEntries && healthAfter.totalMatches === healthBefore.api.totalMatches,
+    JSON.stringify({ healthBefore, relinkRes, relinkDb, removeUndo, dupGone, dupBack, healthAfter: healthAfter ? { ok: healthAfter.ok, missingFiles: healthAfter.missingFiles, duplicateEntries: healthAfter.duplicateEntries, orphanFiles: healthAfter.orphanFiles, existingFiles: healthAfter.existingFiles, totalMatches: healthAfter.totalMatches } : null }));
+
+  // 13c. Settings: custom backup folder, auto-import and clip auto-link toggles; Data shows restore preview.
+  const customBackupDir = join(dataDir, 'CustomBackups');
+  await nav('settings');
+  await waitFor(`!!document.getElementById('set-backup-folder')`, 4000);
+  const settingsNew = await evaluate(`(async () => {
+    const inv = window.__nexusInvoke;
+    const before = await inv('settings:get');
+    const input = document.getElementById('set-backup-folder');
+    input.value = ${JSON.stringify(customBackupDir)};
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return {
+      autoImport: !!document.getElementById('set-auto-import'),
+      clipAutoLink: !!document.getElementById('set-clip-autolink'),
+      clipChecked: document.getElementById('set-clip-autolink')?.checked,
+      autoChecked: document.getElementById('set-auto-import')?.checked,
+      pickBtn: !!document.getElementById('pick-backup-folder'),
+      rollback: before.rollback || null,
+      rollbackRow: !!document.getElementById('set-rollback-row')
+    };
+  })()`);
+  await sleep(1400);
+  const savedBackupFolder = readSetting('app_settings_v1')?.backupFolder || '';
+  const autoToggleOn = await evaluate(`(() => { const el = document.getElementById('set-auto-import'); if (!el) return null; const before = el.checked; el.click(); return { before, after: el.checked }; })()`);
+  await sleep(1300);
+  const savedAutoOn = readSetting('app_settings_v1')?.autoImportReplays;
+  await evaluate(`document.getElementById('set-auto-import')?.click()`);
+  await sleep(1300);
+  const savedAutoOff = readSetting('app_settings_v1')?.autoImportReplays;
+  const clipToggleOff = await evaluate(`(() => { const el = document.getElementById('set-clip-autolink'); if (!el) return null; const before = el.checked; el.click(); return { before, after: el.checked }; })()`);
+  await sleep(1400);
+  const savedClipOff = readSetting('app_settings_v1')?.clipAutoLink;
+  await evaluate(`document.getElementById('set-clip-autolink')?.click()`);
+  await sleep(1400);
+  const savedClipOn = readSetting('app_settings_v1')?.clipAutoLink;
+  await nav('data');
+  await waitFor(`!!document.getElementById('data-backup-now')`, 5000);
+  await sleep(400);
+  const dataCustom = await evaluate(`({ folderShown: (document.getElementById('view-root')?.innerText || '').includes(${JSON.stringify(customBackupDir)}), openBackups: !!document.getElementById('data-open-backups'), changeBtn: !!document.getElementById('data-backup-settings'), restoreCount: document.querySelectorAll('.data-restore-backup').length })`);
+  await click('#data-backup-now');
+  let customBackupFiles = [];
+  for (let i = 0; i < 30; i++) {
+    try { customBackupFiles = readdirSync(customBackupDir).filter(f => f.endsWith('.db')); } catch { customBackupFiles = []; }
+    if (customBackupFiles.length >= 1) break;
+    await sleep(200);
+  }
+  await sleep(500);
+  await waitFor(`document.querySelectorAll('.data-restore-backup').length >= 1`, 4000);
+  await click('.data-restore-backup');
+  await waitFor(`!!document.getElementById('dr-cancel')`, 4000);
+  const restorePreview = await evaluate(`(() => {
+    const text = document.getElementById('modal-container')?.innerText || '';
+    const chips = [...document.querySelectorAll('#modal-container .stat-chip')].map(el => (el.textContent || '').replace(/\\s+/g, ' ').trim());
+    return { title: document.querySelector('#modal-container .modal-title')?.textContent || '', chips, profileLine: /Profile:/i.test(text) || /Latest activity:/i.test(text), notice: /safety backup/i.test(text) };
+  })()`);
+  await click('#dr-cancel');
+  await sleep(300);
+  check('Custom backup folder, auto-import/clip-auto-link toggles and restore preview work',
+    settingsNew.autoImport && settingsNew.clipAutoLink && settingsNew.clipChecked === true && settingsNew.autoChecked === false && settingsNew.pickBtn &&
+    !!settingsNew.rollback && typeof settingsNew.rollback.available === 'boolean' && (settingsNew.rollback.available ? settingsNew.rollbackRow : !settingsNew.rollbackRow) &&
+    savedBackupFolder === customBackupDir && autoToggleOn?.after === true && savedAutoOn === true && savedAutoOff === false &&
+    clipToggleOff?.before === true && clipToggleOff?.after === false && savedClipOff === false && savedClipOn === true &&
+    dataCustom.folderShown && dataCustom.openBackups && dataCustom.changeBtn && customBackupFiles.length >= 1 && customBackupFiles.some(f => /nexus-manual-/.test(f)) &&
+    /Restore this backup/i.test(restorePreview.title) && ['Sessions', 'Matches', 'Tracked', 'Tournaments', 'Clips'].every(k => restorePreview.chips.some(c => c.startsWith(k))) && restorePreview.profileLine && restorePreview.notice,
+    JSON.stringify({ settingsNew, savedBackupFolder, autoToggleOn, savedAutoOn, savedAutoOff, clipToggleOff, savedClipOff, savedClipOn, dataCustom, customBackupFiles, restorePreview }));
+
   // 14e. Sessions: share PNG, start, edit, stop, delete with Undo.
   await nav('sessions');
   await sleep(800);
@@ -1222,9 +1386,39 @@ async function main() {
     const c = document.getElementById('share-preview');
     if (!c) return { open: false };
     const data = c.toDataURL('image/png');
-    return { open: true, title: document.querySelector('#modal-container .modal-title')?.textContent || '', w: c.width, h: c.height, bytes: data.length, copy: !!document.getElementById('share-copy'), save: !!document.getElementById('share-save') };
+    return { open: true, title: document.querySelector('#modal-container .modal-title')?.textContent || '', w: c.width, h: c.height, bytes: data.length, copy: !!document.getElementById('share-copy'), save: !!document.getElementById('share-save'), privateOpt: !!document.querySelector('[data-opt="private"]'), statsOpt: !!document.querySelector('[data-opt="stats"]') };
   })()`);
-  check('Session share image renders a PNG with Save and Copy', sesShare.open && sesShare.title.includes('Share Session Image') && sesShare.w === 1200 && sesShare.h > 500 && sesShare.bytes > 20000 && sesShare.copy && sesShare.save, JSON.stringify(sesShare));
+  check('Session share image renders a PNG with Save and Copy', sesShare.open && sesShare.title.includes('Share Session Image') && sesShare.w === 1200 && sesShare.h > 500 && sesShare.bytes > 20000 && sesShare.copy && sesShare.save && sesShare.privateOpt && sesShare.statsOpt, JSON.stringify(sesShare));
+
+  // 14e-share: Private mode hides name and avatar, stat tiles can be toggled, choices are remembered.
+  const shareNormalH = await evaluate(`document.getElementById('share-preview')?.height || 0`);
+  await evaluate(`document.querySelector('[data-opt="private"]')?.click()`);
+  await sleep(650);
+  const sharePrivate = await evaluate(`(() => {
+    const player = document.querySelector('[data-opt="player"]');
+    const avatar = document.querySelector('[data-opt="avatar"]');
+    const priv = document.querySelector('[data-opt="private"]');
+    return { checked: priv?.checked, playerDisabled: player?.disabled, playerChecked: player?.checked, avatarDisabled: avatar?.disabled, avatarChecked: avatar?.checked, h: document.getElementById('share-preview')?.height || 0 };
+  })()`);
+  await evaluate(`document.querySelector('[data-opt="stats"]')?.click()`);
+  await sleep(650);
+  const shareStatsOff = await evaluate(`({ statsChecked: document.querySelector('[data-opt="stats"]')?.checked, h: document.getElementById('share-preview')?.height || 0 })`);
+  await click('#share-close');
+  await sleep(350);
+  await click('#ses-share-btn');
+  await waitFor(`!!document.getElementById('share-preview') && !!document.querySelector('[data-opt="private"]')`, 4000);
+  await sleep(600);
+  const shareRemembered = await evaluate(`({ privateChecked: document.querySelector('[data-opt="private"]')?.checked, statsChecked: document.querySelector('[data-opt="stats"]')?.checked, playerDisabled: document.querySelector('[data-opt="player"]')?.disabled })`);
+  const shareBgBefore = await evaluate(`(() => { const cv = document.getElementById('share-preview'); return cv ? cv.getContext('2d').getImageData(5, 5, 1, 1).data.join(',') : ''; })()`);
+  await evaluate(`(() => { const p = document.querySelector('[data-opt="private"]'); if (p?.checked) p.click(); const st = document.querySelector('[data-opt="stats"]'); if (st && !st.checked) st.click(); return true; })()`);
+  await sleep(500);
+  const shareRestored = await evaluate(`({ privateChecked: document.querySelector('[data-opt="private"]')?.checked, statsChecked: document.querySelector('[data-opt="stats"]')?.checked, playerDisabled: document.querySelector('[data-opt="player"]')?.disabled, playerChecked: document.querySelector('[data-opt="player"]')?.checked, hasBg: ${JSON.stringify(Boolean(shareBgBefore))} })`);
+  check('Share private mode hides name and avatar, stat tile toggle works and choices are remembered',
+    !!sharePrivate.checked && sharePrivate.playerDisabled && !sharePrivate.playerChecked && sharePrivate.avatarDisabled && !sharePrivate.avatarChecked && sharePrivate.h < shareNormalH &&
+    shareStatsOff.statsChecked === false && shareStatsOff.h < sharePrivate.h &&
+    shareRemembered.privateChecked === true && shareRemembered.statsChecked === false && shareRemembered.playerDisabled === true &&
+    shareRestored.privateChecked === false && shareRestored.statsChecked === true && !shareRestored.playerDisabled && shareRestored.playerChecked,
+    JSON.stringify({ shareNormalH, sharePrivate, shareStatsOff, shareRemembered, shareRestored }));
   await click('#share-close');
   await sleep(350);
 
@@ -1309,8 +1503,9 @@ async function main() {
   await evaluate(`(async () => { const inv = window.__nexusInvoke; const cfg = await inv('settings:get'); await inv('settings:save', { ...cfg.settings, replaySourceFolder: ${JSON.stringify(importDir)} }); return true; })()`);
   await click('#ses-import-btn');
   await waitFor(`!!document.getElementById('imp-submit')`, 6000);
-  const importModal = await evaluate(`({ copy: /name their replay files after the session/i.test(document.getElementById('modal-container')?.innerText || ''), available: document.querySelectorAll('.imp-cb:not(:disabled)').length })`);
-  const importTargetNew = await evaluate(`(() => { const sel = document.getElementById('imp-session'); sel.value = ''; sel.dispatchEvent(new Event('change', { bubbles: true })); return sel.value === ''; })()`);
+  const importModal = await evaluate(`({ copy: /name their replay files after the session/i.test(document.getElementById('modal-container')?.innerText || ''), available: document.querySelectorAll('.imp-cb:not(:disabled)').length, defaultTarget: document.getElementById('imp-session')?.value ?? null, nameField: !!document.getElementById('imp-new-name'), nameVisible: !!document.getElementById('imp-new-name') && getComputedStyle(document.getElementById('imp-new-name-wrap')).display !== 'none', preselectedExisting: [...(document.getElementById('imp-session')?.options || [])].some(o => o.value && o.selected), chooseLabel: (document.querySelector('label[for="imp-session"]')?.textContent || '').trim() })`);
+  const importExistingToggle = await evaluate(`(() => { const sel = document.getElementById('imp-session'); const existing = [...sel.options].find(o => o.value); if (!existing) return null; sel.value = existing.value; sel.dispatchEvent(new Event('change', { bubbles: true })); const hidden = getComputedStyle(document.getElementById('imp-new-name-wrap')).display === 'none' && document.getElementById('imp-new-name').disabled === true; sel.value = ''; sel.dispatchEvent(new Event('change', { bubbles: true })); return { hidden, backVisible: getComputedStyle(document.getElementById('imp-new-name-wrap')).display !== 'none' && !document.getElementById('imp-new-name').disabled }; })()`);
+  await evaluate(`(() => { const el = document.getElementById('imp-new-name'); el.value = 'Smoke Import Session'; el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
   await evaluate(`document.getElementById('imp-select-new')?.click()`);
   await sleep(150);
   const importSelected = await evaluate(`document.querySelectorAll('.imp-cb:checked').length`);
@@ -1330,7 +1525,7 @@ async function main() {
         importCheck = {
           id: s.id, name: s.name, source: s.source, folder: s.archive_path, file: m.archived_file_path, fileName,
           origPath: m.original_file_path, origExists: existsSync(importSource),
-          fileNamedAfterSession: fileName.startsWith("Imported ") && fileName.endsWith(" - Game 01.replay") && !fileName.startsWith("Game 01"),
+          fileNamedAfterSession: fileName.startsWith('Smoke Import Session - Game 01.replay'),
           inSessionFolder: m.archived_file_path.startsWith(s.archive_path)
         };
       }
@@ -1338,9 +1533,39 @@ async function main() {
     if (!importCheck) await sleep(200);
   }
   const importRescan = await evaluate(`(async () => { const list = await window.__nexusInvoke('sessions:scanCandidates', { limit: 10 }); const c = list.find(x => x.fileName === 'smoke-import.replay'); return c ? { found: true, archived: c.alreadyArchived } : { found: false }; })()`);
-  check('Scan & Import copies replays read-only and names them after the imported session',
-    importModal.copy && importModal.available === 1 && importTargetNew && importSelected === 1 && importToast && !!importCheck && importCheck.source === 'import' && /^Imported /.test(importCheck.name) && importCheck.origExists && importCheck.origPath === importSource && importCheck.fileNamedAfterSession && importCheck.inSessionFolder && importRescan.found && importRescan.archived,
-    JSON.stringify({ importModal, importTargetNew, importSelected, importToast, importCheck, importRescan }));
+  check('Scan & Import defaults to a new session, uses the typed name and copies replays read-only',
+    importModal.copy && importModal.available === 1 && importModal.defaultTarget === '' && importModal.nameField && importModal.nameVisible && !importModal.preselectedExisting && importModal.chooseLabel === 'Target Session' && !!importExistingToggle && importExistingToggle.hidden && importExistingToggle.backVisible && importSelected === 1 && importToast && !!importCheck && importCheck.source === 'import' && importCheck.name === 'Smoke Import Session' && importCheck.origExists && importCheck.origPath === importSource && importCheck.fileNamedAfterSession && importCheck.inSessionFolder && importRescan.found && importRescan.archived,
+    JSON.stringify({ importModal, importExistingToggle, importSelected, importToast, importCheck, importRescan }));
+
+  // 14e-4. Auto-import new finished replays from the replay folder into one new imported session.
+  const autoReplay = join(importDir, 'smoke-auto.replay');
+  writeFileSync(autoReplay, Buffer.alloc(96, 7));
+  const autoOld = new Date(Date.now() - 60000);
+  utimesSync(autoReplay, autoOld, autoOld);
+  const autoRes = await evaluate(`(async () => {
+    const inv = window.__nexusInvoke;
+    const cfg = await inv('settings:get');
+    await inv('settings:save', { ...cfg.settings, replaySourceFolder: ${JSON.stringify(importDir)}, autoImportReplays: true });
+    return await inv('sessions:autoImport');
+  })()`);
+  let autoCheck = null;
+  for (let i = 0; i < 20 && !autoCheck; i++) {
+    try {
+      const d = new Database(join(dataDir, 'nexus.db'), { readonly: true });
+      const s = autoRes?.sessionId ? d.query("SELECT id, name, archive_path, source FROM sessions WHERE id = ?").get(autoRes.sessionId) : null;
+      const m = s ? d.query('SELECT archived_file_path, original_file_path FROM matches WHERE session_id = ?').get(s.id) : null;
+      d.close();
+      if (s && m && existsSync(m.archived_file_path)) {
+        autoCheck = { id: s.id, name: s.name, source: s.source, file: m.archived_file_path, origPath: m.original_file_path, origExists: existsSync(autoReplay), copiedOut: m.archived_file_path !== autoReplay && m.archived_file_path.startsWith(s.archive_path), nameMatches: s.name === autoRes.sessionName };
+      }
+    } catch { }
+    if (!autoCheck) await sleep(200);
+  }
+  await evaluate(`(async () => { const inv = window.__nexusInvoke; const cfg = await inv('settings:get'); await inv('settings:save', { ...cfg.settings, autoImportReplays: false }); return true; })()`);
+  const autoAgain = await evaluate(`window.__nexusInvoke('sessions:autoImport')`);
+  check('Auto-import copies new finished replays into one new imported session and skips archived ones',
+    autoRes?.imported === 1 && /^Imported /.test(autoRes.sessionName || '') && !!autoCheck && autoCheck.source === 'import' && autoCheck.nameMatches && /^Imported /.test(autoCheck.name) && autoCheck.origPath === autoReplay && autoCheck.origExists && autoCheck.copiedOut && autoAgain?.imported === 0,
+    JSON.stringify({ autoRes, autoCheck, autoAgain }));
 
   await click('#ses-start-btn');
   await waitFor(`!!document.getElementById('ss-name')`, 4000);
@@ -1394,7 +1619,30 @@ async function main() {
     if (existsSync(join(liveArchive.folder, 'Smoke Live Edited - Game 01.replay'))) { liveRenamedOnDisk = true; break; }
     await sleep(150);
   }
-  await sleep(500);
+  const recapOpen = await waitFor(`!!document.getElementById('recap-close')`, 6000);
+  const recapState = await evaluate(`(() => {
+    const m = document.getElementById('recap-modal');
+    const text = m?.innerText || '';
+    const chips = [...(m?.querySelectorAll('.stat-chip') || [])].map(el => (el.textContent || '').replace(/\\s+/g, ' ').trim());
+    const wanted = ['Games 1', 'Wins 1', 'Kills 5', 'Deaths 2', 'Assists 1'];
+    return {
+      open: !!m && /Session Recap/i.test(document.querySelector('#modal-container .modal-title')?.textContent || ''),
+      name: text.includes('Smoke Live Edited'),
+      totals: wanted.every(w => chips.includes(w)),
+      chips,
+      best: /Best match:/i.test(text),
+      replay: text.includes('Smoke Live Edited - Game 01.replay'),
+      openFolder: !!document.getElementById('recap-open-folder'),
+      shareBtn: !!document.getElementById('recap-share')
+    };
+  })()`);
+  await click('#recap-share');
+  const recapShareOpen = await waitFor(`!!document.getElementById('share-preview') && /Share Session Image/i.test(document.querySelector('#modal-container .modal-title')?.textContent || '')`, 6000);
+  await click('#share-close');
+  await sleep(400);
+  check('Session recap after stop shows totals, best match, replay files and Share Image',
+    recapOpen && recapState.open && recapState.name && recapState.totals && recapState.best && recapState.replay && recapState.openFolder && recapState.shareBtn && recapShareOpen,
+    JSON.stringify({ recapOpen, recapState, recapShareOpen }));
   const stopped = await evaluate(`({ badge: document.getElementById('nav-badge-session')?.className || '', hasStop: !!document.getElementById('ses-stop-btn'), hasStart: !!document.getElementById('ses-start-btn'), keptEdit: [...document.querySelectorAll('.ses-pick')].some(e => e.innerText.includes('Smoke Live Edited')), toast: [...document.querySelectorAll('.toast.ok')].some(t => /replay file.*renamed/i.test(t.textContent || '')) })`);
   check('Session start, edit and stop work', liveState.stopBtn && liveState.badge.includes('live') && liveState.stopLabel === 'Stop Session' && /Valorant/.test(liveState.gameBadge) && editedSes.picked && editedSes.detail && stopModal && stopped.hasStart && !stopped.hasStop && stopped.badge.includes('hidden') && stopped.keptEdit, JSON.stringify({ liveState, editedSes, stopModal, stopped }));
 
@@ -1514,6 +1762,9 @@ async function main() {
   check('Info view shows Discord, GitHub and About', info.discord && info.github && info.about, JSON.stringify(info));
   await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))`);
   await sleep(400);
+  const paletteCommands = await evaluate(`[...document.querySelectorAll('#cmd-list .cmd-item')].map(e => e.innerText)`);
+  const wantedCommands = ['Back Up Now', 'Organize Replay Files', 'Open Backups Folder', 'Check Archive Health'];
+  const paletteExtraOk = wantedCommands.every(label => paletteCommands.some(t => t.includes(label)));
   await evaluate(`(() => { const el = document.getElementById('cmd-search'); if (el) { el.value = 'Info'; el.dispatchEvent(new Event('input', { bubbles: true })); } return true; })()`);
   await sleep(450);
   const paletteHits = await evaluate(`[...document.querySelectorAll('#cmd-list .cmd-item')].filter(e => e.innerText.includes('Go to Info')).length`);
@@ -1521,6 +1772,7 @@ async function main() {
   await sleep(600);
   const paletteNav = await evaluate(`document.getElementById('page-title')?.textContent === 'Info' && document.querySelector('.nav-item.active')?.dataset.nav === 'info'`);
   check('Command palette finds and opens Info', paletteHits === 1 && paletteNav, JSON.stringify({ paletteHits, paletteNav }));
+  check('Command palette has Back Up Now, Organize Replay Files, Open Backups Folder and Check Archive Health', paletteExtraOk, JSON.stringify(paletteCommands.slice(0, 30)));
   const darkBefore = await evaluate(`({ accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(), radius: getComputedStyle(document.documentElement).getPropertyValue('--corner-radius').trim(), pattern: document.documentElement.dataset.pattern || '' })`);
   await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }))`);
   await sleep(600);

@@ -581,6 +581,36 @@ public sealed class ReplayWatcherService : IDisposable
         }
     }
 
+    /// <summary>
+    /// Copies new finished replays from the replay folder into one new imported session.
+    /// Files that are still being written, live replays, archived duplicates and files changed in the last 10 seconds are skipped.
+    /// </summary>
+    public (int Imported, string? SessionId, string? SessionName) AutoImportNewReplays()
+    {
+        if (!_settings.Current.AutoImportReplays) return (0, null, null);
+        if (Interlocked.CompareExchange(ref _autoImportBusy, 1, 0) != 0) return (0, null, null);
+        try
+        {
+            var candidates = ScanExistingReplays(200)
+                .Where(c => !c.AlreadyArchived && !c.IsLive)
+                .Where(c =>
+                {
+                    try { return (DateTime.UtcNow - File.GetLastWriteTimeUtc(c.FilePath)).TotalSeconds >= 10; }
+                    catch { return false; }
+                })
+                .Select(c => c.FilePath)
+                .ToList();
+            if (candidates.Count == 0) return (0, null, null);
+            var imported = ImportReplays(candidates, null, null, out _);
+            if (imported.Count == 0) return (0, null, null);
+            return (imported.Count, imported[0].SessionId, imported[0].SessionName);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _autoImportBusy, 0);
+        }
+    }
+
     public List<CandidateReplayFile> ScanExistingReplays(int limit = 60)
     {
         var source = _settings.Current.ReplaySourceFolder;
@@ -633,10 +663,15 @@ public sealed class ReplayWatcherService : IDisposable
         return results;
     }
 
+    private int _autoImportBusy;
+
     public List<MatchRecord> ImportReplays(List<string> filePaths, string? targetSessionId = null)
-        => ImportReplays(filePaths, targetSessionId, out _);
+        => ImportReplays(filePaths, targetSessionId, null, out _);
 
     public List<MatchRecord> ImportReplays(List<string> filePaths, string? targetSessionId, out List<string> duplicateNames)
+        => ImportReplays(filePaths, targetSessionId, null, out duplicateNames);
+
+    public List<MatchRecord> ImportReplays(List<string> filePaths, string? targetSessionId, string? newSessionName, out List<string> duplicateNames)
     {
         duplicateNames = new List<string>();
         SessionRecord? session = !string.IsNullOrWhiteSpace(targetSessionId)
@@ -651,7 +686,10 @@ public sealed class ReplayWatcherService : IDisposable
         if (session == null)
         {
             // Make a finished imported session directly. The running session (if any) stays active.
-            var importedName = $"Imported {DateTime.Now:MMM dd · HH:mm}";
+            var importedName = string.IsNullOrWhiteSpace(newSessionName)
+                ? $"Imported {DateTime.Now:MMM dd · HH:mm}"
+                : newSessionName.Trim();
+            if (importedName.Length > 80) importedName = importedName[..80].Trim();
             var archiveDir = BuildArchiveDir("fortnite", SanitizeFolderName(importedName));
             Directory.CreateDirectory(archiveDir);
             var nowIso = DateTime.UtcNow.ToString("O");

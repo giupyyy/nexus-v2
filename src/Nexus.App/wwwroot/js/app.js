@@ -16,6 +16,7 @@ import { renderSettings } from './views/settings.js';
 import { renderData } from './views/data.js';
 import { renderInfo } from './views/info.js';
 import { checkUpdatesOnStartup, showUpdateModal } from './update.js';
+import { showSessionRecap } from './session-recap.js';
 
 export const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', subtitle: 'Your overview, live session and system status' },
@@ -494,6 +495,7 @@ async function completeStopActiveSession() {
     }
     await refreshShellStatus();
     if (appState.route === 'dashboard' || appState.route === 'sessions' || appState.route === 'tracker') navigate(appState.route);
+    if (stopped?.id) setTimeout(() => { showSessionRecap(stopped.id); }, 100);
   } catch (err) {
     toast(err.message, 'error');
   }
@@ -604,6 +606,50 @@ function openCommandPalette() {
           else toast(r?.message || 'Update check failed.', 'warn');
         } catch (err) {
           toast(err.message || 'Update check failed.', 'error');
+        }
+      }
+    },
+    {
+      label: 'Back Up Now', hint: 'Data', icon: 'download',
+      run: async () => {
+        try {
+          const r = await invoke('data:createBackup');
+          toast(r?.message || 'Backup created.', 'ok');
+          if (appState.route === 'data') navigate('data');
+        } catch (err) {
+          toast(err.message || 'Could not create a backup.', 'error');
+        }
+      }
+    },
+    {
+      label: 'Organize Replay Files', hint: 'Sessions', icon: 'folder',
+      run: async () => {
+        try {
+          const r = await invoke('sessions:organizeArchive');
+          toast(r?.message || 'Replay folders organized.', 'ok');
+          await refreshShellStatus();
+          if (appState.route === 'sessions') navigate('sessions');
+        } catch (err) {
+          toast(err.message || 'Could not organize replay files.', 'error');
+        }
+      }
+    },
+    {
+      label: 'Open Backups Folder', hint: 'Data', icon: 'folder',
+      run: async () => {
+        try { await invoke('data:openFolder', { which: 'backups' }); }
+        catch (err) { toast(err.message || 'Could not open the backups folder.', 'error'); }
+      }
+    },
+    {
+      label: 'Check Archive Health', hint: 'Data', icon: 'shield',
+      run: async () => {
+        try {
+          const h = await invoke('archive:health');
+          navigate('data');
+          toast(h?.ok ? 'Archive health: everything is healthy.' : `Archive health: ${h?.issues?.length || 0} item(s) need attention.`, h?.ok ? 'ok' : 'warn');
+        } catch (err) {
+          toast(err.message || 'Could not check the archive.', 'error');
         }
       }
     },

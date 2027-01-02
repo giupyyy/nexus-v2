@@ -13,8 +13,19 @@ public sealed class BackupInfo
     public string Path { get; set; } = string.Empty;
     public string CreatedAtUtc { get; set; } = string.Empty;
     public long SizeBytes { get; set; }
-    // auto | manual | safety | backup
+    // auto | manual | safety | pre-update | backup
     public string Kind { get; set; } = "backup";
+}
+
+public sealed class BackupPreview
+{
+    public int Sessions { get; set; }
+    public int Matches { get; set; }
+    public int TrackedMatches { get; set; }
+    public int Tournaments { get; set; }
+    public int Clips { get; set; }
+    public string ProfileName { get; set; } = string.Empty;
+    public string LatestActivityUtc { get; set; } = string.Empty;
 }
 
 public sealed class DeletedItemRecord
@@ -123,15 +134,41 @@ public sealed class DataSafetyService
     public const int AutoBackupKeep = 7;
 
     private readonly DatabaseService _db;
-    private readonly string _backupDir;
+    private readonly string _defaultBackupDir;
+    private string _backupDir;
     private readonly object _gate = new();
 
     public string BackupDirectory => _backupDir;
+    public string DefaultBackupDirectory => _defaultBackupDir;
 
     public DataSafetyService(DatabaseService db)
     {
         _db = db;
-        _backupDir = Path.Combine(db.DataDirectory, "backups");
+        _defaultBackupDir = Path.Combine(db.DataDirectory, "backups");
+        _backupDir = _defaultBackupDir;
+    }
+
+    /// <summary>Uses a chosen backup folder, or the default folder when empty or invalid.</summary>
+    public void SetBackupDirectory(string? folder)
+    {
+        lock (_gate)
+        {
+            if (string.IsNullOrWhiteSpace(folder))
+            {
+                _backupDir = _defaultBackupDir;
+                return;
+            }
+            try
+            {
+                var full = Path.GetFullPath(folder.Trim());
+                Directory.CreateDirectory(full);
+                _backupDir = full;
+            }
+            catch
+            {
+                _backupDir = _defaultBackupDir;
+            }
+        }
     }
 
     /// <summary>Creates one automatic backup per day (first NEXUS start of the day), keeping the newest 7.</summary>
@@ -222,6 +259,7 @@ public sealed class DataSafetyService
         var kind = name.StartsWith("nexus-auto-", StringComparison.OrdinalIgnoreCase) ? "auto"
             : name.StartsWith("nexus-manual-", StringComparison.OrdinalIgnoreCase) ? "manual"
             : name.StartsWith("nexus-safety-", StringComparison.OrdinalIgnoreCase) ? "safety"
+            : name.StartsWith("nexus-pre-update-", StringComparison.OrdinalIgnoreCase) ? "pre-update"
             : "backup";
         long size = 0;
         DateTime created = DateTime.UtcNow;
@@ -280,12 +318,70 @@ public sealed class DataSafetyService
     {
         var check = DatabaseService.ValidateDatabaseFile(path);
         BackupInfo? info = null;
+        BackupPreview? preview = null;
         try
         {
-            if (check.ok && File.Exists(path)) info = DescribeFile(path);
+            if (check.ok && File.Exists(path))
+            {
+                info = DescribeFile(path);
+                preview = ReadPreview(path);
+            }
         }
         catch { }
-        return new { ok = check.ok, valid = check.ok, message = check.message, path, backup = info };
+        return new { ok = check.ok, valid = check.ok, message = check.message, path, backup = info, preview };
+    }
+
+    /// <summary>Reads a short summary of what a backup contains so the restore dialog can show it first.</summary>
+    public static BackupPreview? ReadPreview(string path)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+            using var conn = new SqliteConnection($"Data Source={path};Mode=ReadOnly;Pooling=False");
+            conn.Open();
+            var preview = new BackupPreview();
+            int Count(string table)
+            {
+                try
+                {
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = $"SELECT COUNT(*) FROM {table}";
+                    var value = cmd.ExecuteScalar();
+                    return value == null || value == DBNull.Value ? 0 : Convert.ToInt32(value);
+                }
+                catch { return 0; }
+            }
+            preview.Sessions = Count("sessions");
+            preview.Matches = Count("matches");
+            preview.TrackedMatches = Count("tracked_matches");
+            preview.Tournaments = Count("tournaments");
+            preview.Clips = Count("clips");
+            try
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = "SELECT value FROM settings WHERE key = 'app_profile_v1'";
+                var raw = cmd.ExecuteScalar() as string;
+                if (!string.IsNullOrWhiteSpace(raw))
+                {
+                    using var doc = JsonDocument.Parse(raw);
+                    if (doc.RootElement.TryGetProperty("displayName", out var name))
+                        preview.ProfileName = name.GetString() ?? string.Empty;
+                }
+            }
+            catch { }
+            try
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = "SELECT MAX(ts) FROM (SELECT MAX(started_at_utc) AS ts FROM sessions UNION ALL SELECT MAX(created_at_utc) AS ts FROM tracked_matches)";
+                preview.LatestActivityUtc = cmd.ExecuteScalar() as string ?? string.Empty;
+            }
+            catch { }
+            return preview;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static void TryDelete(string path)

@@ -1,0 +1,106 @@
+// Session recap shown right after a session stops: totals, best match, replay names and sharing.
+import { invoke } from './bridge.js';
+import { icon } from './icons.js';
+import { esc, fmtDateTime, fmtDuration, toast, openModal } from './ui.js';
+import { openSessionShareModal } from './share.js';
+
+const GAME_NAMES = {
+  fortnite: 'Fortnite', valorant: 'Valorant', cs2: 'Counter-Strike 2', lol: 'League of Legends',
+  dota2: 'Dota 2', pubg: 'PUBG: Battlegrounds', rocketleague: 'Rocket League', general: 'Any game'
+};
+const gameLabel = (id) => GAME_NAMES[id] || (id ? String(id) : 'Game');
+
+export async function showSessionRecap(sessionId, ctx) {
+  if (!sessionId) return;
+  let recap = null;
+  try {
+    recap = await invoke('sessions:recap', { id: sessionId });
+  } catch (err) {
+    toast(err.message || 'Could not load the session recap.', 'warn');
+    return;
+  }
+  if (!recap?.session) return;
+  const s = recap.session;
+  const t = recap.totals || {};
+  const replays = Array.isArray(recap.replays) ? recap.replays : [];
+  const best = recap.bestMatch;
+
+  openModal({
+    title: 'Session Recap',
+    size: 'wide',
+    bodyHtml: `
+      <div class="stack-12" id="recap-modal">
+        <div class="row-between" style="flex-wrap:wrap;gap:10px">
+          <div>
+            <div class="eyebrow">Session complete</div>
+            <h3 style="font-family:var(--font-display);font-size:22px;font-weight:700;margin:4px 0 2px">${esc(s.name)}</h3>
+            <div class="card-sub">${fmtDateTime(s.startedAtUtc)} · ${esc(s.mode || 'No mode')} · ${esc(gameLabel(s.game))}</div>
+          </div>
+          <span class="badge badge-volt">${icon('check', 11)} SAVED</span>
+        </div>
+        <div class="row-wrap">
+          <span class="stat-chip">Games <strong>${t.games ?? 0}</strong></span>
+          <span class="stat-chip">Wins <strong>${t.wins ?? 0}</strong></span>
+          <span class="stat-chip">Losses <strong>${t.losses ?? 0}</strong></span>
+          <span class="stat-chip">Kills <strong>${t.kills ?? 0}</strong></span>
+          <span class="stat-chip">Deaths <strong>${t.deaths ?? 0}</strong></span>
+          <span class="stat-chip">Assists <strong>${t.assists ?? 0}</strong></span>
+          <span class="stat-chip">K/D <strong>${t.kd !== null && t.kd !== undefined ? Number(t.kd).toFixed(2) : '—'}</strong></span>
+          ${t.playedSeconds ? `<span class="stat-chip">Play time <strong>${esc(fmtDuration(t.playedSeconds))}</strong></span>` : ''}
+        </div>
+        ${best ? `
+          <div class="notice-bar">
+            ${icon('star', 16)}
+            <span><strong>Best match:</strong> ${esc(best.title)} · ${esc(best.result)} · ${esc(best.line)}</span>
+          </div>` : ''}
+        <div>
+          <div class="card-title" style="margin-bottom:6px">${icon('folder', 14)}<span>Replay files (${replays.length})</span></div>
+          ${replays.length === 0
+            ? `<div class="mini-empty">${icon('info', 15)}<span>No archived replay files in this session.</span></div>`
+            : `<div class="data-list" style="max-height:210px;overflow:auto" id="recap-replays">
+                ${replays.map((r) => `
+                  <div class="data-row" style="padding:8px 10px">
+                    <div class="data-row-main">
+                      <div class="data-row-title" style="font-size:12px">${esc(r.label)} ${r.exists ? '' : '<span class="badge badge-warn">Missing file</span>'}</div>
+                      <div class="mono" style="font-size:11px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(r.fileName || '')}">${esc(r.fileName || '')}</div>
+                    </div>
+                  </div>`).join('')}
+              </div>`}
+        </div>
+        <div class="mono" style="font-size:11px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(recap.archiveFolder || '')}">Folder: ${esc(recap.archiveFolder || '—')}</div>
+      </div>
+    `,
+    footerHtml: `
+      <button class="btn btn-ghost" id="recap-close" type="button">Close</button>
+      <button class="btn" id="recap-open-folder" type="button">${icon('folder', 14)}<span>Open Folder</span></button>
+      <button class="btn btn-primary" id="recap-share" type="button">${icon('share', 14)}<span>Share Image</span></button>
+    `,
+    onMount: (el, close) => {
+      el.querySelector('#recap-close').addEventListener('click', close);
+      el.querySelector('#recap-open-folder')?.addEventListener('click', async () => {
+        try {
+          await invoke('sessions:openArchive', { id: s.id });
+        } catch (err) {
+          toast(err.message || 'The session archive folder was not found.', 'warn');
+        }
+      });
+      el.querySelector('#recap-share')?.addEventListener('click', async () => {
+        try {
+          const [profile, detail] = await Promise.all([
+            invoke('profile:get'),
+            invoke('sessions:get', { id: s.id })
+          ]);
+          close();
+          openSessionShareModal({
+            profile,
+            session: detail?.session || s,
+            matches: detail?.matches || [],
+            tracked: detail?.tracked || []
+          });
+        } catch (err) {
+          toast(err.message || 'Could not open the share card.', 'error');
+        }
+      });
+    }
+  });
+}

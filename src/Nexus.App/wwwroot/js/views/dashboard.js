@@ -91,6 +91,8 @@ function computeInsights(matches) {
   };
 }
 
+let recentFavOnly = false;
+
 export async function renderDashboard(root, ctx) {
   const [dash, tournaments, settingsBundle, cust, matches, profileRes, statsRes, careerRes] = await Promise.all([
     invoke('dashboard:get'),
@@ -110,6 +112,7 @@ export async function renderDashboard(root, ctx) {
   const allStats = stats.all || { matches: 0 };
   const byGame = stats.byGame || {};
   const trackedRecent = Array.isArray(stats.recent) ? stats.recent : [];
+  const visibleRecent = recentFavOnly ? trackedRecent.filter((m) => m.isFavorite) : trackedRecent;
   const displayName = String(profileRes?.displayName || '').trim();
   const hour = new Date().getHours();
   const greeting = hour < 5 ? 'Still up' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
@@ -365,7 +368,10 @@ export async function renderDashboard(root, ctx) {
             <div class="card-title">${icon('matches', 15)}<span>Recent Matches</span></div>
             <div class="card-sub">Latest tracked matches from every game</div>
           </div>
-          <button class="btn btn-sm btn-ghost" id="dash-all-matches" type="button">Open History</button>
+          <div class="row" style="gap:6px">
+            <button class="btn btn-sm ${recentFavOnly ? 'btn-cyan' : 'btn-ghost'}" id="dash-fav-filter" type="button" aria-pressed="${recentFavOnly ? 'true' : 'false'}" title="Show favorite matches only">${icon('star', 13)}<span>Favorites</span></button>
+            <button class="btn btn-sm btn-ghost" id="dash-all-matches" type="button">Open History</button>
+          </div>
         </div>
         ${trackedRecent.length === 0
           ? emptyState({
@@ -374,7 +380,9 @@ export async function renderDashboard(root, ctx) {
               desc: 'Play a tracked game. Each finished match appears here automatically.',
               actionHtml: `<button class="btn btn-primary btn-sm" id="dash-recent-setup" type="button">${icon('radar', 14)}<span>Open Auto Tracking</span></button>`
             })
-          : `<div class="table-wrap">
+          : visibleRecent.length === 0
+            ? `<div class="mini-empty">${icon('star', 15)}<span>No favorite matches yet. Click a star on any match to add one.</span></div>`
+            : `<div class="table-wrap">
               <table class="data-table">
                 <thead>
                   <tr>
@@ -385,22 +393,29 @@ export async function renderDashboard(root, ctx) {
                     <th>K/D</th>
                     <th>Damage</th>
                     <th>When</th>
+                    <th style="text-align:right">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  ${trackedRecent.slice(0, 8).map((m) => {
+                  ${visibleRecent.slice(0, 8).map((m) => {
                     const meta = gameMeta(m.game);
                     const kd = kdOf(m);
                     const tone = resultTone(m);
                     return `
                       <tr>
                         <td><span class="tracker-game-tag">${esc(meta.short)}</span> <span style="font-weight:600">${esc(meta.name)}</span></td>
-                        <td style="color:var(--text-secondary)">${esc(detailOf(m))} <button class="dash-fav-btn ${m.isFavorite ? 'is-fav' : ''}" type="button" data-dash-fav="${esc(m.id)}" data-fav-next="${m.isFavorite ? '0' : '1'}" title="${m.isFavorite ? 'Remove from favorites' : 'Add to favorites'}" aria-label="${m.isFavorite ? 'Remove from favorites' : 'Add to favorites'}">${icon('star', 11)}</button></td>
+                        <td style="color:var(--text-secondary)">${esc(detailOf(m))} <button class="dash-fav-btn ${m.isFavorite ? 'is-fav' : ''}" type="button" data-dash-fav="${esc(m.id)}" data-fav-next="${m.isFavorite ? '0' : '1'}" title="${m.isFavorite ? 'Remove from favorites' : 'Add to favorites'}" aria-label="${m.isFavorite ? 'Remove from favorites' : 'Add to favorites'}">${icon('star', 13)}</button></td>
                         <td class="${tone === 'win' ? 'tr-result win' : tone === 'loss' ? 'tr-result loss' : ''}">${esc(resultOf(m))}</td>
                         <td class="mono">${esc(nOrNa(m.kills))} / ${esc(nOrNa(m.deaths))} / ${esc(nOrNa(m.assists))}</td>
                         <td class="mono">${kd === null ? 'N/A' : kd.toFixed(2)}</td>
                         <td class="mono">${hasNum(m.damage) ? Math.round(Number(m.damage)).toLocaleString('en-US') : 'N/A'}</td>
                         <td style="color:var(--text-muted);font-size:11.5px">${esc(fmtRelative(m.startedAtUtc))}</td>
+                        <td style="text-align:right;white-space:nowrap">
+                          <div class="row" style="gap:2px;justify-content:flex-end">
+                            <button class="dash-act-btn" data-dash-edit="${esc(m.id)}" type="button" title="Edit match" aria-label="Edit match">${icon('edit', 13)}</button>
+                            <button class="dash-act-btn" data-dash-open="${esc(m.id)}" type="button" title="Open match details" aria-label="Open match details">${icon('arrowRight', 13)}</button>
+                          </div>
+                        </td>
                       </tr>`;
                   }).join('')}
                 </tbody>
@@ -687,6 +702,23 @@ export async function renderDashboard(root, ctx) {
   root.querySelector('#dash-view-sessions')?.addEventListener('click', () => ctx.navigate('sessions'));
   root.querySelector('#dash-sessions-link')?.addEventListener('click', () => ctx.navigate('sessions'));
   root.querySelector('#dash-all-matches')?.addEventListener('click', () => ctx.navigate('tracker', { pane: 'stats' }));
+  root.querySelector('#dash-fav-filter')?.addEventListener('click', () => {
+    recentFavOnly = !recentFavOnly;
+    ctx.navigate('dashboard');
+  });
+  root.querySelectorAll('[data-dash-edit]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = btn.dataset.dashEdit;
+      ctx.navigate('tracker', { pane: 'stats', matchId: id, editMatchId: id });
+    });
+  });
+  root.querySelectorAll('[data-dash-open]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      ctx.navigate('tracker', { pane: 'stats', matchId: btn.dataset.dashOpen });
+    });
+  });
   root.querySelectorAll('[data-dash-fav]').forEach((btn) => {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();

@@ -597,6 +597,8 @@
 }
 .share-check:hover { border-color: var(--border-default); color: var(--text-primary); }
 .share-check input { accent-color: var(--accent); width: 15px; height: 15px; }
+.share-check.is-disabled { opacity: 0.5; cursor: not-allowed; }
+.share-check.is-disabled input { cursor: not-allowed; }
 
 /* ---------- Settings page two-column layout ---------- */
 .settings-grid { align-items: start; }

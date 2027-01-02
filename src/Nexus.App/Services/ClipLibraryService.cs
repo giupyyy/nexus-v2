@@ -21,7 +21,7 @@ public sealed class ClipLibraryService
         _settings = settings;
     }
 
-    public List<ClipRecord> ScanAndRefresh()
+    public List<ClipRecord> ScanAndRefresh(bool autoLink = false)
     {
         var configuredRoots = _settings.Current.ClipFolders
             .Where(f => !string.IsNullOrWhiteSpace(f))
@@ -89,7 +89,21 @@ public sealed class ClipLibraryService
         }
 
         _db.RemoveMissingClips(configuredSet, scannedRoots, existingPaths);
-        return GetAllWithSuggestions();
+        var clips = GetAllWithSuggestions();
+        if (autoLink)
+        {
+            foreach (var clip in clips)
+            {
+                if (string.IsNullOrEmpty(clip.MatchId) && !string.IsNullOrEmpty(clip.SuggestedMatchId))
+                {
+                    _db.UpdateClipMetadata(clip.Id, clip.SuggestedMatchId, clip.IsFavorite, clip.Tags, clip.Notes);
+                    clip.MatchId = clip.SuggestedMatchId;
+                }
+            }
+            if (clips.Any(c => c.MatchId != null && c.SuggestedMatchId != null && c.MatchId == c.SuggestedMatchId))
+                clips = GetAllWithSuggestions();
+        }
+        return clips;
     }
 
     public List<ClipRecord> GetAllWithSuggestions()

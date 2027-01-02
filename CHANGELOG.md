@@ -2,6 +2,25 @@
 
 Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 
+## [0.14.0] - 2027-01-02
+
+### Added
+
+- **Archive health check and safe repair.** Data & Repair scans archived replay files and folders. Missing files can be relinked to their moved `.replay` file, dead or duplicate entries can be removed with Undo, and orphan replay files are listed with a copy-path action. No disk file is deleted by a repair.
+- **Custom backup folder and restore preview.** Pick a backup folder in Settings; daily automatic backups, manual backups, pre-update backups and safety backups use it. Before a restore, NEXUS shows what the backup contains (sessions, matches, tracked matches, tournaments, clips and profile).
+- **Automatic replay import.** Optional setting checks the replay folder every 20 seconds and copies new finished replays into one new imported session. Files still being written and live replays are skipped.
+- **Session recap after stop.** Stopping a session opens a recap with totals, best match and replay files, plus Share Image and Open Folder buttons.
+- **Update rollback.** The app files from before an update are saved. If a new version fails to start, NEXUS restores the previous version automatically. Settings has a Go Back button for manual rollback after an update.
+- **Clip auto-link setting.** Rescans link clips near a match time automatically (on by default). Links can still be changed by hand on the Clips page.
+
+### Improved
+
+- **Replay import defaults to a new session.** The import dialog always starts on Create a new imported session and offers an optional session name field before import. Choose an existing session only when you want one.
+- **Dashboard Recent Matches actions.** Bigger favorite star, an Actions column with Edit and Open buttons, and a Favorites filter.
+- **Command palette commands.** Added Back Up Now, Organize Replay Files, Open Backups Folder and Check Archive Health.
+- **Private share option.** Share cards can hide the player name and avatar, show or hide stat tiles, and remember these choices for next time.
+- Session folders and missing archive paths are reported in Data & Repair; pre-update backups have their own label.
+
 ## [0.13.0] - 2027-01-02
 
 ### Added

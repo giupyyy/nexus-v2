@@ -1077,6 +1077,12 @@ export async function renderTracker(root, ctx, options = {}) {
     }
   }
 
+  // Quick-edit jump from the Dashboard opens the correction modal for this match.
+  if (options?.editMatchId) {
+    const matchToEdit = (bundle?.recent || []).find((x) => x.id === String(options.editMatchId));
+    if (matchToEdit) openEditModal(matchToEdit);
+  }
+
   const offStatus = on('tracking:status', (ov) => {
     if (disposed) return;
     overview = ov;

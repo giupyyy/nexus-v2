@@ -461,7 +461,6 @@ async function openImportReplaysModal(sessions, defaultSessionId, onDone) {
   }
 
   const replaySessions = sessions.filter((s) => !s.game || ['fortnite', 'general'].includes(String(s.game).toLowerCase()));
-  const preselect = replaySessions.some((s) => s.id === defaultSessionId) ? defaultSessionId : '';
 
   openModal({
     title: 'Scan & Import Replays (Read-Only Copy)',
@@ -472,11 +471,16 @@ async function openImportReplaysModal(sessions, defaultSessionId, onDone) {
         <span>Originals stay completely untouched in your replay folder. Selected .replay files are copied read-only into the session folder. Finished sessions name their replay files after the session as <strong>Game 01, Game 02, …</strong></span>
       </div>
       <div class="field">
-        <label class="field-label" for="imp-session">Target Session (optional)</label>
+        <label class="field-label" for="imp-session">Target Session</label>
         <select class="select" id="imp-session">
-          <option value="">Create a new imported session</option>
-          ${replaySessions.map((s) => `<option value="${esc(s.id)}" ${s.id === preselect ? 'selected' : ''}>${esc(s.name)} (${s.matchCount} games)</option>`).join('')}
+          <option value="" selected>Create a new imported session</option>
+          ${replaySessions.map((s) => `<option value="${esc(s.id)}">${esc(s.name)} (${s.matchCount} games)</option>`).join('')}
         </select>
+      </div>
+      <div class="field" id="imp-new-name-wrap">
+        <label class="field-label" for="imp-new-name">New session name (optional)</label>
+        <input class="input" id="imp-new-name" maxlength="80" autocomplete="off" spellcheck="false" placeholder="Imported (date and time)" />
+        <div class="field-hint" style="margin-top:5px">Leave empty to use “Imported” with the current date and time. Replay files are named after the new session.</div>
       </div>
       ${candidates.length === 0
         ? `<div style="padding:20px;text-align:center;color:var(--text-muted)">No .replay files found in your replay folder. Choose the folder in Settings.</div>`
@@ -511,6 +515,16 @@ async function openImportReplaysModal(sessions, defaultSessionId, onDone) {
     `,
     onMount: (el, close) => {
       el.querySelector('#imp-cancel').addEventListener('click', close);
+      const targetSel = el.querySelector('#imp-session');
+      const nameWrap = el.querySelector('#imp-new-name-wrap');
+      const nameInput = el.querySelector('#imp-new-name');
+      const syncNameField = () => {
+        const creatingNew = !targetSel.value;
+        nameWrap.style.display = creatingNew ? '' : 'none';
+        nameInput.disabled = !creatingNew;
+      };
+      targetSel.addEventListener('change', syncNameField);
+      syncNameField();
       el.querySelector('#imp-select-new')?.addEventListener('click', () => {
         el.querySelectorAll('.imp-cb:not(:disabled)').forEach((cb) => { cb.checked = true; });
       });
@@ -525,9 +539,10 @@ async function openImportReplaysModal(sessions, defaultSessionId, onDone) {
           return;
         }
         btn.disabled = true;
-        const sessionId = el.querySelector('#imp-session').value || null;
+        const sessionId = targetSel.value || null;
+        const sessionName = sessionId ? null : (nameInput.value.trim() || null);
         try {
-          const res = await invoke('sessions:importReplays', { filePaths: picked, sessionId });
+          const res = await invoke('sessions:importReplays', { filePaths: picked, sessionId, sessionName });
           close();
           if (res.importedCount > 0) toast(`Copied ${res.importedCount} replay(s) safely into NEXUS.`, 'ok');
           if (res.duplicateCount > 0) {

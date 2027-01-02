@@ -107,17 +107,25 @@ public class UpdateTests
         var script = UpdateInstaller.BuildHelperScript(
             "installer", @"C:\Temp\NEXUS-Update\0.9.0", @"C:\Temp\NEXUS-Update\0.9.0\NEXUS-Setup-0.9.0.exe",
             @"C:\Users\O'Brien\AppData\Local\Programs\NEXUS", @"C:\Users\O'Brien\AppData\Local\Programs\NEXUS\NEXUS.exe",
-            null, @"C:\Users\O'Brien\AppData\Local\NEXUS\logs", @"C:\Users\O'Brien\AppData\Local\NEXUS\WebView2", 4242);
+            null, @"C:\Users\O'Brien\AppData\Local\NEXUS\logs", @"C:\Users\O'Brien\AppData\Local\NEXUS\WebView2", 4242,
+            @"C:\Users\O'Brien\AppData\Local\NEXUS\update-rollback", "0.13.0");
 
         Assert.Contains("$waitPid = 4242", script);
         Assert.Contains("'C:\\Users\\O''Brien\\AppData\\Local\\Programs\\NEXUS'", script);
+        Assert.Contains("$rollbackDir = 'C:\\Users\\O''Brien\\AppData\\Local\\NEXUS\\update-rollback'", script);
+        Assert.Contains("$previousVersion = '0.13.0'", script);
         Assert.Contains("/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS /LOG=", script);
         Assert.Contains("Start-Process -FilePath $setup", script);
-        Assert.Contains("$code -eq 0", script);
+        Assert.Contains("if ($code -eq 0) { $updateOk = $true; break }", script);
         Assert.Contains("msedgewebview2.exe", script);
         Assert.Contains("Start-Process -FilePath $exePath", script);
         Assert.Contains("update.log", script);
-        Assert.DoesNotContain("robocopy", script);
+        Assert.Contains("& robocopy $appDir $rollbackDir /E", script);
+        Assert.Contains("rollback-meta.json", script);
+        Assert.Contains("Start-Sleep -Seconds 8", script);
+        Assert.Contains("New version started OK", script);
+        Assert.Contains("Restore-PreviousVersion 'New version is not running", script);
+        Assert.Contains("Restore-PreviousVersion 'Update did not complete", script);
     }
 
     [Fact]
@@ -125,14 +133,106 @@ public class UpdateTests
     {
         var script = UpdateInstaller.BuildHelperScript(
             "portable", @"C:\Temp\work", @"C:\Temp\work\update.zip", @"D:\Apps\NEXUS", @"D:\Apps\NEXUS\NEXUS.exe",
-            @"C:\Temp\work\extracted", null, null, 0);
+            @"C:\Temp\work\extracted", null, null, 0, @"D:\Apps\NEXUS-rollback", "0.9.0");
 
         Assert.Contains("$waitPid = 0", script);
         Assert.Contains("-le 5", script);
         Assert.Contains("& robocopy $sourceDir $appDir", script);
-        Assert.Contains("$code -lt 8", script);
+        Assert.Contains("if ($code -lt 8) { $updateOk = $true; break }", script);
         Assert.Contains("Start-Process -FilePath $exePath", script);
         Assert.DoesNotContain("/VERYSILENT", script);
+        Assert.Contains("$rollbackDir = 'D:\\Apps\\NEXUS-rollback'", script);
+        Assert.Contains("& robocopy $appDir $rollbackDir /E", script);
+        Assert.Contains("/XF rollback-meta.json", script);
+    }
+
+    [Fact]
+    public void Helper_Script_Backs_Up_Before_Update_And_Verifies_New_Version()
+    {
+        var script = UpdateInstaller.BuildHelperScript(
+            "portable", @"C:\Temp\work", @"C:\Temp\work\update.zip", @"D:\Apps\NEXUS", @"D:\Apps\NEXUS\NEXUS.exe",
+            @"C:\Temp\work\extracted", @"C:\Users\Test\AppData\Local\NEXUS\logs", @"C:\Users\Test\AppData\Local\NEXUS\WebView2", 0,
+            @"C:\Users\Test\AppData\Local\NEXUS\update-rollback", "0.13.0");
+
+        var backupIndex = script.IndexOf("& robocopy $appDir $rollbackDir /E", StringComparison.Ordinal);
+        var updateIndex = script.IndexOf("& robocopy $sourceDir $appDir", StringComparison.Ordinal);
+        Assert.True(backupIndex > 0);
+        Assert.True(updateIndex > backupIndex, "The rollback copy must be saved before app files are replaced.");
+        Assert.Contains("$rollbackReady = $false", script);
+        Assert.Contains("$rollbackReady = $true", script);
+        Assert.Contains("$meta = [ordered]@{ previousVersion = $previousVersion; createdAtUtc = (Get-Date).ToUniversalTime().ToString('o'); mode = 'portable' }", script);
+        Assert.Contains("New-Object System.Text.UTF8Encoding -ArgumentList $false", script);
+        Assert.Contains("Restore-PreviousVersion([string]$reason)", script);
+        Assert.Contains("Start-Process -FilePath $exePath -WorkingDirectory $appDir -PassThru", script);
+        Assert.Contains("if ($back.Count -gt 0) { Log 'Rollback succeeded. Previous version is running.' }", script);
+    }
+
+    [Fact]
+    public void Rollback_Helper_Script_Restores_Previous_Files_And_Relaunches()
+    {
+        var script = UpdateInstaller.BuildRollbackScript(
+            @"C:\Users\O'Brien\AppData\Local\NEXUS\update-rollback",
+            @"C:\Users\O'Brien\AppData\Local\Programs\NEXUS",
+            @"C:\Users\O'Brien\AppData\Local\Programs\NEXUS\NEXUS.exe",
+            @"C:\Users\O'Brien\AppData\Local\NEXUS\logs", 5151);
+
+        Assert.Contains("$waitPid = 5151", script);
+        Assert.Contains("$rollbackDir = 'C:\\Users\\O''Brien\\AppData\\Local\\NEXUS\\update-rollback'", script);
+        Assert.Contains("$appDir = 'C:\\Users\\O''Brien\\AppData\\Local\\Programs\\NEXUS'", script);
+        Assert.Contains("& robocopy $rollbackDir $appDir /E", script);
+        Assert.Contains("/XF rollback-meta.json", script);
+        Assert.Contains("Start-Process -FilePath $exePath -WorkingDirectory $appDir -PassThru", script);
+        Assert.Contains("Rollback helper started.", script);
+        Assert.Contains("Rollback helper finished.", script);
+        Assert.Contains("rollback.log", script);
+        Assert.DoesNotContain("/VERYSILENT", script);
+    }
+
+    [Fact]
+    public void GetRollbackInfo_Reads_Metadata_And_Requires_App_Files()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "nexus-rollback-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var missing = UpdateInstaller.GetRollbackInfo(root);
+            Assert.False(missing.Available);
+            Assert.Equal(Path.GetFullPath(root), missing.RollbackDirectory);
+
+            Directory.CreateDirectory(root);
+            File.WriteAllText(Path.Combine(root, "NEXUS.exe"), "stub");
+            Assert.False(UpdateInstaller.GetRollbackInfo(root).Available);
+
+            var meta = """
+            {
+              "previousVersion": "0.13.0",
+              "createdAtUtc": "2027-01-02T04:00:00.0000000Z",
+              "mode": "portable"
+            }
+            """;
+            File.WriteAllText(Path.Combine(root, "rollback-meta.json"), meta, new UTF8Encoding(true));
+            var info = UpdateInstaller.GetRollbackInfo(root);
+            Assert.True(info.Available);
+            Assert.Equal("0.13.0", info.PreviousVersion);
+            Assert.Equal("2027-01-02T04:00:00.0000000Z", info.CreatedAtUtc);
+            Assert.Equal("portable", info.Mode);
+            Assert.Equal(Path.GetFullPath(root), info.RollbackDirectory);
+
+            File.WriteAllText(Path.Combine(root, "rollback-meta.json"), "not-json");
+            Assert.False(UpdateInstaller.GetRollbackInfo(root).Available);
+
+            File.WriteAllText(Path.Combine(root, "rollback-meta.json"), meta);
+            File.Delete(Path.Combine(root, "NEXUS.exe"));
+            Assert.False(UpdateInstaller.GetRollbackInfo(root).Available);
+
+            var result = UpdateInstaller.StartRollback(root);
+            Assert.False(result.Ok);
+            Assert.False(result.Started);
+            Assert.Contains("No previous version backup", result.Message);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
     }
 
     [Fact]
@@ -147,30 +247,51 @@ public class UpdateTests
                 var script = UpdateInstaller.BuildHelperScript(
                     mode, dir, Path.Combine(dir, "NEXUS-Setup-1.0.0.exe"), @"C:\Apps\NEXUS",
                     @"C:\Apps\NEXUS\NEXUS.exe", mode == "portable" ? Path.Combine(dir, "extracted") : null,
-                    @"C:\Users\Test\AppData\Local\NEXUS\logs", @"C:\Users\Test\AppData\Local\NEXUS\WebView2", 1234);
+                    @"C:\Users\Test\AppData\Local\NEXUS\logs", @"C:\Users\Test\AppData\Local\NEXUS\WebView2", 1234,
+                    @"C:\Users\Test\AppData\Local\NEXUS\update-rollback", "1.0.0");
                 var path = Path.Combine(dir, "apply-update.ps1");
                 File.WriteAllText(path, script, new UTF8Encoding(true));
-
-                var ps = "$t=$null;$e=$null;[System.Management.Automation.Language.Parser]::ParseFile('" + path.Replace("'", "''")
-                    + "',[ref]$t,[ref]$e) | Out-Null; if ($e.Count -gt 0) { $e | ForEach-Object { Write-Output $_.Message }; exit 1 } else { exit 0 }";
-                var psi = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -Command \"" + ps + "\"")
-                {
-                    CreateNoWindow = true,
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true
-                };
-                using var p = Process.Start(psi)!;
-                var stdout = p.StandardOutput.ReadToEnd();
-                var stderr = p.StandardError.ReadToEnd();
-                Assert.True(p.WaitForExit(15000), "PowerShell parser timed out.");
-                Assert.True(p.ExitCode == 0, $"{mode}: {stdout} {stderr}");
+                AssertValidPowerShell(path, mode);
             }
             finally
             {
                 try { Directory.Delete(dir, recursive: true); } catch { }
             }
         }
+
+        var rollbackDir = Path.Combine(Path.GetTempPath(), "nexus-rollback-syntax-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(rollbackDir);
+        try
+        {
+            var script = UpdateInstaller.BuildRollbackScript(
+                @"C:\Users\Test\AppData\Local\NEXUS\update-rollback", @"C:\Apps\NEXUS", @"C:\Apps\NEXUS\NEXUS.exe",
+                @"C:\Users\Test\AppData\Local\NEXUS\logs", 1234);
+            var path = Path.Combine(rollbackDir, "apply-rollback.ps1");
+            File.WriteAllText(path, script, new UTF8Encoding(true));
+            AssertValidPowerShell(path, "rollback");
+        }
+        finally
+        {
+            try { Directory.Delete(rollbackDir, recursive: true); } catch { }
+        }
+    }
+
+    private static void AssertValidPowerShell(string path, string label)
+    {
+        var ps = "$t=$null;$e=$null;[System.Management.Automation.Language.Parser]::ParseFile('" + path.Replace("'", "''")
+            + "',[ref]$t,[ref]$e) | Out-Null; if ($e.Count -gt 0) { $e | ForEach-Object { Write-Output $_.Message }; exit 1 } else { exit 0 }";
+        var psi = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -Command \"" + ps + "\"")
+        {
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        using var p = Process.Start(psi)!;
+        var stdout = p.StandardOutput.ReadToEnd();
+        var stderr = p.StandardError.ReadToEnd();
+        Assert.True(p.WaitForExit(15000), "PowerShell parser timed out.");
+        Assert.True(p.ExitCode == 0, $"{label}: {stdout} {stderr}");
     }
 
     [Fact]

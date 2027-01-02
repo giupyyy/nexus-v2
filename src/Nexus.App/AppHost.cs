@@ -25,6 +25,7 @@ public sealed class AppHost : IDisposable
     private readonly AutoTrackingService _tracking;
     private readonly DataSafetyService _dataSafety;
 
+    private System.Threading.CancellationTokenSource? _autoImportCts;
     private WinForms.NotifyIcon? _tray;
     private WinForms.ContextMenuStrip? _trayMenu;
     private MainWindow? _window;
@@ -83,14 +84,33 @@ public sealed class AppHost : IDisposable
         _activeGame = _tracking.CurrentOverview.ActiveGame;
 
         // Automatic data safety: one backup per day (first start of the day), newest 7 kept.
+        _dataSafety.SetBackupDirectory(_settings.Current.BackupFolder);
         _ = Task.Run(() => _dataSafety.EnsureAutoBackup());
+
+        // Background replay import: checks the replay folder every 20 seconds when enabled in Settings.
+        _autoImportCts = new System.Threading.CancellationTokenSource();
+        var autoImportToken = _autoImportCts.Token;
+        _ = Task.Run(async () =>
+        {
+            while (!autoImportToken.IsCancellationRequested)
+            {
+                try { await Task.Delay(20000, autoImportToken); } catch (OperationCanceledException) { break; }
+                try
+                {
+                    var s = _settings.Current;
+                    if (s.AutoImportReplays && !string.IsNullOrWhiteSpace(s.ReplaySourceFolder) && System.IO.Directory.Exists(s.ReplaySourceFolder))
+                        _watcher.AutoImportNewReplays();
+                }
+                catch (Exception ex) { CrashLogger.Log("Auto replay import", ex); }
+            }
+        });
 
         // Clips are always on; scan only when at least one clip folder exists.
         if (_settings.HasValidClipFolders())
         {
             _ = Task.Run(() =>
             {
-                try { _clips.ScanAndRefresh(); } catch { }
+                try { _clips.ScanAndRefresh(_settings.Current.ClipAutoLink); } catch { }
             });
         }
 
@@ -396,6 +416,7 @@ public sealed class AppHost : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        try { _autoImportCts?.Cancel(); _autoImportCts?.Dispose(); } catch { }
         _tracking.MatchSaved -= OnMatchSaved;
         _tracking.StatusChanged -= OnTrackingChanged;
         try { _tracking.Dispose(); } catch { }
