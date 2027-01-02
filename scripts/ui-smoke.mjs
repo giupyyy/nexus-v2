@@ -511,8 +511,9 @@ async function main() {
   })()`);
   await nav('clips');
   await waitFor(`document.querySelectorAll('.clip-card').length >= 1`, 8000);
-  const clipListState = await evaluate(`({ cards: document.querySelectorAll('.clip-card').length, name: document.querySelector('.clip-name')?.textContent?.trim() || '', folder: document.querySelector('.clip-thumb .badge')?.textContent?.trim() || '' })`);
+  const clipListState = await evaluate(`({ cards: document.querySelectorAll('.clip-card').length, name: document.querySelector('.clip-name')?.textContent?.trim() || '', folder: document.querySelector('.clip-thumb .badge')?.textContent?.trim() || '', timeTag: !!document.querySelector('.clip-time-tag'), reviewBtn: !!document.getElementById('cl-review'), recheckBtn: !!document.getElementById('cl-recheck-links'), progress: !!document.getElementById('cl-scan-progress') })`);
   check('Clips folder is indexed and listed', clipListState.cards === 1 && clipListState.name === 'smoke-clip.mp4' && clipListState.folder === 'Smoke Game', JSON.stringify(clipListState));
+  check('Clips view shows time source, needs-review, recheck and scan-progress controls', clipListState.timeTag && clipListState.reviewBtn && clipListState.recheckBtn && clipListState.progress, JSON.stringify(clipListState));
 
   const thumbOk = await waitFor(`(() => { const img = document.querySelector('.clip-thumb-img'); return !!(img && img.complete && img.naturalWidth > 0); })()`, 22000, 250);
   const thumbInfo = await evaluate(`(() => { const img = document.querySelector('.clip-thumb-img'); return img ? { w: img.naturalWidth, h: img.naturalHeight, hasClass: img.closest('.clip-thumb')?.classList.contains('has-thumb') } : null; })()`);
@@ -530,6 +531,10 @@ async function main() {
     tick();
   })`);
   check('Clip player streams the local video', j.ok && j.src.includes('nexus-media.local/clip?id=') && j.w === 320 && j.h === 180, JSON.stringify(j));
+
+  const candidateOk = await waitFor(`!!document.getElementById('cp-time') && document.querySelectorAll('#cp-candidates .cp-pick').length >= 1`, 6000);
+  const clipModal = await evaluate(`({ timeInput: !!document.getElementById('cp-time'), timeSave: !!document.getElementById('cp-time-save'), timeReset: !!document.getElementById('cp-time-reset'), candidates: document.querySelectorAll('#cp-candidates .cp-candidate').length, picks: document.querySelectorAll('#cp-candidates .cp-pick').length, copy: !!document.getElementById('cp-copy') })`);
+  check('Clip modal shows manual time controls and a replay time picker', candidateOk && clipModal.timeInput && clipModal.timeSave && clipModal.timeReset && clipModal.copy && clipModal.candidates >= 1 && clipModal.picks >= 1, JSON.stringify(clipModal));
 
   await evaluate(`(() => {
     const sel = document.querySelector('#cp-match');
@@ -549,6 +554,29 @@ async function main() {
   check('Clip metadata save, favorite badge, real clip length and match link work',
     clipAfter.count === 1 && clipAfter.fav === true && clipAfter.tags === 'smoke, clutch' && clipAfter.notes === 'tested clip' && clipAfter.matchId === 'smoke-arch-fn-1' && clipAfter.durationSeconds >= 1 && clipAfter.durationSeconds <= 3 && clipAfter.cardFav && clipAfter.cardBadge.includes('Game 1'),
     JSON.stringify(clipAfter));
+
+  // 5c-2. Background scan progress and duplicate grouping by content hash.
+  const dupDir = join(clipsDir, 'Smoke Copy');
+  mkdirSync(dupDir, { recursive: true });
+  copyFileSync(clipFile, join(dupDir, 'smoke-clip-copy.mp4'));
+  await click('#cl-rescan');
+  const dupUiOk = await waitFor(`document.querySelectorAll('.clip-card').length === 1 && !!document.querySelector('.clip-dup-badge')`, 12000, 200);
+  const scanState = await evaluate(`(async () => {
+    const inv = window.__nexusInvoke;
+    let p = await inv('clips:scanStart');
+    const t0 = Date.now();
+    while (p && p.running && Date.now() - t0 < 10000) {
+      await new Promise((r) => setTimeout(r, 100));
+      p = await inv('clips:scanProgress');
+    }
+    const list = await inv('clips:list');
+    const c = list[0] || {};
+    return { state: p?.state, running: p?.running, total: p?.total, done: p?.done, changed: p?.changed, skipped: p?.skipped, failed: p?.failed, listCount: list.length, dupCount: c.duplicateCount, dupOf: c.duplicateOfClipId || '', cards: document.querySelectorAll('.clip-card').length, badge: document.querySelector('.clip-dup-badge')?.textContent?.trim() || '' };
+  })()`);
+  check('Background clip scan reports progress and groups duplicate clips',
+    dupUiOk && scanState.state === 'done' && scanState.running === false && scanState.total === 2 && scanState.done === 2 && scanState.changed === 0 && scanState.skipped === 2 && scanState.failed === 0 &&
+    scanState.listCount === 1 && scanState.dupCount === 1 && scanState.cards === 1 && /2 copies/.test(scanState.badge),
+    JSON.stringify({ dupUiOk, scanState }));
 
   await click('#cl-fav');
   await sleep(350);
@@ -1382,6 +1410,15 @@ async function main() {
     /Restore this backup/i.test(restorePreview.title) && ['Sessions', 'Matches', 'Tracked', 'Tournaments', 'Clips'].every(k => restorePreview.chips.some(c => c.startsWith(k))) && restorePreview.profileLine && restorePreview.notice,
     JSON.stringify({ settingsNew, savedBackupFolder, autoToggleOn, savedAutoOn, savedAutoOff, clipToggleOff, savedClipOff, savedClipOn, dataCustom, customBackupFiles, restorePreview }));
 
+  const timingCard = await evaluate(`({ card: !!document.getElementById('replay-timing-card'), badge: document.getElementById('replay-timing-badge')?.textContent?.trim() || '', chips: document.querySelectorAll('#replay-timing-card .stat-chip').length, issues: document.querySelectorAll('#replay-timing-card .timing-issue').length, mismatchIssues: document.querySelectorAll('#replay-timing-card .timing-issue[data-kind="time_mismatch"]').length, apply: document.querySelectorAll('#replay-timing-card .timing-apply').length, dismiss: document.querySelectorAll('#replay-timing-card .timing-dismiss').length, rows: document.querySelectorAll('#replay-timing-table tbody tr').length, recheck: !!document.getElementById('timing-recheck'), links: !!document.getElementById('timing-recheck-links') })`);
+  check('Data & Repair shows the replay timing check card with issues and controls',
+    timingCard.card && timingCard.badge.length > 0 && timingCard.chips >= 4 && timingCard.recheck && timingCard.links && timingCard.rows >= 1 && (timingCard.mismatchIssues === 0 || (timingCard.apply > 0 && timingCard.dismiss > 0)),
+    JSON.stringify(timingCard));
+  await click('#timing-recheck-links');
+  await sleep(600);
+  const timingToast = await evaluate(`[...document.querySelectorAll('.toast')].some(t => /manual links skipped/i.test(t.textContent || ''))`);
+  check('Data & Repair Recheck Clip Links runs from the timing card', timingToast);
+
   // 14e. Sessions: share PNG, start, edit, stop, delete with Undo.
   await nav('sessions');
   await sleep(800);
@@ -1448,6 +1485,10 @@ async function main() {
   check('Session detail lists clips linked to its matches with Play and folder actions',
     sessionClipsUi.section && sessionClipsUi.grid && sessionClipsUi.cards >= 1 && Number(sessionClipsUi.count) >= 1 && sessionClipsUi.play >= 1 && sessionClipsUi.reveal >= 1 && sessionClipsUi.link.includes('Game 1') && sessionClipsUi.clipChip && sessionClipsUi.name === 'smoke-clip.mp4',
     JSON.stringify(sessionClipsUi));
+  const sessionTimelineUi = await evaluate(`({ timeline: !!document.getElementById('ses-timeline'), rows: document.querySelectorAll('#ses-timeline .ses-timeline-row').length, replayBars: document.querySelectorAll('#ses-timeline .ses-timeline-replay').length, clipBars: document.querySelectorAll('#ses-timeline .ses-timeline-clip').length, legend: document.querySelectorAll('#ses-timeline .ses-timeline-dot').length, timeSource: document.querySelector('.ses-clip-time-source')?.textContent?.trim() || '' })`);
+  check('Session detail shows a timeline and clip time-source badge',
+    sessionTimelineUi.timeline && sessionTimelineUi.rows >= 2 && sessionTimelineUi.replayBars >= 1 && sessionTimelineUi.clipBars >= 1 && sessionTimelineUi.legend === 3 && sessionTimelineUi.timeSource.length > 0,
+    JSON.stringify(sessionTimelineUi));
   const beforeRenameUi = await evaluate(`(document.querySelector('#ses-archive-table')?.innerText || '').includes('Game 01 - demo.replay')`);
   await click('#ses-edit-btn');
   await waitFor(`!!document.getElementById('es-name')`, 3000);

@@ -207,7 +207,7 @@ public sealed class SessionBundleService
         var matchIds = new HashSet<string>(matches.Select(m => m.Id), StringComparer.OrdinalIgnoreCase);
         var trackedIds = new HashSet<string>(tracked.Select(t => t.Id), StringComparer.OrdinalIgnoreCase);
         // Include clips linked by archived match, tracked match or session time.
-        var clips = _db.GetClips()
+        var clips = ClipCollectionHelper.CollapseDuplicates(_db.GetClips())
             .Where(c => string.Equals(c.SessionId, session.Id, StringComparison.OrdinalIgnoreCase)
                 || (!string.IsNullOrWhiteSpace(c.MatchId) && matchIds.Contains(c.MatchId!))
                 || (!string.IsNullOrWhiteSpace(c.TrackedMatchId) && trackedIds.Contains(c.TrackedMatchId!)))

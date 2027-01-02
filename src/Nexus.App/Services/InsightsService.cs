@@ -318,7 +318,7 @@ public sealed class InsightsService
 
     private List<InsightsTopClip> BuildTopClips(DateTime start, DateTime now)
     {
-        var clips = _db.GetClips();
+        var clips = ClipCollectionHelper.CollapseDuplicates(_db.GetClips());
         return clips
             .Where(c =>
             {

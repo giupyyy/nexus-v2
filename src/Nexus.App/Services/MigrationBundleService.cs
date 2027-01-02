@@ -110,7 +110,7 @@ public sealed class MigrationBundleService
             Sessions = _db.GetSessions().Count,
             Matches = _db.GetMatches().Count,
             TrackedMatches = _db.GetTrackedMatchesForScoring().Count,
-            Clips = _db.GetClips().Count,
+            Clips = ClipCollectionHelper.CollapseDuplicates(_db.GetClips()).Count,
             Tournaments = _db.GetTournaments().Count
         };
     }

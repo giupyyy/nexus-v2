@@ -32,6 +32,7 @@ public sealed partial class NexusBridge : IDisposable
     private readonly SystemMonitorService _monitor;
     private readonly DataSafetyService _dataSafety;
     private readonly ArchiveHealthService _archiveHealth;
+    private readonly ReplayTimingService _replayTimings;
     private readonly Action<string> _sendEvent;
     private readonly Action? _requestQuit;
 
@@ -67,6 +68,7 @@ public sealed partial class NexusBridge : IDisposable
         _monitor = monitor;
         _dataSafety = dataSafety;
         _archiveHealth = new ArchiveHealthService(db, settings);
+        _replayTimings = new ReplayTimingService(db);
         _sendEvent = sendEvent;
         _requestQuit = requestQuit;
 
@@ -81,6 +83,9 @@ public sealed partial class NexusBridge : IDisposable
         _watcher.StatusChanged += _onWatcherStatus;
         _tracking.MatchSaved += _onTrackingMatch;
         _tracking.StatusChanged += _onTrackingStatus;
+
+        // Recheck links made by versions before exact replay timing was stored.
+        try { _clips.EnsureExactLinkRecheck(); } catch { }
     }
 
     /// <summary>Unsubscribes from long-lived services when the window (and its WebView) closes.</summary>
@@ -237,7 +242,15 @@ public sealed partial class NexusBridge : IDisposable
                     ? _clips.ScanAndRefresh(_settings.Current.ClipAutoLink)
                     : throw new InvalidOperationException("Choose a clips folder in Settings first."),
                 "clips:update" => UpdateClip(p),
+                "clips:setTime" => SetClipTime(p),
+                "clips:candidates" => _clips.GetClipLinkCandidates(GetString(p, "id")),
+                "clips:recheckLinks" => _clips.RecheckAutomaticLinks(includeLegacy: true),
+                "clips:scanStart" => StartClipScan(),
+                "clips:scanProgress" => _clips.GetScanProgress(),
                 "clips:autoLink" => new { linkedCount = _clips.AutoLinkSuggestedClips() },
+                "replayTiming:check" => _replayTimings.Scan(),
+                "replayTiming:apply" => ApplyReplayTiming(p),
+                "replayTiming:dismiss" => DismissReplayTimingWarning(p),
 
                 // Session notes, organizer, search, health, insights, storage, migration, top plays
                 "notes:list" => NotesListAction(p),
@@ -692,6 +705,7 @@ public sealed partial class NexusBridge : IDisposable
         }
         if (statsChanged) m.Corrected = true;
         _tracking.Store.UpdateTrackedMatch(m);
+        RecheckClipLinksAfterTimingChange();
         _tracking.RefreshOverview();
         return _tracking.Store.GetTrackedMatchById(id);
     }
@@ -1183,6 +1197,7 @@ public sealed partial class NexusBridge : IDisposable
         if (p?.ContainsKey("tournamentId") == true) existing.TournamentId = GetStringOrNull(p, "tournamentId");
         if (p?.ContainsKey("notes") == true) existing.Notes = GetString(p, "notes");
         _db.UpdateSession(existing);
+        RecheckClipLinksAfterTimingChange();
         // Keep archived replay folder and file names in step with the session name.
         var renamed = _watcher.ReorganizeSessionArchive(id);
         var updated = _db.GetSessionById(id);
@@ -1357,6 +1372,7 @@ public sealed partial class NexusBridge : IDisposable
     private object RelinkArchiveMatch(JsonObject? p)
     {
         var ok = _archiveHealth.Relink(GetString(p, "matchId"), GetString(p, "path"));
+        if (ok) RecheckClipLinksAfterTimingChange();
         return new { ok };
     }
 
@@ -1408,6 +1424,7 @@ public sealed partial class NexusBridge : IDisposable
         if (p?.ContainsKey("notes") == true) m.Notes = GetString(p, "notes");
 
         _db.UpdateMatchStats(m);
+        RecheckClipLinksAfterTimingChange();
         var updated = _db.GetMatchById(id);
         if (updated != null)
         {
@@ -1479,7 +1496,42 @@ public sealed partial class NexusBridge : IDisposable
             GetString(p, "tags"),
             GetString(p, "notes"),
             GetBool(p, "unlink") ?? false);
-        return _clips.GetAllWithSuggestions().FirstOrDefault(c => c.Id == GetString(p, "id")) ?? new object();
+        return _clips.GetClipById(GetString(p, "id")) ?? new object();
+    }
+
+    private object SetClipTime(JsonObject? p)
+    {
+        var id = GetString(p, "id");
+        _clips.UpdateClipTime(id, GetStringOrNull(p, "recordedAtUtc"));
+        return _clips.GetClipById(id) ?? new object();
+    }
+
+    private object StartClipScan()
+    {
+        if (!ClipsEnabled()) throw new InvalidOperationException("Choose a clips folder in Settings first.");
+        return _clips.StartScanInBackground(_settings.Current.ClipAutoLink);
+    }
+
+    private object ApplyReplayTiming(JsonObject? p)
+    {
+        var ok = _replayTimings.ApplyHeaderTiming(GetString(p, "matchId"));
+        if (ok) RecheckClipLinksAfterTimingChange();
+        return new
+        {
+            ok,
+            message = ok ? "Stored match time now uses the replay header." : "Replay header time and length could not be applied."
+        };
+    }
+
+    private object DismissReplayTimingWarning(JsonObject? p)
+    {
+        var ok = _replayTimings.DismissWarning(GetString(p, "matchId"));
+        return new { ok, message = ok ? "Timing warning dismissed." : "Match was not found." };
+    }
+
+    private void RecheckClipLinksAfterTimingChange()
+    {
+        try { _clips.RecheckAutomaticLinks(includeLegacy: false); } catch { }
     }
 
     private CustomizationSettings SaveCustomization(JsonObject? p)
@@ -1629,6 +1681,7 @@ public sealed partial class NexusBridge : IDisposable
         var result = _db.RestoreDeleted(id);
         if (result.Ok)
         {
+            RecheckClipLinksAfterTimingChange();
             try { _tracking.RefreshOverview(); } catch { }
         }
         return result;

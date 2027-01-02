@@ -209,9 +209,16 @@ public sealed partial class DatabaseService
             EnsureColumn(conn, "clips", "link_excluded", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumn(conn, "clips", "recorded_at_utc", "TEXT NULL");
             EnsureColumn(conn, "clips", "duration_seconds", "INTEGER NULL");
+            EnsureColumn(conn, "clips", "recorded_time_source", "TEXT NULL");
+            EnsureColumn(conn, "clips", "content_hash", "TEXT NULL");
+            EnsureColumn(conn, "clips", "inspected_utc", "TEXT NULL");
+            EnsureColumn(conn, "clips", "link_source", "TEXT NULL");
+            EnsureColumn(conn, "clips", "needs_review", "INTEGER NOT NULL DEFAULT 0");
+            EnsureColumn(conn, "clips", "review_reason", "TEXT NOT NULL DEFAULT ''");
+            EnsureColumn(conn, "matches", "timing_mismatch_seconds", "INTEGER NULL");
             using (var clipIndexes = conn.CreateCommand())
             {
-                clipIndexes.CommandText = "CREATE INDEX IF NOT EXISTS idx_clips_session ON clips(session_id); CREATE INDEX IF NOT EXISTS idx_clips_tracked ON clips(tracked_match_id);";
+                clipIndexes.CommandText = "CREATE INDEX IF NOT EXISTS idx_clips_session ON clips(session_id); CREATE INDEX IF NOT EXISTS idx_clips_tracked ON clips(tracked_match_id); CREATE INDEX IF NOT EXISTS idx_clips_content_hash ON clips(content_hash);";
                 clipIndexes.ExecuteNonQuery();
             }
             using (var backfill = conn.CreateCommand())
@@ -730,6 +737,53 @@ public sealed partial class DatabaseService
         }
     }
 
+    public void SetMatchTimingMismatch(string id, int? mismatchSeconds)
+    {
+        lock (_lock)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE matches SET timing_mismatch_seconds = $m WHERE id = $id";
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.Parameters.AddWithValue("$m", (object?)mismatchSeconds ?? DBNull.Value);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public List<MatchTimingRow> GetMatchTimingRows()
+    {
+        lock (_lock)
+        {
+            var list = new List<MatchTimingRow>();
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT m.id, m.label, m.session_id, COALESCE(s.name, ''), m.archived_file_path, m.original_file_path,
+                       m.recorded_at_utc, m.duration_seconds, m.timing_mismatch_seconds
+                FROM matches m
+                LEFT JOIN sessions s ON s.id = m.session_id
+                ORDER BY m.recorded_at_utc DESC
+                """;
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                list.Add(new MatchTimingRow
+                {
+                    Id = r.GetString(0),
+                    Label = r.GetString(1),
+                    SessionId = r.IsDBNull(2) ? null : r.GetString(2),
+                    SessionName = r.GetString(3),
+                    ArchivedFilePath = r.GetString(4),
+                    OriginalFilePath = r.GetString(5),
+                    RecordedAtUtc = r.GetString(6),
+                    DurationSeconds = r.IsDBNull(7) ? null : r.GetInt32(7),
+                    TimingMismatchSeconds = r.IsDBNull(8) ? null : r.GetInt32(8)
+                });
+            }
+            return list;
+        }
+    }
+
     public void UpdateMatchArchivePath(string id, string archivedFilePath)
     {
         lock (_lock)
@@ -903,7 +957,8 @@ public sealed partial class DatabaseService
                        m.file_size_bytes, m.recorded_at_utc, m.duration_seconds, m.changelist,
                        m.is_encrypted, m.mode, m.placement, m.eliminations, m.assists, m.deaths,
                        m.damage_dealt, m.damage_taken, m.drop_spot, m.tags, m.notes, m.created_at_utc,
-                       (SELECT COUNT(*) FROM clips c WHERE c.match_id = m.id) AS clip_count
+                       (SELECT COUNT(*) FROM clips c WHERE c.match_id = m.id) AS clip_count,
+                       m.timing_mismatch_seconds
                 FROM matches m
                 LEFT JOIN sessions s ON s.id = m.session_id
                 LEFT JOIN tournaments t ON t.id = m.tournament_id
@@ -931,7 +986,8 @@ public sealed partial class DatabaseService
                        m.file_size_bytes, m.recorded_at_utc, m.duration_seconds, m.changelist,
                        m.is_encrypted, m.mode, m.placement, m.eliminations, m.assists, m.deaths,
                        m.damage_dealt, m.damage_taken, m.drop_spot, m.tags, m.notes, m.created_at_utc,
-                       (SELECT COUNT(*) FROM clips c WHERE c.match_id = m.id) AS clip_count
+                       (SELECT COUNT(*) FROM clips c WHERE c.match_id = m.id) AS clip_count,
+                       m.timing_mismatch_seconds
                 FROM matches m
                 LEFT JOIN sessions s ON s.id = m.session_id
                 LEFT JOIN tournaments t ON t.id = m.tournament_id
@@ -977,6 +1033,7 @@ public sealed partial class DatabaseService
             Notes = r.GetString(25),
             CreatedAtUtc = r.GetString(26),
             ClipCount = r.GetInt32(27),
+            TimingMismatchSeconds = r.IsDBNull(28) ? null : r.GetInt32(28),
             StatsComplete = placement.HasValue && elims.HasValue
         };
     }
@@ -1734,7 +1791,8 @@ public sealed partial class DatabaseService
                        c.tracked_match_id,
                        CASE WHEN tm.id IS NULL THEN NULL ELSE COALESCE(NULLIF(tm.label, ''), NULLIF(tm.map, ''), NULLIF(tm.mode, ''), 'Match') END AS tracked_label,
                        c.link_excluded,
-                       c.recorded_at_utc, c.duration_seconds
+                       c.recorded_at_utc, c.duration_seconds,
+                       c.recorded_time_source, c.content_hash, c.inspected_utc, c.link_source, c.needs_review, c.review_reason
                 FROM clips c
                 LEFT JOIN matches m ON m.id = c.match_id
                 LEFT JOIN sessions s ON s.id = c.session_id
@@ -1767,12 +1825,23 @@ public sealed partial class DatabaseService
                     TrackedMatchLabel = r.IsDBNull(16) ? null : r.GetString(16),
                     LinkExcluded = !r.IsDBNull(17) && r.GetInt32(17) != 0,
                     RecordedAtUtc = r.IsDBNull(18) ? null : r.GetString(18),
-                    DurationSeconds = r.IsDBNull(19) ? null : r.GetInt32(19)
+                    DurationSeconds = r.IsDBNull(19) ? null : r.GetInt32(19),
+                    RecordedTimeSource = r.IsDBNull(20) ? null : r.GetString(20),
+                    ContentHash = r.IsDBNull(21) ? null : r.GetString(21),
+                    InspectedUtc = r.IsDBNull(22) ? null : r.GetString(22),
+                    LinkSource = r.IsDBNull(23) ? null : r.GetString(23),
+                    NeedsReview = !r.IsDBNull(24) && r.GetInt32(24) != 0,
+                    ReviewReason = r.IsDBNull(25) ? null : r.GetString(25),
+                    TimeSource = r.IsDBNull(18) || string.IsNullOrWhiteSpace(r.GetString(18)) ? "file"
+                        : r.IsDBNull(20) || string.IsNullOrWhiteSpace(r.GetString(20)) || r.GetString(20) == "video" ? "video"
+                        : r.GetString(20)
                 });
             }
             return list;
         }
     }
+
+    private static bool IsDBNull(SqliteDataReader r, int index) => r.IsDBNull(index);
 
     public void UpsertClip(ClipRecord c)
     {
@@ -1781,16 +1850,19 @@ public sealed partial class DatabaseService
             using var conn = OpenConnection();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
-                INSERT INTO clips (id, file_name, file_path, folder_group, source_root, file_size_bytes, created_at_utc, modified_at_utc, recorded_at_utc, duration_seconds, match_id, session_id, tracked_match_id, link_excluded, is_favorite, tags, notes)
-                VALUES ($id, $name, $path, $group, $root, $size, $created, $mod, $rec, $dur, $mid, $sid, $tid, $excluded, $fav, $tags, $notes)
+                INSERT INTO clips (id, file_name, file_path, folder_group, source_root, file_size_bytes, created_at_utc, modified_at_utc, recorded_at_utc, duration_seconds, recorded_time_source, content_hash, inspected_utc, match_id, session_id, tracked_match_id, link_excluded, is_favorite, tags, notes)
+                VALUES ($id, $name, $path, $group, $root, $size, $created, $mod, $rec, $dur, $tsrc, $hash, $insp, $mid, $sid, $tid, $excluded, $fav, $tags, $notes)
                 ON CONFLICT(file_path) DO UPDATE SET
                     file_name = excluded.file_name,
                     folder_group = excluded.folder_group,
                     source_root = excluded.source_root,
                     file_size_bytes = excluded.file_size_bytes,
                     modified_at_utc = excluded.modified_at_utc,
-                    recorded_at_utc = excluded.recorded_at_utc,
-                    duration_seconds = excluded.duration_seconds
+                    recorded_at_utc = CASE WHEN clips.recorded_time_source = 'manual' THEN clips.recorded_at_utc ELSE excluded.recorded_at_utc END,
+                    recorded_time_source = CASE WHEN clips.recorded_time_source = 'manual' THEN 'manual' ELSE excluded.recorded_time_source END,
+                    duration_seconds = excluded.duration_seconds,
+                    content_hash = excluded.content_hash,
+                    inspected_utc = excluded.inspected_utc
                 """;
             cmd.Parameters.AddWithValue("$id", c.Id);
             cmd.Parameters.AddWithValue("$name", c.FileName);
@@ -1802,6 +1874,9 @@ public sealed partial class DatabaseService
             cmd.Parameters.AddWithValue("$mod", c.ModifiedAtUtc);
             cmd.Parameters.AddWithValue("$rec", (object?)c.RecordedAtUtc ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$dur", (object?)c.DurationSeconds ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$tsrc", (object?)c.RecordedTimeSource ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$hash", (object?)c.ContentHash ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$insp", (object?)c.InspectedUtc ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$mid", (object?)c.MatchId ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$sid", (object?)c.SessionId ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$tid", (object?)c.TrackedMatchId ?? DBNull.Value);
@@ -1837,7 +1912,7 @@ public sealed partial class DatabaseService
     }
 
     /// <summary>Updates only the link columns of a clip (archived match, session and/or tracked match).</summary>
-    public void UpdateClipLink(string id, string? matchId, string? sessionId, string? trackedMatchId, bool excluded)
+    public void UpdateClipLink(string id, string? matchId, string? sessionId, string? trackedMatchId, bool excluded, string? linkSource = "auto")
     {
         lock (_lock)
         {
@@ -1848,7 +1923,10 @@ public sealed partial class DatabaseService
                     match_id = $mid,
                     session_id = $sid,
                     tracked_match_id = $tid,
-                    link_excluded = $ex
+                    link_excluded = $ex,
+                    link_source = $src,
+                    needs_review = 0,
+                    review_reason = ''
                 WHERE id = $id
                 """;
             cmd.Parameters.AddWithValue("$id", id);
@@ -1856,6 +1934,44 @@ public sealed partial class DatabaseService
             cmd.Parameters.AddWithValue("$sid", (object?)sessionId ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$tid", (object?)trackedMatchId ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$ex", excluded ? 1 : 0);
+            cmd.Parameters.AddWithValue("$src", string.IsNullOrWhiteSpace(linkSource) ? DBNull.Value : linkSource);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public void SetClipReview(string id, bool needsReview, string? reviewReason)
+    {
+        lock (_lock)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE clips SET needs_review = $nr, review_reason = $rr WHERE id = $id";
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.Parameters.AddWithValue("$nr", needsReview ? 1 : 0);
+            cmd.Parameters.AddWithValue("$rr", reviewReason ?? string.Empty);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public void UpdateClipTime(string id, string? recordedAtUtc, string? timeSource, int? durationSeconds = null)
+    {
+        lock (_lock)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                UPDATE clips SET
+                    recorded_at_utc = $rec,
+                    recorded_time_source = $src,
+                    duration_seconds = COALESCE($dur, duration_seconds),
+                    needs_review = 0,
+                    review_reason = ''
+                WHERE id = $id
+                """;
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.Parameters.AddWithValue("$rec", (object?)recordedAtUtc ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$src", (object?)timeSource ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$dur", (object?)durationSeconds ?? DBNull.Value);
             cmd.ExecuteNonQuery();
         }
     }

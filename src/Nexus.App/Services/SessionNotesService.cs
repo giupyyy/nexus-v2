@@ -59,7 +59,7 @@ public sealed class SessionNotesService
         var notes = rows.OrderBy(r => r.CreatedAtUtc, StringComparer.Ordinal).ToList();
         var matches = _db.GetMatches(session.Id, null);
         var matchIds = new HashSet<string>(matches.Select(m => m.Id), StringComparer.OrdinalIgnoreCase);
-        var clips = _db.GetClips()
+        var clips = ClipCollectionHelper.CollapseDuplicates(_db.GetClips())
             .Where(c => string.Equals(c.SessionId, session.Id, StringComparison.OrdinalIgnoreCase)
                 || (!string.IsNullOrWhiteSpace(c.MatchId) && matchIds.Contains(c.MatchId!)))
             .ToList();

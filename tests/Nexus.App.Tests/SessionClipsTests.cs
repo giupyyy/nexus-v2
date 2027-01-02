@@ -1,4 +1,6 @@
+using System.Buffers.Binary;
 using System.IO;
+using System.Text;
 using Nexus.App.Models;
 using Nexus.App.Services;
 using Nexus.App.Services.Tracking;
@@ -64,11 +66,35 @@ public class SessionClipsTests : IDisposable
         Mode = "Ranked"
     };
 
+    private static byte[] Box(string type, byte[] payload)
+    {
+        var output = new byte[8 + payload.Length];
+        BinaryPrimitives.WriteUInt32BigEndian(output.AsSpan(0, 4), (uint)output.Length);
+        Encoding.ASCII.GetBytes(type, output.AsSpan(4, 4));
+        payload.CopyTo(output.AsSpan(8));
+        return output;
+    }
+
+    private static byte[] Mp4At(DateTime recordedUtc, double durationSeconds, string uniqueText)
+    {
+        var epoch = new DateTime(1904, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        uint created = (uint)Math.Max(0, (recordedUtc.ToUniversalTime() - epoch).TotalSeconds);
+        var payload = new byte[100];
+        BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(4, 4), created);
+        BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(8, 4), created);
+        BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(12, 4), 1000);
+        BinaryPrimitives.WriteUInt32BigEndian(payload.AsSpan(16, 4), (uint)Math.Round(durationSeconds * 1000));
+        var ftyp = Box("ftyp", Encoding.ASCII.GetBytes("isom\0\0\0\0isom"));
+        var mp4 = ftyp.Concat(Box("moov", Box("mvhd", payload))).ToArray();
+        // A unique free box keeps content hashes distinct when test clips have the same timing.
+        return mp4.Concat(Box("free", Encoding.UTF8.GetBytes(uniqueText))).ToArray();
+    }
+
     private ClipRecord WriteClip(string name, string modifiedUtc)
     {
         var path = Path.Combine(_clipsDir, name);
-        File.WriteAllBytes(path, new byte[] { 1, 2, 3, 4 });
         var when = DateTime.Parse(modifiedUtc, null, System.Globalization.DateTimeStyles.RoundtripKind).ToUniversalTime();
+        File.WriteAllBytes(path, Mp4At(when, 60, name));
         File.SetLastWriteTimeUtc(path, when);
         var listed = _clips.ScanAndRefresh(autoLink: false);
         return listed.Single(c => string.Equals(c.FileName, name, StringComparison.OrdinalIgnoreCase));

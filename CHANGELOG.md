@@ -2,6 +2,21 @@
 
 Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 
+## [0.19.0] - 2027-01-02
+
+### Added
+
+- **Old clip links rechecked with link source.** Clips now keep whether a link is automatic or manual. Automatic and old links are checked against exact replay time; manual links are skipped. Old links that do not overlap move to Needs review instead of staying linked.
+- **Clip time source, review state and manual time.** Clips show whether the time comes from the video, a manual entry or the file time. File-time-only clips are not auto-linked and appear under Needs review with suggested replays. You can set or clear a manual clip time and pick a replay from a list with real start and end times and gap or overlap labels.
+- **Session timeline.** Session detail shows replays, tracked matches and clips on one time scale. Click a clip bar to play it.
+- **Replay timing checks in Data & Repair.** A new card checks replay header start time and length against stored matches and session times, lists issues and lets you apply the replay header time, dismiss a warning or recheck links.
+- **Incremental clip scan with progress.** Clip rescans reuse unchanged files, read only new or changed files and show progress while they run in the background.
+- **Duplicate clip grouping.** Clips with the same content hash are grouped and counted once in Clips, sessions, Top Plays, Insights, Search, notes and bundles. The visible clip shows how many copies exist.
+
+### Changed
+
+- **Clip links recheck when timings change.** Applying replay timing or changing match timing rechecks automatic links. When a stored match time differs from the replay header, NEXUS uses the header time and shows a warning in the session and in Data & Repair.
+
 ## [0.18.0] - 2027-01-02
 
 ### Changed

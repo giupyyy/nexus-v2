@@ -27,6 +27,7 @@ public sealed partial class NexusBridge
     private object SessionsMergeAction(JsonObject? p)
     {
         var result = SessionOrganizer.Merge(GetString(p, "sourceId"), GetString(p, "targetId"));
+        RecheckClipLinksAfterTimingChange();
         NotifySessionsChanged();
         return result;
     }
@@ -39,6 +40,7 @@ public sealed partial class NexusBridge
             GetStringOrNull(p, "newSessionName"),
             SessionToolsStringList(p, "matchIds"),
             SessionToolsStringList(p, "trackedIds"));
+        RecheckClipLinksAfterTimingChange();
         NotifySessionsChanged();
         return result;
     }
@@ -50,6 +52,7 @@ public sealed partial class NexusBridge
             GetStringOrNull(p, "newName"),
             SessionToolsStringList(p, "matchIds"),
             SessionToolsStringList(p, "trackedIds"));
+        RecheckClipLinksAfterTimingChange();
         NotifySessionsChanged();
         return result;
     }
@@ -57,6 +60,7 @@ public sealed partial class NexusBridge
     private object SessionsUndoOrganizeAction(JsonObject? p)
     {
         var result = SessionOrganizer.Undo(GetString(p, "undoId"));
+        RecheckClipLinksAfterTimingChange();
         NotifySessionsChanged();
         return result;
     }

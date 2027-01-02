@@ -1,6 +1,6 @@
 import { invoke } from '../bridge.js';
 import { icon } from '../icons.js';
-import { esc, toast, openModal, fmtDateTime, fmtRelative, fmtBytes } from '../ui.js';
+import { esc, toast, openModal, fmtDateTime, fmtRelative, fmtBytes, fmtDuration } from '../ui.js';
 
 const KIND_LABELS = { session: 'Session', match: 'Match', tournament: 'Tournament', tracked_match: 'Tracked match' };
 const BACKUP_KIND_LABELS = { auto: 'Automatic', manual: 'Manual', safety: 'Safety (before restore)', 'pre-update': 'Before update', backup: 'Backup' };
@@ -11,6 +11,7 @@ export async function renderData(root, ctx) {
   let health = null;
   let storage = null;
   let fullHealth = null;
+  let timing = null;
   let repairResult = null;
   let offPcResult = null;
   let offPcFolder = '';
@@ -41,16 +42,18 @@ export async function renderData(root, ctx) {
 
   const load = async () => {
     try {
-      const [diag, scan, store, full] = await Promise.all([
+      const [diag, scan, store, full, timingRes] = await Promise.all([
         invoke('data:diagnostics'),
         invoke('archive:health').catch(() => null),
         invoke('storage:overview').catch(() => null),
-        invoke('health:check').catch(() => null)
+        invoke('health:check').catch(() => null),
+        invoke('replayTiming:check').catch(() => null)
       ]);
       data = diag;
       health = scan;
       storage = store;
       fullHealth = full;
+      timing = timingRes;
     } catch (err) {
       root.innerHTML = `<div class="notice-bar warn">${icon('info', 16)}<span>Could not load data diagnostics: ${esc(err.message)}</span></div>`;
       return;
@@ -337,6 +340,86 @@ export async function renderData(root, ctx) {
               </div>
             </section>
 
+            <!-- Replay timing checks -->
+            <section class="card stack-12" id="replay-timing-card">
+              <div class="card-header" style="margin-bottom:4px">
+                <div>
+                  <div class="card-title">${icon('refresh', 15)}<span>Replay Timing Checks</span></div>
+                  <div class="card-sub">Checks replay header start time and length against stored matches and session times.</div>
+                </div>
+                <span class="badge ${!timing ? '' : (timing.issues || []).length ? 'badge-warn' : 'badge-ok'}" id="replay-timing-badge">${!timing ? 'Not checked' : (timing.issues || []).length ? 'Needs attention' : 'Healthy'}</span>
+              </div>
+              ${!timing ? `<div class="mini-empty">${icon('info', 15)}<span>Timing check is not available yet.</span></div>` : `
+                <div class="row-wrap">
+                  <span class="stat-chip">Replays <strong>${timing.totalReplays ?? 0}</strong></span>
+                  <span class="stat-chip">Missing start <strong>${timing.missingStarts ?? 0}</strong></span>
+                  <span class="stat-chip">Missing length <strong>${timing.missingLengths ?? 0}</strong></span>
+                  <span class="stat-chip">Unreadable <strong>${timing.unreadableHeaders ?? 0}</strong></span>
+                  <span class="stat-chip">Encrypted <strong>${timing.encryptedHeaders ?? 0}</strong></span>
+                  <span class="stat-chip">Time changed <strong>${timing.timeMismatches ?? 0}</strong></span>
+                  <span class="stat-chip">Far from session <strong>${timing.farFromSessions ?? 0}</strong></span>
+                </div>
+                ${(timing.issues || []).length
+                  ? `<div class="data-list" id="replay-timing-issues">
+                      ${timing.issues.map((it) => `
+                        <div class="data-row timing-issue" data-kind="${esc(it.kind || '')}">
+                          <div class="data-row-main">
+                            <div class="data-row-title">${esc(it.label || it.fileName || 'Replay')} <span class="badge ${it.severity === 'error' ? 'badge-danger' : 'badge-warn'}">${esc(it.kind === 'missing_length' ? 'Missing length' : it.kind === 'missing_start' ? 'Missing start' : it.kind === 'unreadable_header' ? 'Unreadable header' : it.kind === 'encrypted_header' ? 'Encrypted' : it.kind === 'time_mismatch' ? 'Time changed' : it.kind === 'far_from_session' ? 'Far from session' : it.kind === 'missing_replay' ? 'Missing replay' : it.kind || 'Timing issue')}</span></div>
+                            <div class="data-row-sub">${esc([it.sessionName, it.detail].filter(Boolean).join(' · '))}</div>
+                            <div class="data-row-sub">
+                              ${it.headerStartUtc ? `Header: ${esc(fmtDateTime(it.headerStartUtc))}` : 'Header start: —'}
+                              ${it.headerDurationSeconds != null ? ` · Length ${esc(fmtDuration(it.headerDurationSeconds))}` : ' · Length —'}
+                              ${it.storedStartUtc ? ` · Stored: ${esc(fmtDateTime(it.storedStartUtc))}` : ''}
+                              ${it.storedDurationSeconds != null ? ` · ${esc(fmtDuration(it.storedDurationSeconds))}` : ''}
+                            </div>
+                            ${it.path ? `<div class="mono" style="font-size:11px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(it.path)}">${esc(it.path)}</div>` : ''}
+                          </div>
+                          <div class="row-wrap" style="gap:6px;justify-content:flex-end">
+                            ${it.canApplyHeader && it.matchId ? `<button class="btn btn-sm timing-apply" data-id="${esc(it.matchId)}" type="button">${icon('check', 13)}<span>Use Header Time</span></button>` : ''}
+                            ${it.canDismiss && it.matchId ? `<button class="btn btn-sm btn-ghost timing-dismiss" data-id="${esc(it.matchId)}" type="button">${icon('close', 13)}<span>Dismiss</span></button>` : ''}
+                          </div>
+                        </div>`).join('')}
+                    </div>`
+                  : `<div class="mini-empty">${icon('check', 15)}<span>All replay headers have a start time and length, and no timing changes were detected.</span></div>`}
+                ${(timing.replays || []).length
+                  ? `<div class="table-wrap" style="max-height:320px;overflow:auto">
+                      <table class="data-table" id="replay-timing-table">
+                        <thead>
+                          <tr>
+                            <th>Replay</th>
+                            <th>Session</th>
+                            <th>File</th>
+                            <th>Header start</th>
+                            <th>Header length</th>
+                            <th>Stored start</th>
+                            <th>Stored length</th>
+                            <th>Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          ${(timing.replays || []).slice(0, 50).map((r) => `
+                            <tr title="${esc(r.detail || '')}">
+                              <td><strong>${esc(r.label || 'Match')}</strong>${r.headerEncrypted ? ` <span class="badge" title="Encrypted replay internals">${icon('lock', 10)} Enc</span>` : ''}<div class="data-row-sub">${esc(r.detail || '')}</div></td>
+                              <td>${esc(r.sessionName || '—')}</td>
+                              <td class="mono" style="font-size:11px" title="${esc(r.path || '')}">${esc(r.fileName || '—')}</td>
+                              <td style="font-size:11.5px">${r.headerStartUtc ? esc(fmtDateTime(r.headerStartUtc)) : '—'}</td>
+                              <td class="mono">${r.headerDurationSeconds != null ? esc(fmtDuration(r.headerDurationSeconds)) : '—'}</td>
+                              <td style="font-size:11.5px">${r.storedStartUtc ? esc(fmtDateTime(r.storedStartUtc)) : '—'}</td>
+                              <td class="mono">${r.storedDurationSeconds != null ? esc(fmtDuration(r.storedDurationSeconds)) : '—'}</td>
+                              <td><span class="badge ${r.status === 'ok' ? 'badge-ok' : r.status === 'warning' ? 'badge-warn' : r.status === 'error' ? 'badge-danger' : ''}">${r.status === 'ok' ? 'OK' : r.status === 'warning' ? 'Review' : r.status === 'error' ? 'Issue' : 'No replay file'}</span></td>
+                            </tr>`).join('')}
+                        </tbody>
+                      </table>
+                    </div>
+                    ${(timing.replays || []).length > 50 ? `<div class="data-row-sub">Showing first 50 of ${timing.replays.length} replays.</div>` : ''}`
+                  : ''}
+              `}
+              <div class="row-wrap">
+                <button class="btn btn-sm btn-primary" id="timing-recheck" type="button">${icon('refresh', 14)}<span>Check Again</span></button>
+                <button class="btn btn-sm" id="timing-recheck-links" type="button">${icon('link', 14)}<span>Recheck Clip Links</span></button>
+              </div>
+            </section>
+
             <!-- Database health & repair -->
             <section class="card stack-12">
               <div class="card-header" style="margin-bottom:4px">
@@ -599,6 +682,65 @@ export async function renderData(root, ctx) {
     });
     root.querySelector('#data-open-archive')?.addEventListener('click', async () => {
       try { await invoke('data:openFolder', { which: 'archive' }); } catch (err) { toast(err.message || 'Could not open the archive folder.', 'error'); }
+    });
+
+    root.querySelector('#timing-recheck')?.addEventListener('click', async () => {
+      const btn = root.querySelector('#timing-recheck');
+      if (!btn || btn.disabled) return;
+      btn.disabled = true;
+      try {
+        await load();
+        const issueCount = (timing?.issues || []).length;
+        toast(issueCount === 0 ? 'Timing check finished. All replay headers are healthy.' : `Timing check finished. Review ${issueCount} item${issueCount === 1 ? '' : 's'}.`, issueCount === 0 ? 'ok' : 'warn');
+      } catch (err) {
+        toast(err.message || 'Could not run the replay timing check.', 'error');
+        btn.disabled = false;
+      }
+    });
+
+    root.querySelector('#timing-recheck-links')?.addEventListener('click', async () => {
+      const btn = root.querySelector('#timing-recheck-links');
+      if (!btn || btn.disabled) return;
+      btn.disabled = true;
+      try {
+        const res = await invoke('clips:recheckLinks');
+        toast(`Kept ${res?.kept ?? 0}, fixed ${res?.corrected ?? 0}, moved ${res?.flaggedForReview ?? 0} to Needs review, manual links skipped ${res?.manualSkipped ?? 0}.`, (res?.flaggedForReview ?? 0) > 0 ? 'warn' : 'ok');
+        await ctx.refreshShellStatus?.();
+        await load();
+      } catch (err) {
+        toast(err.message || 'Could not recheck clip links.', 'error');
+        btn.disabled = false;
+      }
+    });
+
+    root.querySelectorAll('.timing-apply').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (btn.disabled) return;
+        btn.disabled = true;
+        try {
+          const res = await invoke('replayTiming:apply', { matchId: btn.dataset.id });
+          toast(res?.message || (res?.ok ? 'Stored match time updated.' : 'Could not update the match time.'), res?.ok ? 'ok' : 'warn');
+          await load();
+        } catch (err) {
+          toast(err.message || 'Could not apply the replay header time.', 'error');
+          btn.disabled = false;
+        }
+      });
+    });
+
+    root.querySelectorAll('.timing-dismiss').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (btn.disabled) return;
+        btn.disabled = true;
+        try {
+          const res = await invoke('replayTiming:dismiss', { matchId: btn.dataset.id });
+          toast(res?.message || 'Timing warning dismissed.', res?.ok ? 'ok' : 'warn');
+          await load();
+        } catch (err) {
+          toast(err.message || 'Could not dismiss the timing warning.', 'error');
+          btn.disabled = false;
+        }
+      });
     });
 
     root.querySelector('#archive-scan')?.addEventListener('click', async () => {

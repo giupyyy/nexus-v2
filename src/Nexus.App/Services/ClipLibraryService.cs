@@ -6,6 +6,29 @@ using Nexus.App.Models;
 
 namespace Nexus.App.Services;
 
+public sealed class ClipScanProgress
+{
+    public bool Running { get; set; }
+    public string State { get; set; } = "idle"; // idle | running | done | error
+    public int Total { get; set; }
+    public int Done { get; set; }
+    public int Changed { get; set; }
+    public int Skipped { get; set; }
+    public int Failed { get; set; }
+    public string CurrentFile { get; set; } = string.Empty;
+    public string StartedAtUtc { get; set; } = string.Empty;
+    public string FinishedAtUtc { get; set; } = string.Empty;
+    public string LastError { get; set; } = string.Empty;
+}
+
+public sealed class LinkRecheckResult
+{
+    public int Kept { get; set; }
+    public int Corrected { get; set; }
+    public int FlaggedForReview { get; set; }
+    public int ManualSkipped { get; set; }
+}
+
 public sealed class ClipLibraryService
 {
     private static readonly HashSet<string> SupportedExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -15,6 +38,9 @@ public sealed class ClipLibraryService
 
     private readonly DatabaseService _db;
     private readonly SettingsService _settings;
+    private readonly object _scanGate = new();
+    private readonly object _progressLock = new();
+    private ClipScanProgress _progress = new();
 
     public ClipLibraryService(DatabaseService db, SettingsService settings)
     {
@@ -34,7 +60,113 @@ public sealed class ClipLibraryService
         public DateTime End { get; set; }
     }
 
+    // ---------- Scan progress ----------
+
+    public ClipScanProgress GetScanProgress()
+    {
+        lock (_progressLock)
+        {
+            return new ClipScanProgress
+            {
+                Running = _progress.Running,
+                State = _progress.State,
+                Total = _progress.Total,
+                Done = _progress.Done,
+                Changed = _progress.Changed,
+                Skipped = _progress.Skipped,
+                Failed = _progress.Failed,
+                CurrentFile = _progress.CurrentFile,
+                StartedAtUtc = _progress.StartedAtUtc,
+                FinishedAtUtc = _progress.FinishedAtUtc,
+                LastError = _progress.LastError
+            };
+        }
+    }
+
+    private void BeginScan()
+    {
+        lock (_progressLock)
+        {
+            _progress = new ClipScanProgress
+            {
+                Running = true,
+                State = "running",
+                StartedAtUtc = DateTime.UtcNow.ToString("O")
+            };
+        }
+    }
+
+    private void FinishScan(string? error = null)
+    {
+        lock (_progressLock)
+        {
+            _progress.Running = false;
+            _progress.State = string.IsNullOrWhiteSpace(error) ? "done" : "error";
+            _progress.LastError = error ?? string.Empty;
+            _progress.CurrentFile = string.Empty;
+            _progress.FinishedAtUtc = DateTime.UtcNow.ToString("O");
+        }
+    }
+
+    public void ReportScanError(string message)
+    {
+        lock (_progressLock)
+        {
+            if (!_progress.Running) return;
+        }
+        FinishScan(message);
+    }
+
+    private void UpdateProgress(Action<ClipScanProgress> update)
+    {
+        lock (_progressLock)
+        {
+            if (_progress.Running) update(_progress);
+        }
+    }
+
+    // ---------- Scan ----------
+
+    public ClipScanProgress StartScanInBackground(bool autoLink)
+    {
+        lock (_scanGate)
+        {
+            lock (_progressLock)
+            {
+                if (_progress.Running) return GetScanProgress();
+            }
+            BeginScan();
+        }
+        _ = Task.Run(() =>
+        {
+            try { RunScan(autoLink); }
+            catch (Exception ex) { FinishScan(ex.Message); }
+        });
+        return GetScanProgress();
+    }
+
     public List<ClipRecord> ScanAndRefresh(bool autoLink = false)
+    {
+        lock (_scanGate)
+        {
+            lock (_progressLock)
+            {
+                if (_progress.Running) return GetAllWithSuggestions();
+            }
+            BeginScan();
+        }
+        try
+        {
+            return RunScan(autoLink);
+        }
+        catch (Exception ex)
+        {
+            FinishScan(ex.Message);
+            throw;
+        }
+    }
+
+    private List<ClipRecord> RunScan(bool autoLink)
     {
         var configuredRoots = _settings.Current.ClipFolders
             .Where(f => !string.IsNullOrWhiteSpace(f))
@@ -44,6 +176,9 @@ public sealed class ClipLibraryService
         var configuredSet = new HashSet<string>(configuredRoots, StringComparer.OrdinalIgnoreCase);
         var scannedRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var existingPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var existingByPath = _db.GetClips()
+            .GroupBy(c => c.FilePath, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
         foreach (var root in folders)
         {
@@ -68,38 +203,72 @@ public sealed class ClipLibraryService
                 continue;
             }
 
+            UpdateProgress(p => p.Total += files.Count);
             foreach (var filePath in files)
             {
                 try
                 {
                     var fi = new FileInfo(filePath);
                     existingPaths.Add(fi.FullName);
+                    UpdateProgress(p =>
+                    {
+                        p.CurrentFile = fi.Name;
+                        p.Done++;
+                    });
 
                     var relative = Path.GetRelativePath(root, fi.FullName);
                     var dirPart = Path.GetDirectoryName(relative);
                     var folderGroup = string.IsNullOrWhiteSpace(dirPart) || dirPart == "."
                         ? rootName
                         : $"{dirPart.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[0]}";
+                    var modifiedIso = fi.LastWriteTimeUtc.ToString("O");
+                    existingByPath.TryGetValue(fi.FullName, out var existing);
 
-                    // Read the clip's own recorded time and length from the video container when it provides them.
+                    // Read the clip's own recorded time and length and hash it only when the file is new or changed.
+                    var unchanged = existing != null
+                        && existing.FileSizeBytes == fi.Length
+                        && string.Equals(existing.ModifiedAtUtc, modifiedIso, StringComparison.Ordinal)
+                        && !string.IsNullOrWhiteSpace(existing.InspectedUtc);
+                    if (unchanged)
+                    {
+                        if (!string.Equals(existing!.FolderGroup, folderGroup, StringComparison.Ordinal)
+                            || !string.Equals(existing.SourceRoot, root, StringComparison.Ordinal))
+                        {
+                            existing.FolderGroup = folderGroup;
+                            existing.SourceRoot = root;
+                            _db.UpsertClip(existing);
+                        }
+                        UpdateProgress(p => p.Skipped++);
+                        continue;
+                    }
+
                     var media = ClipMediaInspector.Inspect(fi.FullName);
+                    var contentHash = ComputeFileHash(fi.FullName);
+                    var manualTime = existing != null && string.Equals(existing.TimeSource, "manual", StringComparison.OrdinalIgnoreCase);
+                    var mediaRecorded = media.RecordedAtUtc?.ToUniversalTime().ToString("O");
                     var record = new ClipRecord
                     {
-                        Id = StableId(fi.FullName),
+                        Id = existing?.Id ?? StableId(fi.FullName),
                         FileName = fi.Name,
                         FilePath = fi.FullName,
                         FolderGroup = folderGroup,
                         SourceRoot = root,
                         FileSizeBytes = fi.Length,
                         CreatedAtUtc = fi.CreationTimeUtc.ToString("O"),
-                        ModifiedAtUtc = fi.LastWriteTimeUtc.ToString("O"),
-                        RecordedAtUtc = media.RecordedAtUtc?.ToUniversalTime().ToString("O"),
-                        DurationSeconds = media.DurationSeconds
+                        ModifiedAtUtc = modifiedIso,
+                        RecordedAtUtc = manualTime ? existing!.RecordedAtUtc : mediaRecorded,
+                        RecordedTimeSource = manualTime ? "manual" : (mediaRecorded != null ? "video" : null),
+                        TimeSource = manualTime ? "manual" : (mediaRecorded != null ? "video" : "file"),
+                        DurationSeconds = media.DurationSeconds ?? (manualTime ? existing?.DurationSeconds : null),
+                        ContentHash = contentHash,
+                        InspectedUtc = DateTime.UtcNow.ToString("O")
                     };
                     _db.UpsertClip(record);
+                    UpdateProgress(p => p.Changed++);
                 }
                 catch
                 {
+                    UpdateProgress(p => p.Failed++);
                     // Skip unreadable files
                 }
             }
@@ -112,12 +281,80 @@ public sealed class ClipLibraryService
             var linked = ApplySuggestions(clips);
             if (linked > 0) clips = GetAllWithSuggestions();
         }
+        FinishScan();
         return clips;
+    }
+
+    private static string? ComputeFileHash(string filePath)
+    {
+        try
+        {
+            using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1024 * 1024, FileOptions.SequentialScan);
+            var hash = SHA256.HashData(fs);
+            return Convert.ToHexString(hash).ToLowerInvariant();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    // ---------- Queries and link suggestions ----------
+
+    private static void NormalizeClips(IEnumerable<ClipRecord> clips)
+    {
+        foreach (var clip in clips)
+        {
+            if (string.IsNullOrWhiteSpace(clip.RecordedAtUtc))
+                clip.TimeSource = "file";
+            else if (string.Equals(clip.RecordedTimeSource, "manual", StringComparison.OrdinalIgnoreCase))
+                clip.TimeSource = "manual";
+            else
+                clip.TimeSource = "video";
+
+            var hasLink = !string.IsNullOrEmpty(clip.MatchId)
+                || !string.IsNullOrEmpty(clip.TrackedMatchId)
+                || !string.IsNullOrEmpty(clip.SessionId);
+            if (!hasLink)
+            {
+                clip.LinkSource = null;
+            }
+            else if (string.IsNullOrWhiteSpace(clip.LinkSource))
+            {
+                clip.LinkSource = "legacy";
+            }
+        }
+    }
+
+    /// <summary>
+    /// Adds a review flag for weak links that use file time only (unless the user linked them by hand)
+    /// and for unlinked file-time clips that have a nearby replay suggestion.
+    /// </summary>
+    private static void ApplyReviewFlags(IEnumerable<ClipRecord> clips)
+    {
+        foreach (var clip in clips)
+        {
+            if (clip.NeedsReview && !string.IsNullOrWhiteSpace(clip.ReviewReason)) continue;
+            if (string.Equals(clip.LinkSource, "manual", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!string.Equals(clip.TimeSource, "file", StringComparison.OrdinalIgnoreCase)) continue;
+            var linked = !string.IsNullOrEmpty(clip.MatchId) || !string.IsNullOrEmpty(clip.TrackedMatchId) || !string.IsNullOrEmpty(clip.SessionId);
+            if (linked)
+            {
+                clip.NeedsReview = true;
+                clip.ReviewReason = "Linked using file time only. Set the clip time or confirm the link.";
+            }
+            else if (!string.IsNullOrEmpty(clip.SuggestedMatchId) || !string.IsNullOrEmpty(clip.SuggestedTrackedMatchId))
+            {
+                clip.NeedsReview = true;
+                clip.ReviewReason = "Uses file time only. Set the clip time or link it by hand.";
+            }
+        }
     }
 
     public List<ClipRecord> GetAllWithSuggestions()
     {
         var clips = _db.GetClips();
+        NormalizeClips(clips);
         var targets = BuildTargets();
 
         foreach (var clip in clips)
@@ -141,13 +378,82 @@ public sealed class ClipLibraryService
             clip.SuggestedTrackedMatchId = best.TrackedMatchId;
         }
 
-        return clips;
+        // Content duplicates are shown and counted once.
+        var visible = ClipCollectionHelper.CollapseDuplicates(clips);
+        ApplyReviewFlags(visible);
+        return visible;
     }
 
     public ClipRecord? GetClipById(string id)
     {
-        return _db.GetClips().FirstOrDefault(c => string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase));
+        var clip = _db.GetClips().FirstOrDefault(c => string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (clip == null) return null;
+        NormalizeClips(new[] { clip });
+        clip.MediaUrl = MediaUrl(clip.Id);
+        return clip;
     }
+
+    public List<ClipLinkCandidate> GetClipLinkCandidates(string clipId)
+    {
+        var clip = _db.GetClips().FirstOrDefault(c => string.Equals(c.Id, clipId, StringComparison.OrdinalIgnoreCase));
+        if (clip == null) return new List<ClipLinkCandidate>();
+        NormalizeClips(new[] { clip });
+        var targets = BuildTargets();
+        var range = ResolveClipRange(clip);
+        var list = new List<ClipLinkCandidate>();
+        foreach (var target in targets)
+        {
+            var duration = (int)Math.Max(1, Math.Round((target.End - target.Start).TotalSeconds));
+            var candidate = new ClipLinkCandidate
+            {
+                TargetId = target.TrackedMatchId ?? target.MatchId ?? string.Empty,
+                TargetType = target.TrackedMatchId != null ? "tracked" : "match",
+                Label = target.Label,
+                SessionId = target.SessionId ?? string.Empty,
+                SessionName = target.SessionName,
+                StartUtc = target.Start.ToUniversalTime().ToString("O"),
+                EndUtc = target.End.ToUniversalTime().ToString("O"),
+                DurationSeconds = duration,
+                IsCurrent = (!string.IsNullOrEmpty(clip.MatchId) && string.Equals(clip.MatchId, target.MatchId, StringComparison.OrdinalIgnoreCase))
+                    || (!string.IsNullOrEmpty(clip.TrackedMatchId) && string.Equals(clip.TrackedMatchId, target.TrackedMatchId, StringComparison.OrdinalIgnoreCase))
+            };
+
+            if (range == null)
+            {
+                candidate.Relation = "no-time";
+                candidate.GapSeconds = null;
+            }
+            else if (Overlaps(target.Start, target.End, range.Value))
+            {
+                candidate.Relation = "overlaps";
+                candidate.GapSeconds = null;
+                if (!range.Value.IsPoint)
+                {
+                    var start = range.Value.Start > target.Start ? range.Value.Start : target.Start;
+                    var end = range.Value.End < target.End ? range.Value.End : target.End;
+                    candidate.OverlapSeconds = (int)Math.Max(0, Math.Round((end - start).TotalSeconds));
+                }
+            }
+            else
+            {
+                candidate.Relation = range.Value.Start < target.Start ? "before" : "after";
+                double gap = range.Value.IsPoint
+                    ? (range.Value.Start < target.Start ? (target.Start - range.Value.Start).TotalSeconds : (range.Value.Start - target.End).TotalSeconds)
+                    : (range.Value.End <= target.Start ? (target.Start - range.Value.End).TotalSeconds : (range.Value.Start - target.End).TotalSeconds);
+                candidate.GapSeconds = (int)Math.Max(0, Math.Round(gap));
+            }
+            list.Add(candidate);
+        }
+
+        return list
+            .OrderBy(c => c.Relation == "overlaps" ? 0 : c.Relation == "no-time" ? 2 : 1)
+            .ThenByDescending(c => c.OverlapSeconds)
+            .ThenBy(c => c.GapSeconds ?? int.MaxValue)
+            .ThenBy(c => c.StartUtc, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    // ---------- Manual edits ----------
 
     public void UpdateClip(string id, string? matchId, bool isFavorite, string tags, string notes, bool unlink = false)
     {
@@ -157,28 +463,22 @@ public sealed class ClipLibraryService
         var targetId = string.IsNullOrWhiteSpace(matchId) ? null : matchId.Trim();
         if (targetId == null)
         {
-            _db.UpdateClipMetadata(id, null, isFavorite, tags, notes);
             if (unlink)
             {
-                // Explicit Remove link from the clip editor also removes tracked/session-time links.
-                _db.UpdateClipLink(id, null, null, null, true);
+                _db.UpdateClipMetadata(id, null, isFavorite, tags, notes);
+                // Explicit Remove link also removes tracked/session-time links and keeps it unlinked.
+                _db.UpdateClipLink(id, null, null, null, true, null);
+                return;
             }
-            else if (!string.IsNullOrEmpty(existing.TrackedMatchId))
+            if (!string.IsNullOrEmpty(existing.TrackedMatchId)
+                || (string.IsNullOrEmpty(existing.MatchId) && !string.IsNullOrEmpty(existing.SessionId)))
             {
-                // The Clips page has no tracked-match choices in its dropdown. Keep a
-                // tracked link when the user only edits favorite, tags or notes.
-                _db.UpdateClipLink(id, null, existing.SessionId, existing.TrackedMatchId, false);
+                // Keep tracked/session links when the user only edits favorite, tags or notes.
+                _db.UpdateClipMetadata(id, null, isFavorite, tags, notes);
+                return;
             }
-            else if (string.IsNullOrEmpty(existing.MatchId) && !string.IsNullOrEmpty(existing.SessionId))
-            {
-                // Session-time links have no match dropdown entry either; keep them on metadata edits.
-                _db.UpdateClipLink(id, null, existing.SessionId, null, false);
-            }
-            else
-            {
-                // A manual unlink is remembered so auto-linking does not add it back.
-                _db.UpdateClipLink(id, null, null, null, true);
-            }
+            _db.UpdateClipMetadata(id, null, isFavorite, tags, notes);
+            _db.UpdateClipLink(id, null, null, null, true, null);
             return;
         }
 
@@ -186,7 +486,7 @@ public sealed class ClipLibraryService
         if (archived != null)
         {
             _db.UpdateClipMetadata(id, targetId, isFavorite, tags, notes);
-            _db.UpdateClipLink(id, targetId, archived.SessionId, null, false);
+            _db.UpdateClipLink(id, targetId, archived.SessionId, null, false, "manual");
             return;
         }
 
@@ -194,12 +494,39 @@ public sealed class ClipLibraryService
         {
             var sessionId = _db.GetTrackedMatchSessionId(targetId);
             _db.UpdateClipMetadata(id, null, isFavorite, tags, notes);
-            _db.UpdateClipLink(id, null, sessionId, targetId, false);
+            _db.UpdateClipLink(id, null, sessionId, targetId, false, "manual");
             return;
         }
 
         _db.UpdateClipMetadata(id, targetId, isFavorite, tags, notes);
-        _db.UpdateClipLink(id, targetId, null, null, false);
+        _db.UpdateClipLink(id, targetId, null, null, false, "manual");
+    }
+
+    /// <summary>Sets a manual clip start time (UTC ISO), or clears the override when null and re-reads the video.</summary>
+    public void UpdateClipTime(string id, string? recordedAtUtc)
+    {
+        var existing = _db.GetClips().FirstOrDefault(c => string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (existing == null) throw new InvalidOperationException("Clip was not found.");
+
+        if (string.IsNullOrWhiteSpace(recordedAtUtc))
+        {
+            var media = ClipMediaInspector.Inspect(existing.FilePath);
+            var rec = media.RecordedAtUtc?.ToUniversalTime().ToString("O");
+            _db.UpdateClipTime(id, rec, rec != null ? "video" : null, media.DurationSeconds);
+        }
+        else
+        {
+            if (!DateTime.TryParse(recordedAtUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed))
+                throw new InvalidOperationException("Enter a valid clip time.");
+            var utc = parsed.ToUniversalTime();
+            if (utc.Year < 2000 || utc.Year > 2100)
+                throw new InvalidOperationException("Clip time must be between 2000 and 2100.");
+            _db.UpdateClipTime(id, utc.ToString("O"), "manual");
+        }
+
+        RecheckAutomaticLinks(includeLegacy: false);
+        if (_settings.Current.ClipAutoLink)
+            AutoLinkSuggestedClips();
     }
 
     public int AutoLinkSuggestedClips()
@@ -208,9 +535,133 @@ public sealed class ClipLibraryService
         return ApplySuggestions(clips);
     }
 
+    // ---------- Recheck old automatic links ----------
+
+    /// <summary>
+    /// Runs once after the update that added exact linking. Old automatic links are rechecked against
+    /// exact replay time. Manual links are never changed; old links that no longer match move to Needs review.
+    /// </summary>
+    public void EnsureExactLinkRecheck()
+    {
+        if (_settings.Current.ClipExactLinkRecheckDone) return;
+        RecheckAutomaticLinks(includeLegacy: true);
+        _settings.Current.ClipExactLinkRecheckDone = true;
+        _settings.Save(_settings.Current);
+    }
+
+    public LinkRecheckResult RecheckAutomaticLinks(bool includeLegacy = true)
+    {
+        var result = new LinkRecheckResult();
+        var targets = BuildTargets();
+        var sessions = _db.GetSessions()
+            .GroupBy(s => s.Id, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        var clips = _db.GetClips();
+        NormalizeClips(clips);
+
+        foreach (var clip in clips)
+        {
+            var hasLink = !string.IsNullOrEmpty(clip.MatchId)
+                || !string.IsNullOrEmpty(clip.TrackedMatchId)
+                || !string.IsNullOrEmpty(clip.SessionId);
+            var source = clip.LinkSource;
+            if (string.Equals(source, "manual", StringComparison.OrdinalIgnoreCase))
+            {
+                if (hasLink) result.ManualSkipped++;
+                continue;
+            }
+            if (!hasLink) continue;
+            if (string.Equals(source, "legacy", StringComparison.OrdinalIgnoreCase) && !includeLegacy) continue;
+
+            // File-time links are weak: move automatic ones to review instead of trusting them.
+            if (string.Equals(clip.TimeSource, "file", StringComparison.OrdinalIgnoreCase))
+            {
+                _db.UpdateClipLink(clip.Id, null, null, null, false, null);
+                _db.SetClipReview(clip.Id, true, "Uses file time only. Set the clip time or link it by hand.");
+                result.FlaggedForReview++;
+                continue;
+            }
+
+            var range = ResolveClipRange(clip);
+            if (range == null)
+            {
+                _db.UpdateClipLink(clip.Id, null, null, null, false, null);
+                _db.SetClipReview(clip.Id, true, "Clip time is missing. Set the clip time or link it by hand.");
+                result.FlaggedForReview++;
+                continue;
+            }
+
+            if (!string.IsNullOrEmpty(clip.MatchId) || !string.IsNullOrEmpty(clip.TrackedMatchId))
+            {
+                var current = targets.FirstOrDefault(t =>
+                    (!string.IsNullOrEmpty(clip.MatchId) && string.Equals(t.MatchId, clip.MatchId, StringComparison.OrdinalIgnoreCase))
+                    || (!string.IsNullOrEmpty(clip.TrackedMatchId) && string.Equals(t.TrackedMatchId, clip.TrackedMatchId, StringComparison.OrdinalIgnoreCase)));
+                if (current != null && Overlaps(current.Start, current.End, range.Value))
+                {
+                    if (!string.Equals(clip.LinkSource, "auto", StringComparison.OrdinalIgnoreCase)
+                        || !string.Equals(clip.SessionId, current.SessionId, StringComparison.OrdinalIgnoreCase)
+                        || clip.LinkExcluded)
+                    {
+                        _db.UpdateClipLink(clip.Id, current.MatchId, current.SessionId, current.TrackedMatchId, false, "auto");
+                    }
+                    result.Kept++;
+                    continue;
+                }
+
+                var best = FindBestTarget(targets, range.Value);
+                if (best != null)
+                {
+                    _db.UpdateClipLink(clip.Id, best.MatchId, best.SessionId, best.TrackedMatchId, false, "auto");
+                    result.Corrected++;
+                }
+                else
+                {
+                    _db.UpdateClipLink(clip.Id, null, null, null, false, null);
+                    _db.SetClipReview(clip.Id, true, "Old automatic link did not overlap the replay time. Pick the right replay or set the clip time.");
+                    result.FlaggedForReview++;
+                }
+                continue;
+            }
+
+            // Session-only automatic link.
+            if (!string.IsNullOrEmpty(clip.SessionId) && sessions.TryGetValue(clip.SessionId, out var session)
+                && TryGetSessionRange(session, targets, out var sessionStart, out var sessionEnd))
+            {
+                var best = FindBestTarget(targets, range.Value);
+                if (best != null)
+                {
+                    _db.UpdateClipLink(clip.Id, best.MatchId, best.SessionId, best.TrackedMatchId, false, "auto");
+                    result.Corrected++;
+                }
+                else if (Overlaps(sessionStart, sessionEnd, range.Value))
+                {
+                    if (!string.Equals(clip.LinkSource, "auto", StringComparison.OrdinalIgnoreCase) || clip.LinkExcluded)
+                        _db.UpdateClipLink(clip.Id, null, session.Id, null, false, "auto");
+                    result.Kept++;
+                }
+                else
+                {
+                    _db.UpdateClipLink(clip.Id, null, null, null, false, null);
+                    _db.SetClipReview(clip.Id, true, "Old session link is outside the session time. Pick the right replay or set the clip time.");
+                    result.FlaggedForReview++;
+                }
+            }
+            else
+            {
+                _db.UpdateClipLink(clip.Id, null, null, null, false, null);
+                _db.SetClipReview(clip.Id, true, "Linked session was not found. Pick the right replay or set the clip time.");
+                result.FlaggedForReview++;
+            }
+        }
+
+        return result;
+    }
+
+    // ---------- Session clips ----------
+
     /// <summary>
     /// Returns the clips linked to a session (by archived match, tracked match or exact session time).
-    /// When autoLink is on, unlinked clips that overlap a replay time or the exact session time are linked first.
+    /// When autoLink is on, unlinked clips with exact video or manual time that overlap a replay or the session are linked first.
     /// </summary>
     public List<ClipRecord> GetSessionClips(string sessionId, bool autoLink = true)
     {
@@ -221,50 +672,46 @@ public sealed class ClipLibraryService
 
         var targets = BuildTargets(sessionId, out var archivedIds, out var trackedIds);
 
-        if (autoLink)
+        if (autoLink && TryGetSessionRange(session, targets, out var sessionStart, out var sessionEnd))
         {
-            var sessionStart = TryParseUtc(session.StartedAtUtc);
-            var sessionEnd = TryParseUtc(session.EndedAtUtc);
-            if (sessionStart.HasValue)
+            foreach (var clip in _db.GetClips())
             {
-                if (!sessionEnd.HasValue || sessionEnd.Value < sessionStart.Value)
+                if (clip.LinkExcluded) continue;
+                if (!string.IsNullOrEmpty(clip.MatchId) || !string.IsNullOrEmpty(clip.TrackedMatchId)) continue;
+                if (!string.IsNullOrEmpty(clip.SessionId)) continue;
+                if (clip.NeedsReview) continue;
+
+                var timeSource = string.IsNullOrWhiteSpace(clip.RecordedAtUtc)
+                    ? "file"
+                    : (string.Equals(clip.RecordedTimeSource, "manual", StringComparison.OrdinalIgnoreCase) ? "manual" : "video");
+                // Do not turn file-time-only clips into silent links; they stay in Needs review.
+                if (timeSource == "file") continue;
+
+                var clipRange = ResolveClipRange(clip);
+                if (clipRange == null) continue;
+
+                // Link to the exact replay whose real time range overlaps the clip.
+                var best = FindBestTarget(targets, clipRange.Value);
+                if (best?.TrackedMatchId != null)
                 {
-                    sessionEnd = string.Equals(session.Status, "active", StringComparison.OrdinalIgnoreCase)
-                        ? DateTime.UtcNow
-                        : targets.Count > 0 ? targets.Max(t => t.End) : sessionStart.Value;
+                    _db.UpdateClipLink(clip.Id, null, sessionId, best.TrackedMatchId, false, "auto");
+                    continue;
                 }
-                if (sessionEnd.Value < sessionStart.Value) sessionEnd = sessionStart.Value;
-
-                foreach (var clip in _db.GetClips())
+                if (best?.MatchId != null)
                 {
-                    if (clip.LinkExcluded) continue;
-                    if (!string.IsNullOrEmpty(clip.MatchId) || !string.IsNullOrEmpty(clip.TrackedMatchId)) continue;
-                    if (!string.IsNullOrEmpty(clip.SessionId)) continue;
-
-                    var clipRange = ResolveClipRange(clip);
-                    if (clipRange == null) continue;
-
-                    // Link to the exact replay whose real time range overlaps the clip.
-                    var best = FindBestTarget(targets, clipRange.Value);
-                    if (best?.TrackedMatchId != null)
-                    {
-                        _db.UpdateClipLink(clip.Id, null, sessionId, best.TrackedMatchId, false);
-                        continue;
-                    }
-                    if (best?.MatchId != null)
-                    {
-                        _db.UpdateClipLink(clip.Id, best.MatchId, sessionId, null, false);
-                        continue;
-                    }
-
-                    // No replay covers the clip. Link to the session only when the clip is inside the real session time.
-                    if (Overlaps(sessionStart.Value, sessionEnd.Value, clipRange.Value))
-                        _db.UpdateClipLink(clip.Id, null, sessionId, null, false);
+                    _db.UpdateClipLink(clip.Id, best.MatchId, sessionId, null, false, "auto");
+                    continue;
                 }
+
+                // No replay covers the clip. Link to the session only when the clip is inside the real session time.
+                if (Overlaps(sessionStart, sessionEnd, clipRange.Value))
+                    _db.UpdateClipLink(clip.Id, null, sessionId, null, false, "auto");
             }
         }
 
-        foreach (var clip in _db.GetClips())
+        var allClips = _db.GetClips();
+        NormalizeClips(allClips);
+        foreach (var clip in allClips)
         {
             var linked = string.Equals(clip.SessionId, sessionId, StringComparison.OrdinalIgnoreCase)
                 || (!string.IsNullOrEmpty(clip.MatchId) && archivedIds.Contains(clip.MatchId))
@@ -274,12 +721,37 @@ public sealed class ClipLibraryService
             result.Add(clip);
         }
 
-        return result
+        var visible = ClipCollectionHelper.CollapseDuplicates(result);
+        ApplyReviewFlags(visible);
+        return visible
             .GroupBy(c => c.Id, StringComparer.OrdinalIgnoreCase)
             .Select(g => g.First())
-            .OrderByDescending(c => TryParseUtc(c.ModifiedAtUtc) ?? DateTime.MinValue)
+            .OrderByDescending(c => TryParseUtc(c.RecordedAtUtc) ?? TryParseUtc(c.ModifiedAtUtc) ?? DateTime.MinValue)
             .ToList();
     }
+
+    private static bool TryGetSessionRange(SessionRecord session, IEnumerable<ClipTarget> targets, out DateTime start, out DateTime end)
+    {
+        start = default;
+        end = default;
+        var sessionStart = TryParseUtc(session.StartedAtUtc);
+        if (!sessionStart.HasValue) return false;
+        start = sessionStart.Value;
+        var sessionEnd = TryParseUtc(session.EndedAtUtc);
+        if (!sessionEnd.HasValue || sessionEnd.Value < sessionStart.Value)
+        {
+            sessionEnd = string.Equals(session.Status, "active", StringComparison.OrdinalIgnoreCase)
+                ? DateTime.UtcNow
+                : targets.Where(t => string.Equals(t.SessionId, session.Id, StringComparison.OrdinalIgnoreCase))
+                    .Select(t => t.End)
+                    .DefaultIfEmpty(sessionStart.Value)
+                    .Max();
+        }
+        end = sessionEnd.Value < start ? start : sessionEnd.Value;
+        return true;
+    }
+
+    // ---------- Targets ----------
 
     private List<ClipTarget> BuildTargets()
         => BuildTargets(null, out _, out _);
@@ -374,23 +846,49 @@ public sealed class ClipLibraryService
     /// </summary>
     private (DateTime Start, DateTime End)? ResolveMatchRange(MatchRecord match)
     {
-        var start = TryParseUtc(match.RecordedAtUtc);
-        int? duration = match.DurationSeconds is > 0 ? match.DurationSeconds : null;
+        var storedStart = TryParseUtc(match.RecordedAtUtc);
+        int? storedDuration = match.DurationSeconds is > 0 ? match.DurationSeconds : null;
+        var start = storedStart;
+        int? duration = storedDuration;
 
         foreach (var path in new[] { match.ArchivedFilePath, match.OriginalFilePath })
         {
             if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) continue;
             var header = ReplayHeaderParser.Parse(path);
             if (!header.IsValid) continue;
+
+            int? mismatch = null;
+            DateTime? headerStart = null;
+            int? headerDuration = null;
+
             if (header.RecordedAtUtc.HasValue)
-                start = header.RecordedAtUtc.Value.ToUniversalTime();
-            if (header.LengthInMs > 0)
-                duration = Math.Max(1, (int)Math.Round(header.LengthInMs / 1000.0));
-            if (header.RecordedAtUtc.HasValue && header.LengthInMs > 0 && duration.HasValue)
             {
-                var exactIso = header.RecordedAtUtc.Value.ToUniversalTime().ToString("O");
+                headerStart = header.RecordedAtUtc.Value.ToUniversalTime();
+                start = headerStart;
+                if (storedStart.HasValue)
+                {
+                    var timeDiff = (int)Math.Abs((headerStart.Value - storedStart.Value).TotalSeconds);
+                    if (timeDiff >= 120) mismatch = timeDiff;
+                }
+            }
+            if (header.LengthInMs > 0)
+            {
+                headerDuration = Math.Max(1, (int)Math.Round(header.LengthInMs / 1000.0));
+                duration = headerDuration;
+                if (storedDuration is > 0)
+                {
+                    var durationDiff = Math.Abs(headerDuration.Value - storedDuration.Value);
+                    if (durationDiff >= 60) mismatch = Math.Max(mismatch ?? 0, durationDiff);
+                }
+            }
+
+            if (headerStart.HasValue && headerDuration.HasValue && duration.HasValue)
+            {
+                var exactIso = headerStart.Value.ToUniversalTime().ToString("O");
                 if (!string.Equals(match.RecordedAtUtc, exactIso, StringComparison.Ordinal) || match.DurationSeconds != duration)
                     _db.UpdateMatchTiming(match.Id, exactIso, duration);
+                if (mismatch.HasValue && mismatch != match.TimingMismatchSeconds)
+                    _db.SetMatchTimingMismatch(match.Id, mismatch);
             }
             break;
         }
@@ -400,7 +898,7 @@ public sealed class ClipLibraryService
         return (start.Value, end);
     }
 
-    /// <summary>Clip time range from the video's recorded start and length. File time is a point fallback, not an estimated length.</summary>
+    /// <summary>Clip time range from the clip's recorded start and length. File time is a point fallback, not an estimated length.</summary>
     private static (DateTime Start, DateTime End, bool IsPoint)? ResolveClipRange(ClipRecord clip)
     {
         var mediaStart = TryParseUtc(clip.RecordedAtUtc);
@@ -428,22 +926,24 @@ public sealed class ClipLibraryService
         foreach (var clip in clips)
         {
             if (clip.LinkExcluded) continue;
+            if (clip.NeedsReview) continue;
+            if (string.Equals(clip.TimeSource, "file", StringComparison.OrdinalIgnoreCase)) continue;
             if (!string.IsNullOrEmpty(clip.MatchId) || !string.IsNullOrEmpty(clip.TrackedMatchId)) continue;
             if (string.IsNullOrEmpty(clip.SuggestedMatchId) && string.IsNullOrEmpty(clip.SuggestedSessionId)) continue;
 
             if (!string.IsNullOrEmpty(clip.SuggestedTrackedMatchId))
             {
-                _db.UpdateClipLink(clip.Id, null, clip.SuggestedSessionId, clip.SuggestedTrackedMatchId, false);
+                _db.UpdateClipLink(clip.Id, null, clip.SuggestedSessionId, clip.SuggestedTrackedMatchId, false, "auto");
                 linked++;
             }
             else if (!string.IsNullOrEmpty(clip.SuggestedMatchId) && _db.GetMatchById(clip.SuggestedMatchId) != null)
             {
-                _db.UpdateClipLink(clip.Id, clip.SuggestedMatchId, clip.SuggestedSessionId, null, false);
+                _db.UpdateClipLink(clip.Id, clip.SuggestedMatchId, clip.SuggestedSessionId, null, false, "auto");
                 linked++;
             }
             else if (!string.IsNullOrEmpty(clip.SuggestedSessionId))
             {
-                _db.UpdateClipLink(clip.Id, null, clip.SuggestedSessionId, null, false);
+                _db.UpdateClipLink(clip.Id, null, clip.SuggestedSessionId, null, false, "auto");
                 linked++;
             }
         }

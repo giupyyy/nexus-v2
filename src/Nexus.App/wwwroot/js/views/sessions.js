@@ -42,6 +42,13 @@ const linkedClipsSectionHtml = (clips) => `
             const length = Number(c.durationSeconds) > 0 ? fmtDuration(c.durationSeconds) : '';
             const linkLabel = c.matchLabel || c.trackedMatchLabel || c.sessionName || '';
             const isMatchLink = !!(c.matchId || c.trackedMatchId);
+            const timeSource = c.timeSource || (c.recordedAtUtc ? 'video' : 'file');
+            const timeLabel = timeSource === 'manual' ? 'Manual time' : timeSource === 'video' ? 'Video time' : 'File time';
+            const timeTitle = timeSource === 'manual'
+              ? 'Clip time set by hand'
+              : timeSource === 'video'
+                ? 'Clip time read from the video file'
+                : 'No time in the video; using the file time only';
             return `<article class="ses-clip-card" data-clip-id="${esc(c.id)}">
               <div class="ses-clip-thumb clip-thumb" data-clip-id="${esc(c.id)}" data-path="${esc(c.filePath)}">
                 <div class="clip-play-btn">${icon('play', 15)}</div>
@@ -52,6 +59,9 @@ const linkedClipsSectionHtml = (clips) => `
                 <div class="ses-clip-meta">
                   <span class="ses-clip-when" title="Clip recorded time${length ? ' and length' : ''}">${esc(fmtDateTime(when))}${length ? ` · ${esc(length)}` : ''}</span>
                   ${isMatchLink && linkLabel ? `<span class="badge badge-cyan ses-clip-link" title="Linked by replay time">${icon('link', 10)} ${esc(linkLabel)}</span>` : `<span class="badge" title="Inside the session time">${icon('play', 10)} Session time</span>`}
+                  <span class="badge ${timeSource === 'file' ? 'badge-warn' : ''} ses-clip-time-source" title="${esc(timeTitle)}">${esc(timeLabel)}</span>
+                  ${c.needsReview ? `<span class="badge badge-warn ses-clip-review" title="${esc(c.reviewReason || 'Set the clip time or confirm the link.')}">${icon('info', 10)} Needs review</span>` : ''}
+                  ${Number(c.duplicateCount) > 0 ? `<span class="badge ses-clip-copies" title="Same video in other folders; counted once">${Number(c.duplicateCount) + 1} copies</span>` : ''}
                 </div>
                 <div class="row-wrap ses-clip-actions">
                   <button class="btn btn-xs btn-primary ses-clip-play" data-id="${esc(c.id)}" type="button">${icon('play', 11)}<span>Play</span></button>
@@ -62,6 +72,131 @@ const linkedClipsSectionHtml = (clips) => `
           }).join('')}
         </div>`}
   </div>`;
+
+const sessionTimelineHtml = (session, archived, tracked, clips) => {
+  const toMs = (value) => {
+    if (!value) return null;
+    const t = Date.parse(value);
+    return Number.isFinite(t) ? t : null;
+  };
+  const rows = [];
+  const points = [];
+  const addPoint = (ms) => { if (ms !== null && Number.isFinite(ms)) points.push(ms); };
+
+  const sessionStart = toMs(session?.startedAtUtc);
+  const sessionEnd = toMs(session?.endedAtUtc);
+  addPoint(sessionStart);
+  addPoint(sessionEnd !== null ? sessionEnd : (session?.status === 'active' ? Date.now() : sessionStart));
+
+  (archived || []).forEach((m) => {
+    const start = toMs(m.recordedAtUtc);
+    if (start === null) return;
+    const dur = Number(m.durationSeconds) > 0 ? Number(m.durationSeconds) : 0;
+    const end = start + dur * 1000;
+    addPoint(start); addPoint(end);
+    rows.push({
+      kind: 'replay',
+      id: m.id || '',
+      label: m.label || `Game ${m.gameNumber || ''}`.trim(),
+      start, end, dur,
+      warn: Number(m.timingMismatchSeconds) >= 120,
+      title: `${m.label || 'Replay'} · ${fmtDateTime(m.recordedAtUtc)}${dur ? ` · ${fmtDuration(dur)}` : ''}${Number(m.timingMismatchSeconds) >= 120 ? ' · time refreshed from replay header' : ''}`
+    });
+  });
+
+  (tracked || []).forEach((m) => {
+    const start = toMs(m.startedAtUtc);
+    if (start === null) return;
+    const dur = Number(m.durationSeconds) > 0 ? Number(m.durationSeconds) : 0;
+    const ended = toMs(m.endedAtUtc);
+    const end = ended !== null && ended >= start ? ended : start + dur * 1000;
+    addPoint(start); addPoint(end);
+    const label = m.label || [m.map, m.agent].filter(Boolean).join(' · ') || m.mode || 'Tracked match';
+    rows.push({
+      kind: 'tracked',
+      id: m.id || '',
+      label,
+      start, end, dur,
+      warn: false,
+      title: `${label} · ${fmtDateTime(m.startedAtUtc)} · ${fmtDuration(Math.max(0, (end - start) / 1000))}`
+    });
+  });
+
+  (clips || []).forEach((c) => {
+    const when = c.recordedAtUtc || c.modifiedAtUtc || c.createdAtUtc || '';
+    const start = toMs(when);
+    if (start === null) return;
+    const dur = Number(c.durationSeconds) > 0 ? Number(c.durationSeconds) : 0;
+    const end = start + dur * 1000;
+    addPoint(start); addPoint(end);
+    rows.push({
+      kind: 'clip',
+      id: c.id || '',
+      label: c.fileName || 'Clip',
+      start, end, dur,
+      warn: !!c.needsReview,
+      title: `${c.fileName || 'Clip'} · ${fmtDateTime(when)}${dur ? ` · ${fmtDuration(dur)}` : ' · no length'}`
+    });
+  });
+
+  const hhmm = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+  if (points.length === 0) {
+    return `
+      <div class="ses-section ses-timeline-section" id="ses-timeline">
+        <div class="ses-section-head">
+          <div class="card-title">${icon('sessions', 14)}<span>Session timeline</span></div>
+        </div>
+        <div class="mini-empty ses-timeline-empty">${icon('info', 15)}<span>No replay or clip times in this session yet. Start replay timing or add a linked clip to see the timeline.</span></div>
+      </div>`;
+  }
+
+  let min = Math.min(...points);
+  let max = Math.max(...points);
+  const span = max - min;
+  const pad = Math.max(5000, span * 0.02);
+  min -= pad;
+  max += span === 0 ? Math.max(30000, pad * 2) : pad;
+  const total = Math.max(1, max - min);
+  const pct = (ms) => Math.max(0, Math.min(100, ((ms - min) / total) * 100));
+
+  const rowHtml = rows.map((r) => {
+    const left = pct(r.start);
+    const right = pct(r.end);
+    const width = r.kind === 'clip' && r.dur <= 0
+      ? 1
+      : Math.max(r.kind === 'clip' ? 0.8 : 0.4, right - left);
+    const cls = r.kind === 'replay'
+      ? `ses-timeline-replay${r.warn ? ' is-warn' : ''}`
+      : r.kind === 'tracked' ? 'ses-timeline-tracked' : `ses-timeline-clip${r.warn ? ' is-warn' : ''}`;
+    const bar = r.kind === 'clip'
+      ? `<button type="button" class="ses-timeline-bar ${cls}" data-clip-id="${esc(r.id)}" style="left:${left.toFixed(3)}%;width:${width.toFixed(3)}%" title="${esc(r.title)}" aria-label="Play clip ${esc(r.label)}"><span class="ses-timeline-bar-text">${esc(r.label)}</span></button>`
+      : `<div class="ses-timeline-bar ${cls}" style="left:${left.toFixed(3)}%;width:${width.toFixed(3)}%" title="${esc(r.title)}"><span class="ses-timeline-bar-text">${esc(r.label)}</span></div>`;
+    return `<div class="ses-timeline-row">
+        <div class="ses-timeline-row-label" title="${esc(r.label)}">${esc(r.label)}</div>
+        <div class="ses-timeline-track">${bar}</div>
+      </div>`;
+  }).join('');
+
+  return `
+    <div class="ses-section ses-timeline-section" id="ses-timeline">
+      <div class="ses-section-head">
+        <div class="card-title">${icon('sessions', 14)}<span>Session timeline</span></div>
+        <div class="ses-timeline-legend">
+          <span><i class="ses-timeline-dot replay"></i>Replay</span>
+          <span><i class="ses-timeline-dot tracked"></i>Tracked</span>
+          <span><i class="ses-timeline-dot clip"></i>Clip</span>
+        </div>
+      </div>
+      <div class="ses-timeline-axis">
+        <span>${esc(hhmm(min + (max - min) * 0.02))}</span>
+        <span>${esc(hhmm(min + (max - min) * 0.5))}</span>
+        <span>${esc(hhmm(max - (max - min) * 0.02))}</span>
+      </div>
+      <div class="ses-timeline-rows">${rowHtml}</div>
+      <div class="ses-timeline-hint">Bars use the same time scale. Click a clip bar to play it.</div>
+    </div>`;
+};
 
 const notesSectionHtml = (notes) => `
   <div class="ses-section" id="ses-notes-section">
@@ -256,6 +391,8 @@ export async function renderSessions(root, ctx, options = {}) {
 
               ${detail.session.notes ? `<div class="notice-bar" style="margin-bottom:14px">${icon('info', 15)}<span>${esc(detail.session.notes)}</span></div>` : ''}
 
+              ${sessionTimelineHtml(detail.session, archived, tracked, clips)}
+
               ${totalGames === 0
                 ? emptyState({
                     iconName: 'shield',
@@ -298,6 +435,7 @@ export async function renderSessions(root, ctx, options = {}) {
                                     <input type="checkbox" class="ses-select-cb ses-archive-cb" data-id="${esc(m.id)}" title="Select replay" aria-label="Select ${esc(m.label)}" />
                                     <span style="font-weight:700">${esc(m.label)}</span>
                                     ${m.isEncrypted ? `<span class="badge" title="Encrypted replay internals">${icon('lock', 10)} Enc</span>` : ''}
+                                    ${Number(m.timingMismatchSeconds) >= 120 ? `<span class="badge badge-warn" title="Replay header time differed by about ${Math.round(Number(m.timingMismatchSeconds) / 60)} minute(s); stored time now uses the replay header.">Time updated</span>` : ''}
                                   </div>
                                   <div class="mono ses-archive-file" title="${esc(baseName(m.archivedFilePath) || m.originalFileName)} · Original file: ${esc(m.originalFileName || 'none')}">${esc(baseName(m.archivedFilePath) || m.originalFileName || 'Manual entry · no replay file')}</div>
                                 </td>
@@ -832,6 +970,9 @@ export async function renderSessions(root, ctx, options = {}) {
     };
     root.querySelectorAll('.ses-clip-play').forEach((btn) => {
       btn.addEventListener('click', () => playClip(btn.dataset.id));
+    });
+    root.querySelectorAll('.ses-timeline-clip').forEach((btn) => {
+      btn.addEventListener('click', () => playClip(btn.dataset.clipId));
     });
     root.querySelectorAll('.ses-clip-thumb').forEach((thumb) => {
       thumb.addEventListener('click', () => playClip(thumb.dataset.clipId));

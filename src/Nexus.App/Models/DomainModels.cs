@@ -42,6 +42,8 @@ public sealed class AppSettings
     public bool AutoUpdateCheck { get; set; } = true;
     // Release version the user chose to skip in the update window (empty = none).
     public string SkippedUpdateVersion { get; set; } = string.Empty;
+    // One-time exact recheck of links made by older versions. False = not run yet.
+    public bool ClipExactLinkRecheckDone { get; set; }
 }
 
 public sealed class ProfileInfo
@@ -209,7 +211,37 @@ public sealed class MatchRecord
     public string Notes { get; set; } = string.Empty;
     public double ComputedPoints { get; set; }
     public int ClipCount { get; set; }
+    public int? TimingMismatchSeconds { get; set; }
     public string CreatedAtUtc { get; set; } = string.Empty;
+}
+
+public sealed class ClipLinkCandidate
+{
+    public string TargetId { get; set; } = string.Empty;
+    public string TargetType { get; set; } = string.Empty; // match | tracked
+    public string Label { get; set; } = string.Empty;
+    public string SessionId { get; set; } = string.Empty;
+    public string SessionName { get; set; } = string.Empty;
+    public string StartUtc { get; set; } = string.Empty;
+    public string EndUtc { get; set; } = string.Empty;
+    public int DurationSeconds { get; set; }
+    public int OverlapSeconds { get; set; }
+    public int? GapSeconds { get; set; }
+    public string Relation { get; set; } = string.Empty; // overlaps | before | after | no-time
+    public bool IsCurrent { get; set; }
+}
+
+public sealed class MatchTimingRow
+{
+    public string Id { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public string? SessionId { get; set; }
+    public string SessionName { get; set; } = string.Empty;
+    public string ArchivedFilePath { get; set; } = string.Empty;
+    public string OriginalFilePath { get; set; } = string.Empty;
+    public string RecordedAtUtc { get; set; } = string.Empty;
+    public int? DurationSeconds { get; set; }
+    public int? TimingMismatchSeconds { get; set; }
 }
 
 public sealed class ClipRecord
@@ -225,6 +257,18 @@ public sealed class ClipRecord
     // Real clip start and length read from the video container when available. Null means unknown.
     public string? RecordedAtUtc { get; set; }
     public int? DurationSeconds { get; set; }
+    // Time source: video, manual, or file (no time in the video and no manual override).
+    public string TimeSource { get; set; } = "file";
+    public string? RecordedTimeSource { get; set; }
+    // Content hash used to group the same video in multiple folders.
+    public string? ContentHash { get; set; }
+    public string? InspectedUtc { get; set; }
+    // Link origin: auto, manual, or legacy (an older link with no stored source).
+    public string? LinkSource { get; set; }
+    public bool NeedsReview { get; set; }
+    public string? ReviewReason { get; set; }
+    public string? DuplicateOfClipId { get; set; }
+    public int DuplicateCount { get; set; }
     public string? MatchId { get; set; }
     public string? MatchLabel { get; set; }
     public string? SessionId { get; set; }

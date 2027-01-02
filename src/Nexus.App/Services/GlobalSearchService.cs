@@ -91,7 +91,7 @@ public sealed class GlobalSearchService
 
         var sessions = _db.GetSessions();
         var matches = _db.GetMatches();
-        var clips = _db.GetClips();
+        var clips = ClipCollectionHelper.CollapseDuplicates(_db.GetClips());
         var tournaments = _db.GetTournaments();
         var tracked = _db.SearchTrackedRows();
         var notes = _db.SearchSessionNotes();

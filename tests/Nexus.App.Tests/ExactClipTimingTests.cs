@@ -68,8 +68,9 @@ public class ExactClipTimingTests : IDisposable
     private ClipRecord WriteClip(string name, string modifiedUtc, byte[]? bytes = null)
     {
         var path = Path.Combine(_clipsDir, name);
-        File.WriteAllBytes(path, bytes ?? new byte[] { 1, 2, 3, 4 });
         var when = DateTime.Parse(modifiedUtc, null, System.Globalization.DateTimeStyles.RoundtripKind).ToUniversalTime();
+        // Default test clips carry exact video time equal to their file time and a unique payload.
+        File.WriteAllBytes(path, bytes ?? (Mp4WithMetadata(when, 60).Concat(Box("free", Encoding.UTF8.GetBytes(name))).ToArray()));
         File.SetLastWriteTimeUtc(path, when);
         var listed = _clips.ScanAndRefresh(autoLink: false);
         return listed.Single(c => string.Equals(c.FileName, name, StringComparison.OrdinalIgnoreCase));

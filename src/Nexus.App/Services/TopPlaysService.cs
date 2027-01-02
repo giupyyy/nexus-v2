@@ -63,7 +63,7 @@ public sealed class TopPlaysService
         var matches = _db.GetMatches();
         var matchById = matches.GroupBy(m => m.Id, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
-        var clips = _db.GetClips();
+        var clips = ClipCollectionHelper.CollapseDuplicates(_db.GetClips());
 
         var sessionCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var sessionsByTournament = sessions
@@ -156,7 +156,7 @@ public sealed class TopPlaysService
         var matchById = matches.GroupBy(m => m.Id, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
         // Include clips linked by archived match, tracked match or session time.
-        var clips = _db.GetClips()
+        var clips = ClipCollectionHelper.CollapseDuplicates(_db.GetClips())
             .Where(c => (!string.IsNullOrWhiteSpace(c.MatchId) && matchById.ContainsKey(c.MatchId!))
                 || (!string.IsNullOrWhiteSpace(c.SessionId) && targetSessionIds.Contains(c.SessionId!)))
             .ToList();
