@@ -91,7 +91,7 @@ public sealed class AppHost : IDisposable
         _dataSafety.SetBackupDirectory(_settings.Current.BackupFolder);
         _ = Task.Run(() => _dataSafety.EnsureAutoBackup());
 
-        // Replay mirror: refresh the separate Fortnite Replays Nexus copies on startup when auto sync is on.
+        // Replay mirror: refresh the separate replay copies on startup when auto sync is on.
         if (_settings.Current.ReplayMirrorAutoSync)
         {
             _ = Task.Run(() =>

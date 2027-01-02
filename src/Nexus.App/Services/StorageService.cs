@@ -210,14 +210,7 @@ public sealed class StorageService
     }
 
     private string ResolveMirrorFolder(AppSettings settings)
-    {
-        if (!string.IsNullOrWhiteSpace(settings.ReplayMirrorFolder)) return settings.ReplayMirrorFolder.Trim();
-        if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("NEXUS_DATA_DIR")))
-            return Path.Combine(_db.DataDirectory, "Fortnite Replays Nexus");
-        var docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-        return Path.Combine(string.IsNullOrWhiteSpace(docs) ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : docs,
-            "Fortnite Replays Nexus");
-    }
+        => ReplayMirrorService.ResolveMirrorRoot(_db, _settings);
 
     private static (long Bytes, int Files) DirSize(string? folder)
     {

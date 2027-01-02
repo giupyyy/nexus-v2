@@ -1805,7 +1805,7 @@ async function main() {
   await sleep(900);
 
   // 14g-3. v0.15.0: replay mirror, notes, organizer, search, tracking health, insights, storage, guard, top plays, migration bundle.
-  const mirrorRoot = join(dataDir, 'Fortnite Replays Nexus');
+  const mirrorRoot = join(dataDir, 'Replays Nexus');
   const mirrorState = await evaluate(`(async () => {
     const inv = window.__nexusInvoke;
     const before = await inv('mirror:status');
@@ -1824,22 +1824,25 @@ async function main() {
       sessionFolders: groups.filter((g) => g.folderPath && existsSync(g.folderPath)).length,
       copyExists: !!first && existsSync(first.path),
       sameBytes: !!first && existsSync(first.path) && existsSync(first.sourcePath) && readFileSync(first.path, 'utf8') === readFileSync(first.sourcePath, 'utf8'),
-      clipsFolder: existsSync(join(mirrorRoot, '_Clips'))
+      clipsFolder: existsSync(join(mirrorRoot, '_Clips')),
+      gameFolders: ['Fortnite', 'Valorant'].filter((g) => existsSync(join(mirrorRoot, g))).length,
+      nestedGameFolder: groups.length > 0 && groups.every((g) => /^(Fortnite|Valorant|Counter-Strike 2|League of Legends|Dota 2|PUBG|Rocket League|General)[\\/]/.test(g.folderName || ''))
     };
   })();
-  check('Replay mirror copies replays into per-session folders and clips, verifies and tests restore',
-    String(mirrorState.before?.defaultFolder || '').replace(/\\/g, '/').endsWith('Fortnite Replays Nexus') &&
+  const defaultMirrorLeaf = String(mirrorState.before?.defaultFolder || '').replace(/\\/g, '/').split('/').pop();
+  check('Replay mirror copies replays into game then session folders and clips, verifies and tests restore',
+    defaultMirrorLeaf === 'Replays Nexus' &&
     mirrorState.cfg?.folder === mirrorRoot && mirrorState.synced?.ok && mirrorState.synced?.totalReplays >= 1 &&
     mirrorState.synced?.totalClips >= 1 && mirrorState.verified?.ok && mirrorState.verified?.checked >= 1 &&
     mirrorState.restore?.ok && mirrorState.restore?.tested >= 1 && mirrorDisk.folderExists && mirrorDisk.sessionFolders >= 1 &&
-    mirrorDisk.copyExists && mirrorDisk.sameBytes && mirrorDisk.clipsFolder && (mirrorState.list?.clips?.length || 0) >= 1,
+    mirrorDisk.copyExists && mirrorDisk.sameBytes && mirrorDisk.clipsFolder && mirrorDisk.gameFolders >= 2 && mirrorDisk.nestedGameFolder && (mirrorState.list?.clips?.length || 0) >= 1,
     JSON.stringify({ before: mirrorState.before?.defaultFolder, cfg: mirrorState.cfg?.folder, synced: mirrorState.synced && { ok: mirrorState.synced.ok, replays: mirrorState.synced.totalReplays, clips: mirrorState.synced.totalClips }, verified: mirrorState.verified && { ok: mirrorState.verified.ok, checked: mirrorState.verified.checked }, restore: mirrorState.restore && { ok: mirrorState.restore.ok, tested: mirrorState.restore.tested }, mirrorDisk }));
 
   await nav('replays');
   await waitFor(`!!document.getElementById('mirror-sessions-card')`, 6000);
   const mirrorUi = await evaluate(`({ title: document.querySelector('#view-root')?.innerText || '', folder: document.getElementById('mirror-folder')?.value || '', openBtn: document.querySelectorAll('.mirror-open-replay').length, syncBtn: !!document.getElementById('mirror-sync'), verifyBtn: !!document.getElementById('mirror-verify'), restoreBtn: !!document.getElementById('mirror-test-restore') })`);
-  check('Replay Copies view shows the mirror folder, session copies and Open buttons',
-    mirrorUi.folder === mirrorRoot && mirrorUi.openBtn >= 1 && mirrorUi.syncBtn && mirrorUi.verifyBtn && mirrorUi.restoreBtn && /Fortnite Replays Nexus/.test(mirrorUi.title),
+  check('Replay Copies view shows the mirror folder, game folders, session copies and Open buttons',
+    mirrorUi.folder === mirrorRoot && mirrorUi.openBtn >= 1 && mirrorUi.syncBtn && mirrorUi.verifyBtn && mirrorUi.restoreBtn && /Replays Nexus/.test(mirrorUi.title) && /Game name/.test(mirrorUi.title),
     JSON.stringify({ folder: mirrorUi.folder, openBtn: mirrorUi.openBtn, syncBtn: mirrorUi.syncBtn }));
 
   await nav('sessions');

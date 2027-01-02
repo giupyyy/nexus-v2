@@ -57,7 +57,7 @@ export async function renderReplays(root, ctx) {
       <div class="stack-16 mirror-page">
         <div class="notice-bar">
           ${icon('shield', 16)}
-          <span>NEXUS keeps a second copy of your replays in a separate folder. Each session gets its own folder, for example <strong>Fortnite Replays Nexus\\Friday Ranked\\Friday Ranked - Game 01.replay</strong>. Source files stay untouched. Play opens the copied replay with its Windows app (Fortnite for .replay files).</span>
+          <span>NEXUS keeps a second copy of your replays in a separate folder. With only Fortnite replays, each session gets its own folder, for example <strong>Fortnite Replays Nexus\\Friday Ranked\\Friday Ranked - Game 01.replay</strong>. When replays from other games are available, copies move under <strong>Replays Nexus\\Game name\\session name\\file.replay</strong>. Source files stay untouched. Play opens the copied replay with its Windows app (Fortnite for .replay files).</span>
         </div>
 
         <div class="stat-grid-6 mirror-stats">

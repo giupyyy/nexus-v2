@@ -116,13 +116,14 @@ public sealed class MirrorRestoreTestResult
 
 /// <summary>
 /// Keeps a second copy of archived replay files (and, optionally, clips) in a separate folder.
-/// Replays are grouped into one subfolder per session, for example
-/// Documents\Fortnite Replays Nexus\2026-12-31_20-00-00_Friday Ranked\Friday Ranked - Game 01.replay.
+/// When only Fortnite replays exist: Documents\Fortnite Replays Nexus\<session>\<file>.replay.
+/// When replays from other games exist: Documents\Replays Nexus\<Game>\<session>\<file>.replay.
 /// Source files are only read, never changed or deleted.
 /// </summary>
 public sealed class ReplayMirrorService
 {
     public const string DefaultFolderName = "Fortnite Replays Nexus";
+    public const string AllGamesFolderName = "Replays Nexus";
     private const string StatusFileName = ".nexus-mirror-status.json";
     private const string ClipsFolderName = "_Clips";
     private const string UnassignedFolderName = "_Unassigned";
@@ -145,38 +146,75 @@ public sealed class ReplayMirrorService
         _clips = clips;
     }
 
-    /// <summary>Default mirror folder: Documents\Fortnite Replays Nexus.</summary>
-    public string DefaultFolder
-    {
-        get
-        {
-            // Tests and temporary data folders must never write into the real Documents folder.
-            if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("NEXUS_DATA_DIR")))
-                return Path.Combine(_db.DataDirectory, DefaultFolderName);
-            try
-            {
-                var docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-                if (!string.IsNullOrWhiteSpace(docs))
-                    return Path.Combine(docs, DefaultFolderName);
-            }
-            catch { }
-            return Path.Combine(_db.DataDirectory, DefaultFolderName);
-        }
-    }
+    /// <summary>Default mirror folder. Fortnite only: Documents\Fortnite Replays Nexus. Other games present: Documents\Replays Nexus.</summary>
+    public string DefaultFolder => AutoRoot(_db.DataDirectory, HasOtherGameReplays(_db));
 
-    /// <summary>The configured mirror folder, or the default folder when empty.</summary>
-    public string MirrorFolder
-    {
-        get
-        {
-            var configured = (_settings.Current.ReplayMirrorFolder ?? string.Empty).Trim();
-            if (string.IsNullOrWhiteSpace(configured)) return DefaultFolder;
-            try { return Path.GetFullPath(configured); }
-            catch { return configured; }
-        }
-    }
+    /// <summary>The configured mirror folder, or the automatic default folder when empty.</summary>
+    public string MirrorFolder => ResolveMirrorRoot(_db, _settings);
 
     public string GetDefaultFolder() => DefaultFolder;
+
+    /// <summary>Returns the automatic root folder. Tests and temporary data folders stay under the data folder.</summary>
+    public static string AutoRoot(string dataDirectory, bool allGames)
+    {
+        var leaf = allGames ? AllGamesFolderName : DefaultFolderName;
+        // Tests and temporary data folders must never write into the real Documents folder.
+        if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("NEXUS_DATA_DIR")))
+            return Path.Combine(dataDirectory, leaf);
+        try
+        {
+            var docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            if (!string.IsNullOrWhiteSpace(docs)) return Path.Combine(docs, leaf);
+        }
+        catch { }
+        return Path.Combine(dataDirectory, leaf);
+    }
+
+    /// <summary>True when an existing archived replay belongs to a game other than Fortnite.</summary>
+    public static bool HasOtherGameReplays(DatabaseService db)
+    {
+        var sessionById = db.GetSessions()
+            .GroupBy(s => s.Id, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        foreach (var match in db.GetMatches())
+        {
+            var source = (match.ArchivedFilePath ?? string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(source) || !File.Exists(source)) continue;
+            SessionRecord? session = null;
+            if (!string.IsNullOrWhiteSpace(match.SessionId))
+                sessionById.TryGetValue(match.SessionId!, out session);
+            if (!IsFortniteGame(session?.Game)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Uses the saved folder unless it is one of the automatic default folders.</summary>
+    public static string ResolveMirrorRoot(DatabaseService db, SettingsService settings)
+        => ResolveMirrorRoot(db, settings, HasOtherGameReplays(db));
+
+    private static string ResolveMirrorRoot(DatabaseService db, SettingsService settings, bool allGames)
+    {
+        var configured = (settings.Current.ReplayMirrorFolder ?? string.Empty).Trim();
+        if (!string.IsNullOrWhiteSpace(configured))
+        {
+            try
+            {
+                var full = Path.GetFullPath(configured);
+                var fortniteDefault = Path.GetFullPath(AutoRoot(db.DataDirectory, allGames: false));
+                var allGamesDefault = Path.GetFullPath(AutoRoot(db.DataDirectory, allGames: true));
+                if (!SamePath(full, fortniteDefault) && !SamePath(full, allGamesDefault)) return full;
+            }
+            catch { return configured; }
+        }
+        return AutoRoot(db.DataDirectory, allGames);
+    }
+
+    private static bool SamePath(string a, string b) =>
+        string.Equals(a.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            b.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsFortniteGame(string? game) =>
+        string.Equals((game ?? string.Empty).Trim(), "fortnite", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Returns the current mirror summary and the last sync result.</summary>
     public MirrorStatusInfo GetStatus()
@@ -469,54 +507,71 @@ public sealed class ReplayMirrorService
 
             var sessions = _db.GetSessions();
             var folderMap = BuildSessionFolderMap(sessions);
-            var folderToSession = new Dictionary<string, SessionRecord>(StringComparer.OrdinalIgnoreCase);
+            var leafToSession = new Dictionary<string, SessionRecord>(StringComparer.OrdinalIgnoreCase);
             foreach (var session in sessions)
             {
                 if (!folderMap.TryGetValue(session.Id, out var folder)) continue;
-                if (!folderToSession.ContainsKey(folder)) folderToSession[folder] = session;
+                if (!leafToSession.ContainsKey(folder)) leafToSession[folder] = session;
             }
 
-            var planLookup = BuildPlanItems(includeClips: true)
+            var plan = BuildPlanItems(includeClips: true);
+            var planLookup = plan
                 .GroupBy(i => i.DestPath, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+            var planDirLookup = plan
+                .Where(i => i.Kind == "replay" && !string.IsNullOrWhiteSpace(i.FolderName))
+                .GroupBy(i => Path.GetFullPath(Path.Combine(root, i.FolderName)), StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
             try
             {
-                foreach (var dir in Directory.GetDirectories(root).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
+                // Session folders sit directly under the root (Fortnite only) or under a game folder (other games present).
+                var clipsPrefix = Path.GetFullPath(Path.Combine(root, ClipsFolderName))
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                var dirFiles = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+                foreach (var file in Directory.EnumerateFiles(root, "*.replay", SearchOption.AllDirectories))
                 {
-                    var folderName = Path.GetFileName(dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-                    if (string.Equals(folderName, ClipsFolderName, StringComparison.OrdinalIgnoreCase)) continue;
+                    var full = Path.GetFullPath(file);
+                    if (full.StartsWith(clipsPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                    var dir = Path.GetDirectoryName(full) ?? root;
+                    if (!dirFiles.TryGetValue(dir, out var list)) dirFiles[dir] = list = new List<string>();
+                    list.Add(full);
+                }
 
-                    List<string> files;
-                    try
-                    {
-                        files = Directory.GetFiles(dir, "*.replay", SearchOption.TopDirectoryOnly)
-                            .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
-                            .ToList();
-                    }
-                    catch { continue; }
+                foreach (var pair in dirFiles.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
+                {
+                    var dir = pair.Key;
+                    var files = pair.Value.OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
                     if (files.Count == 0) continue;
+                    var folderName = Path.GetRelativePath(root, dir);
+                    if (string.IsNullOrWhiteSpace(folderName) || folderName == ".") folderName = Path.GetFileName(dir);
 
-                    var session = folderToSession.TryGetValue(folderName, out var matched) ? matched : null;
+                    planDirLookup.TryGetValue(dir, out var planItem);
+                    SessionRecord? session = null;
+                    if (!string.IsNullOrWhiteSpace(planItem?.SessionId))
+                        session = sessions.FirstOrDefault(s => string.Equals(s.Id, planItem.SessionId, StringComparison.OrdinalIgnoreCase));
+                    if (session == null && leafToSession.TryGetValue(Path.GetFileName(dir), out var leafSession)) session = leafSession;
+                    var sessionName = session?.Name ?? planItem?.SessionName ?? folderName;
+                    var sessionId = session?.Id ?? planItem?.SessionId;
                     var group = new MirrorSessionGroup
                     {
-                        SessionId = session?.Id ?? string.Empty,
-                        SessionName = session?.Name ?? folderName,
+                        SessionId = sessionId ?? string.Empty,
+                        SessionName = sessionName,
                         FolderName = folderName,
                         FolderPath = dir
                     };
                     foreach (var file in files)
                     {
                         var fi = new FileInfo(file);
-                        var sourcePath = planLookup.TryGetValue(fi.FullName, out var planItem) ? planItem.SourcePath : string.Empty;
+                        var sourcePath = planLookup.TryGetValue(fi.FullName, out var matchedPlan) ? matchedPlan.SourcePath : string.Empty;
                         group.Replays.Add(new MirrorEntry
                         {
                             Kind = "replay",
                             FileName = fi.Name,
                             Path = fi.FullName,
                             SourcePath = sourcePath,
-                            SessionId = session?.Id,
-                            SessionName = session?.Name ?? folderName,
+                            SessionId = sessionId,
+                            SessionName = sessionName,
                             SizeBytes = fi.Length,
                             Exists = true
                         });
@@ -596,13 +651,24 @@ public sealed class ReplayMirrorService
 
     private List<MirrorPlanItem> BuildPlanItems(bool includeClips)
     {
-        var root = MirrorFolder;
         var matches = _db.GetMatches();
         var sessions = _db.GetSessions();
         var folderMap = BuildSessionFolderMap(sessions);
         var sessionById = sessions
             .GroupBy(s => s.Id, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+        bool allGames = false;
+        foreach (var match in matches)
+        {
+            var source = (match.ArchivedFilePath ?? string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(source) || !File.Exists(source)) continue;
+            SessionRecord? session = null;
+            if (!string.IsNullOrWhiteSpace(match.SessionId)) sessionById.TryGetValue(match.SessionId!, out session);
+            if (!IsFortniteGame(session?.Game)) { allGames = true; break; }
+        }
+
+        var root = ResolveMirrorRoot(_db, _settings, allGames);
         var usedDest = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var items = new List<MirrorPlanItem>();
 
@@ -617,9 +683,12 @@ public sealed class ReplayMirrorService
             if (!string.IsNullOrWhiteSpace(match.SessionId))
                 sessionById.TryGetValue(match.SessionId!, out session);
 
-            var folder = session != null && folderMap.TryGetValue(session.Id, out var mapped)
+            var sessionFolder = session != null && folderMap.TryGetValue(session.Id, out var mapped)
                 ? mapped
                 : UnassignedFolderName;
+            var folder = allGames
+                ? Path.Combine(GameFolderName(session?.Game), sessionFolder)
+                : sessionFolder;
             var dest = UniqueDestination(Path.Combine(root, folder, SafeNameForPath(fileName, 160)), usedDest);
             items.Add(new MirrorPlanItem
             {
@@ -657,6 +726,19 @@ public sealed class ReplayMirrorService
         }
         return items;
     }
+
+    private static string GameFolderName(string? game) => (game ?? string.Empty).Trim().ToLowerInvariant() switch
+    {
+        "" or "general" => "General",
+        "fortnite" => "Fortnite",
+        "valorant" => "Valorant",
+        "cs2" => "Counter-Strike 2",
+        "lol" => "League of Legends",
+        "dota2" => "Dota 2",
+        "pubg" => "PUBG",
+        "rocketleague" => "Rocket League",
+        _ => SafeNameForPath(string.IsNullOrWhiteSpace(game) ? "Other" : game, 90)
+    };
 
     private static Dictionary<string, string> BuildSessionFolderMap(List<SessionRecord> sessions)
     {

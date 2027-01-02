@@ -2,6 +2,14 @@
 
 Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 
+## [0.15.1] - 2027-01-02
+
+### Changed
+
+- **Replay Copies layout for other games.** With only Fortnite replays, copies stay in `Documents\Fortnite Replays Nexus\<session>`. When archived replays from other games are available, copies use `Documents\Replays Nexus\<Game>\<session>`. For example: `Documents\Replays Nexus\Fortnite\Friday Ranked\...` and `Documents\Replays Nexus\Valorant\Friday Ranked\...`. Clips stay under `_Clips`. A saved default folder still follows this rule, and a custom mirror folder gets game folders when other-game replays exist.
+- **Replay Copies page.** The layout text and session list show the game and session folders.
+- **Storage and docs.** Storage sizes use the active mirror root, and the README and changelog describe the new layout.
+
 ## [0.15.0] - 2027-01-02
 
 ### Added
