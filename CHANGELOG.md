@@ -16,7 +16,7 @@ Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 ### Improved
 
 - **Tournament scoring now counts tracked matches from every game.** Points, average points and average placement use archived replays and tracked matches from linked sessions (a win counts as placement #1; eliminations score per kill; the same replay is never counted twice). Session point totals include tracked points too.
-- Your Games, Career, tracker search and full tables stay quick with lighter layout and hover states.
+- Saved dashboard layouts from older versions reset once so the new Career & Goals widget appears.
 - Tour steps, README and widget descriptions describe Career & Goals, tracked scoring and command palette search.
 
 ## [0.10.0] - 2027-01-02
