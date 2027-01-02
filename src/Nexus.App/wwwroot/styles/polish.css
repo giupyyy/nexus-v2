@@ -1143,3 +1143,10 @@ a {
   font-size: 11.5px;
   color: var(--text-muted);
 }
+.data-focus {
+  animation: dataFocus 1.4s ease-out;
+}
+@keyframes dataFocus {
+  0% { box-shadow: 0 0 0 2px var(--accent); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}

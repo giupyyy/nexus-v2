@@ -6,7 +6,7 @@ const KIND_LABELS = { session: 'Session', match: 'Match', tournament: 'Tournamen
 const BACKUP_KIND_LABELS = { auto: 'Automatic', manual: 'Manual', safety: 'Safety (before restore)', 'pre-update': 'Before update', backup: 'Backup' };
 const ARCHIVE_KIND_LABELS = { missing_file: 'Missing file', missing_folder: 'Missing folder', duplicate_entry: 'Duplicate entry', orphan_file: 'Orphan file' };
 
-export async function renderData(root, ctx) {
+export async function renderData(root, ctx, options = {}) {
   let data = null;
   let health = null;
   let storage = null;
@@ -15,6 +15,7 @@ export async function renderData(root, ctx) {
   let repairResult = null;
   let offPcResult = null;
   let offPcFolder = '';
+  let pendingFocus = options?.focus || '';
   try { offPcFolder = localStorage.getItem('nexus-offpc-folder') || ''; } catch { }
 
   const saveOffPcFolder = () => {
@@ -38,6 +39,17 @@ export async function renderData(root, ctx) {
       pathEl.textContent = value || 'Choose a USB drive, OneDrive folder or another folder';
       pathEl.title = value;
     }
+  };
+
+  const focusCard = (id) => {
+    const target = id ? root.querySelector('#' + id) : null;
+    if (!target) return false;
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    target.classList.remove('data-focus');
+    void target.offsetWidth;
+    target.classList.add('data-focus');
+    setTimeout(() => target.classList.remove('data-focus'), 1600);
+    return true;
   };
 
   const load = async () => {
@@ -206,7 +218,7 @@ export async function renderData(root, ctx) {
             </section>
 
             <!-- Automatic backups -->
-            <section class="card stack-12">
+            <section class="card stack-12" id="backups-card">
               <div class="card-header" style="margin-bottom:4px">
                 <div>
                   <div class="card-title">${icon('hardDrive', 15)}<span>Automatic &amp; Manual Backups</span></div>
@@ -421,7 +433,7 @@ export async function renderData(root, ctx) {
             </section>
 
             <!-- Database health & repair -->
-            <section class="card stack-12">
+            <section class="card stack-12" id="database-health-card">
               <div class="card-header" style="margin-bottom:4px">
                 <div>
                   <div class="card-title">${icon('shield', 15)}<span>Database Health &amp; Repair</span></div>
@@ -502,7 +514,15 @@ export async function renderData(root, ctx) {
     });
 
     root.querySelectorAll('.health-open-route').forEach((btn) => {
-      btn.addEventListener('click', () => { if (btn.dataset.route) ctx.navigate(btn.dataset.route); });
+      btn.addEventListener('click', () => {
+        const route = btn.dataset.route || '';
+        const check = btn.closest('.health-check-row')?.dataset.check || '';
+        if (route === 'data') {
+          const targets = { archive: 'archive-health-card', database: 'database-health-card', backups: 'backups-card', disk: 'storage-card' };
+          if (focusCard(targets[check] || 'health-check-card')) return;
+        }
+        if (route) ctx.navigate(route);
+      });
     });
 
     root.querySelector('#offpc-folder')?.addEventListener('input', (e) => {
@@ -853,6 +873,11 @@ export async function renderData(root, ctx) {
         await load();
       } catch (err) { toast(err.message, 'error'); }
     });
+    if (pendingFocus) {
+      const targetId = pendingFocus;
+      pendingFocus = '';
+      requestAnimationFrame(() => focusCard(targetId));
+    }
   };
 
   await load();

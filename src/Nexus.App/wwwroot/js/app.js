@@ -909,7 +909,7 @@ async function runArchiveGuardCheck() {
     toast(r.summary || 'Some archived replay files were moved or are missing.', 'warn', {
       label: 'Open Archive Health',
       durationMs: 15000,
-      onClick: () => navigate('data')
+      onClick: () => navigate('data', { focus: 'archive-health-card' })
     });
   } catch { }
 }

@@ -2,6 +2,12 @@
 
 Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 
+## [0.19.1] - 2027-01-02
+
+### Fixed
+
+- **Health check Open buttons.** The Open button on Replay Archive, Database, Backups and Free Disk Space warnings now scrolls to the matching card on Data & Repair instead of reloading the same page. The Archive Guard warning toast also opens Archive Health directly.
+
 ## [0.19.0] - 2027-01-02
 
 ### Added

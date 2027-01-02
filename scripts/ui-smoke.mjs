@@ -1288,6 +1288,14 @@ async function main() {
   }
   await nav('data');
   await waitFor(`document.querySelectorAll('#archive-issue-list .archive-issue-row').length >= 3`, 6000);
+  await waitFor(`!!document.querySelector('.health-check-row[data-check="archive"] .health-open-route')`, 6000);
+  const archiveOpenBefore = await evaluate(`(() => { const t = document.getElementById('archive-health-card'); const v = document.getElementById('view-root'); return { top: t.getBoundingClientRect().top - v.getBoundingClientRect().top, scrollTop: v.scrollTop }; })()`);
+  await click('.health-check-row[data-check="archive"] .health-open-route');
+  const archiveJumped = await waitFor(`(() => { const t = document.getElementById('archive-health-card'); const v = document.getElementById('view-root'); const r = t.getBoundingClientRect(); const vr = v.getBoundingClientRect(); return r.top >= vr.top - 4 && r.top <= vr.top + 120; })()`, 3000, 150);
+  const archiveOpenAfter = await evaluate(`(() => { const t = document.getElementById('archive-health-card'); const v = document.getElementById('view-root'); return { top: t.getBoundingClientRect().top - v.getBoundingClientRect().top, scrollTop: v.scrollTop, flash: t.classList.contains('data-focus') }; })()`);
+  check('Full health check Open jumps to the Archive Health card on the same Data page',
+    archiveOpenBefore.top > 120 && archiveJumped && archiveOpenAfter.scrollTop > archiveOpenBefore.scrollTop && archiveOpenAfter.top <= archiveOpenBefore.top - 60,
+    JSON.stringify({ archiveOpenBefore, archiveJumped, archiveOpenAfter }));
   const healthBefore = await evaluate(`(async () => {
     const kinds = [...document.querySelectorAll('#archive-issue-list .archive-issue-row')].map(r => r.dataset.kind);
     const api = await window.__nexusInvoke('archive:health');
