@@ -569,10 +569,12 @@ async function main() {
   const trackerShell = await evaluate(`({
     tabs: [...document.querySelectorAll('.tracker-pane-tabs [data-pane]')].map((b) => b.dataset.pane),
     hero: !!document.querySelector('.tracker-hero'),
+    heroText: document.querySelector('.tracker-hero')?.innerText || '',
     statusPane: !!document.getElementById('tracker-pane-status'),
     testBtns: document.querySelectorAll('[data-test]').length
   })`);
   check('Tracker has no Status tab or dead test buttons', JSON.stringify(trackerShell.tabs) === JSON.stringify(['games', 'stats']) && trackerShell.hero && !trackerShell.statusPane && trackerShell.testBtns === 0, JSON.stringify(trackerShell));
+  check('Tracker explains session mode when record-all-games is off', /SESSION MODE/i.test(trackerShell.heroText) && /start a session/i.test(trackerShell.heroText) && !/Sessions start and end by themselves/i.test(trackerShell.heroText), trackerShell.heroText.replace(/\s+/g, ' ').slice(0, 180));
   await click('[data-pane="stats"]');
   await sleep(800);
   const statRows = await evaluate(`document.querySelectorAll('#tracker-stats-table tbody tr[data-match-row]').length`);
@@ -620,6 +622,23 @@ async function main() {
   })`);
   check('Dashboard shows game tiles, recent tracked matches and tracking status', dashData.tiles >= 3 && dashData.rows >= 5 && dashData.statuses >= 5, JSON.stringify({ tiles: dashData.tiles, rows: dashData.rows, statuses: dashData.statuses }));
   check('Dashboard game tile shows deaths and assists without disclaimer text', /AVG DEATHS/i.test(dashData.fnTile) && /AVG ASSISTS/i.test(dashData.fnTile) && !/real values only/i.test(dashData.tileText) && !/missing stats/i.test(dashData.tileText), dashData.fnTile.replace(/\s+/g, ' ').slice(0, 160));
+  const dashGames = await evaluate(`(() => {
+    const tiles = [...document.querySelectorAll('.dash-game-tile')];
+    const widths = tiles.map(t => Math.round(t.getBoundingClientRect().width));
+    const grid = document.querySelector('.dash-games-grid')?.getBoundingClientRect();
+    const segs = [...document.querySelectorAll('.game-share-seg')].map(s => Math.round(s.getBoundingClientRect().width));
+    const legend = [...document.querySelectorAll('.game-share-legend span')].map(s => s.textContent.trim());
+    const widgetText = document.querySelector('[data-widget="games"]')?.innerText || '';
+    const supportedVisible = document.querySelectorAll('.dash-supported-tile').length;
+    return { games: tiles.map(t => t.dataset.gameTile), widths, gridW: grid ? Math.round(grid.width) : 0, segs, legend, supportedVisible, hasUnplayed: /League of Legends|Dota 2|Rocket League|PUBG/i.test(widgetText) };
+  })()`);
+  const dashEqual = dashGames.widths.length === 3 && Math.max(...dashGames.widths) - Math.min(...dashGames.widths) <= 1;
+  check('Dashboard Your Games shows only played games in equal categories (3 games = 33% each)',
+    JSON.stringify(dashGames.games) === JSON.stringify(['valorant', 'cs2', 'fortnite']) && dashEqual &&
+    Math.abs((dashGames.widths.reduce((a, b) => a + b, 0) + 20) - dashGames.gridW) <= 4 &&
+    dashGames.segs.length === 3 && dashGames.legend.length === 3 && dashGames.legend.every(t => /33%/.test(t)) &&
+    !dashGames.hasUnplayed && dashGames.supportedVisible === 0,
+    JSON.stringify(dashGames));
 
   // 6d. Clips page is always available and free of Rewind branding.
   await nav('clips');
@@ -872,6 +891,20 @@ async function main() {
   })`);
   check('Settings uses compact card layout with switches', setState.cards >= 5 && setState.switches >= 5 && setState.themeBtn && setState.save, JSON.stringify(setState));
 
+  const trackAllDefault = await evaluate(`({ exists: !!document.getElementById('set-track-all'), checked: document.getElementById('set-track-all')?.checked, text: document.getElementById('set-track-all')?.closest('.set-row')?.innerText || '' })`);
+  check('Settings has the record-all-games switch off by default',
+    trackAllDefault.exists && trackAllDefault.checked === false && /Track all games when Auto Tracking is enabled/i.test(trackAllDefault.text),
+    JSON.stringify(trackAllDefault).slice(0, 200));
+  await evaluate(`(() => { const el = document.getElementById('set-track-all'); el.checked = true; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  await sleep(1100);
+  const trackAllSavedOn = readSetting('app_settings_v1')?.trackAllGamesWhenEnabled === true;
+  await evaluate(`(() => { const el = document.getElementById('set-track-all'); el.checked = false; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  await sleep(1100);
+  const trackAllSavedOff = readSetting('app_settings_v1')?.trackAllGamesWhenEnabled === false;
+  check('Track all games setting saves on and off', trackAllSavedOn && trackAllSavedOff, `on=${trackAllSavedOn} off=${trackAllSavedOff}`);
+  const settingsCopy = await evaluate(`({ replayTitle: /Replay Archive/.test(document.getElementById('view-root')?.innerText || ''), fortniteArchive: /Fortnite Replay Archive|Demos folder/.test(document.getElementById('view-root')?.innerText || '') })`);
+  check('Settings replay archive wording is multi-game', settingsCopy.replayTitle && !settingsCopy.fortniteArchive, JSON.stringify(settingsCopy));
+
   const setClean = await evaluate(`({
     startHidden: !!document.getElementById('set-start-hidden'),
     clipsToggle: !!document.getElementById('set-clips-enabled'),
@@ -928,6 +961,26 @@ async function main() {
   await waitFor(`(document.getElementById('view-root')?.innerText || '').includes('Smoke Cup')`, 5000);
   const tourCreated = await evaluate(`({ title: document.querySelector('.card h3')?.textContent?.trim() || '', pick: [...document.querySelectorAll('.t-pick')].some(e => e.innerText.includes('Smoke Cup')) })`);
   check('Tournament create saves and selects the event', tourCreated.pick && tourCreated.title === 'Smoke Cup', JSON.stringify(tourCreated));
+
+  const tourSessionsStart = await evaluate(`({ addBtn: !!document.getElementById('t-add-sessions-btn') || !!document.getElementById('t-empty-add'), startBtn: !!document.getElementById('t-start-session-btn'), noShare: !document.getElementById('t-share-btn') })`);
+  await click('#t-add-sessions-btn');
+  await waitFor(`!!document.querySelector('.tour-add-cb')`, 3000);
+  await evaluate(`(() => { ['smoke-sess-val', 'smoke-sess-fn'].forEach(id => { const cb = document.querySelector('.tour-add-cb[data-id="' + id + '"]'); if (cb) cb.checked = true; }); return true; })()`);
+  await click('#ta-save');
+  await waitFor(`document.querySelectorAll('.tour-session-row').length === 2`, 5000);
+  const tourLinked = await evaluate(`({
+    rows: [...document.querySelectorAll('.tour-session-row')].map(r => (r.querySelector('.tour-session-name')?.textContent || '').trim()),
+    stats: Object.fromEntries([...document.querySelectorAll('.tour-stat')].map(s => [(s.querySelector('span')?.textContent || '').trim(), (s.querySelector('strong')?.textContent || '').trim()])),
+    pickCount: document.querySelector('.t-pick.active .tour-pick-count')?.textContent?.trim() || '',
+    presetChips: document.querySelectorAll('.t-preset-chip').length
+  })`);
+  check('Tournament stores linked sessions with multi-game totals',
+    tourSessionsStart.addBtn && tourSessionsStart.startBtn && tourSessionsStart.noShare &&
+    tourLinked.rows.length === 2 && tourLinked.rows.some(r => /Valorant/.test(r)) && tourLinked.rows.some(r => /Fortnite/.test(r)) &&
+    tourLinked.stats.Sessions === '2' && tourLinked.stats.Matches === '4' && tourLinked.stats.Wins === '2' && tourLinked.stats.Eliminations === '59' &&
+    tourLinked.stats.Points === '20' && /^2\s*sessions$/i.test(tourLinked.pickCount) && tourLinked.presetChips === 0,
+    JSON.stringify({ tourSessionsStart, tourLinked }));
+
   await click('#t-del-btn');
   await waitFor(`!!document.getElementById('td-yes')`, 3000);
   await click('#td-yes');
@@ -1046,10 +1099,20 @@ async function main() {
 
   await click('#ses-start-btn');
   await waitFor(`!!document.getElementById('ss-name')`, 4000);
-  await evaluate(`(() => { document.getElementById('ss-name').value = 'Smoke Live Session'; return true; })()`);
+  const startPicker = await evaluate(`({
+    gameOptions: document.getElementById('ss-game')?.options.length || 0,
+    defaultGame: document.getElementById('ss-game')?.value ?? null,
+    hasAny: [...(document.getElementById('ss-game')?.options || [])].some(o => /Any game/i.test(o.textContent)),
+    modeOptions: document.getElementById('ss-mode')?.options.length || 0,
+    modalText: document.getElementById('modal-container')?.innerText || ''
+  })`);
+  check('Start Session modal has a game picker (Any game default) and no Fortnite-only copy',
+    startPicker.gameOptions >= 8 && startPicker.defaultGame === '' && startPicker.hasAny && startPicker.modeOptions >= 8 &&
+    !/Fortnite Demos|Ranked Solo|Tournament Trio|Reload|Creative/i.test(startPicker.modalText), JSON.stringify(startPicker).slice(0, 240));
+  await evaluate(`(() => { document.getElementById('ss-name').value = 'Smoke Live Session'; const g = document.getElementById('ss-game'); if (g) { g.value = 'valorant'; g.dispatchEvent(new Event('change', { bubbles: true })); } return true; })()`);
   await click('#ss-start');
   await waitFor(`!!document.getElementById('ses-stop-btn') && !!document.getElementById('ses-edit-btn')`, 6000);
-  const liveState = await evaluate(`({ stopBtn: !!document.getElementById('ses-stop-btn'), badge: document.getElementById('nav-badge-session')?.className || '', stopLabel: (document.getElementById('topbar-session-btn')?.innerText || '').trim() })`);
+  const liveState = await evaluate(`({ stopBtn: !!document.getElementById('ses-stop-btn'), badge: document.getElementById('nav-badge-session')?.className || '', stopLabel: (document.getElementById('topbar-session-btn')?.innerText || '').trim(), gameBadge: (document.querySelector('.ses-game-badge')?.textContent || '').trim() })`);
   await click('#ses-edit-btn');
   await waitFor(`!!document.getElementById('es-name')`, 3000);
   await evaluate(`(() => { document.getElementById('es-name').value = '   '; return true; })()`);
@@ -1067,7 +1130,7 @@ async function main() {
   await click('#stop-confirm');
   await sleep(1100);
   const stopped = await evaluate(`({ badge: document.getElementById('nav-badge-session')?.className || '', hasStop: !!document.getElementById('ses-stop-btn'), hasStart: !!document.getElementById('ses-start-btn'), keptEdit: [...document.querySelectorAll('.ses-pick')].some(e => e.innerText.includes('Smoke Live Edited')) })`);
-  check('Session start, edit and stop work', liveState.stopBtn && liveState.badge.includes('live') && liveState.stopLabel === 'Stop Session' && editedSes.picked && editedSes.detail && stopModal && stopped.hasStart && !stopped.hasStop && stopped.badge.includes('hidden') && stopped.keptEdit, JSON.stringify({ liveState, editedSes, stopModal, stopped }));
+  check('Session start, edit and stop work', liveState.stopBtn && liveState.badge.includes('live') && liveState.stopLabel === 'Stop Session' && /Valorant/.test(liveState.gameBadge) && editedSes.picked && editedSes.detail && stopModal && stopped.hasStart && !stopped.hasStop && stopped.badge.includes('hidden') && stopped.keptEdit, JSON.stringify({ liveState, editedSes, stopModal, stopped }));
 
   await evaluate(`(() => { const b = [...document.querySelectorAll('.ses-pick')].find(e => e.innerText.includes('Smoke Live Edited')); b?.click(); return !!b; })()`);
   await waitFor(`!!document.getElementById('ses-delete-btn')`, 4000);
@@ -1199,6 +1262,56 @@ async function main() {
   check('Settings auto-save changes when you leave the page', typeof autoBefore === 'boolean' && autoAfter === !autoBefore, `before=${autoBefore} after=${autoAfter}`);
   await evaluate(`(() => { const el = document.getElementById('set-notify'); if (!el) return false; el.checked = ${autoBefore}; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
   await sleep(900);
+
+  // 14h. Your Games categories: two played games share the width 50/50, one game takes 100%.
+  {
+    const gdb = new Database(join(dataDir, 'nexus.db'));
+    gdb.exec('PRAGMA busy_timeout = 4000;');
+    gdb.run("DELETE FROM tracked_matches WHERE game NOT IN ('fortnite', 'valorant')");
+    gdb.close();
+  }
+  await nav('info');
+  await sleep(250);
+  await nav('dashboard');
+  await waitFor(`document.querySelectorAll('.dash-game-tile').length === 2`, 4000);
+  const dashTwo = await evaluate(`(() => {
+    const tiles = [...document.querySelectorAll('.dash-game-tile')];
+    const widths = tiles.map(t => Math.round(t.getBoundingClientRect().width));
+    const grid = document.querySelector('.dash-games-grid')?.getBoundingClientRect();
+    const segs = [...document.querySelectorAll('.game-share-seg')].map(s => Math.round(s.getBoundingClientRect().width));
+    const legend = [...document.querySelectorAll('.game-share-legend span')].map(s => s.textContent.trim());
+    return { games: tiles.map(t => t.dataset.gameTile), widths, gridW: grid ? Math.round(grid.width) : 0, segs, legend };
+  })()`);
+  check('Dashboard Your Games shows 2 played games at 50/50 width',
+    JSON.stringify(dashTwo.games) === JSON.stringify(['valorant', 'fortnite']) && dashTwo.widths.length === 2 &&
+    Math.abs(dashTwo.widths[0] - dashTwo.widths[1]) <= 1 &&
+    Math.abs((dashTwo.widths[0] + dashTwo.widths[1] + 10) - dashTwo.gridW) <= 4 &&
+    dashTwo.segs.length === 2 && Math.abs(dashTwo.segs[0] - dashTwo.segs[1]) <= 2 &&
+    dashTwo.legend.length === 2 && dashTwo.legend.every(t => /50%/.test(t)), JSON.stringify(dashTwo));
+  {
+    const gdb = new Database(join(dataDir, 'nexus.db'));
+    gdb.exec('PRAGMA busy_timeout = 4000;');
+    gdb.run("DELETE FROM tracked_matches WHERE game != 'fortnite'");
+    gdb.close();
+  }
+  await nav('info');
+  await sleep(250);
+  await nav('dashboard');
+  await waitFor(`document.querySelectorAll('.dash-game-tile').length === 1`, 4000);
+  const dashOne = await evaluate(`(() => {
+    const tiles = [...document.querySelectorAll('.dash-game-tile')];
+    const widths = tiles.map(t => Math.round(t.getBoundingClientRect().width));
+    const grid = document.querySelector('.dash-games-grid')?.getBoundingClientRect();
+    const segs = [...document.querySelectorAll('.game-share-seg')].map(s => Math.round(s.getBoundingClientRect().width));
+    const legend = [...document.querySelectorAll('.game-share-legend span')].map(s => s.textContent.trim());
+    return { games: tiles.map(t => t.dataset.gameTile), widths, gridW: grid ? Math.round(grid.width) : 0, segs, legend };
+  })()`);
+  check('Dashboard Your Games shows 1 played game at 100% width',
+    JSON.stringify(dashOne.games) === JSON.stringify(['fortnite']) && dashOne.widths.length === 1 &&
+    Math.abs(dashOne.widths[0] - dashOne.gridW) <= 2 && dashOne.segs.length === 1 &&
+    dashOne.legend.length === 1 && /100%/.test(dashOne.legend[0]), JSON.stringify(dashOne));
+  await nav('settings');
+  await sleep(700);
 
   // 15. The X button hides the window on the first click (prompt off, close to tray).
   await sleep(300);

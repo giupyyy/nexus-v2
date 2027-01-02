@@ -65,7 +65,7 @@ export async function renderData(root, ctx) {
       <div class="stack-16 data-page">
         <div class="notice-bar">
           ${icon('shield', 16)}
-          <span>Your data stays on this PC. NEXUS keeps automatic backups, lets you undo deletes and can repair its own database. Your original Fortnite replays are never touched.</span>
+          <span>Your data stays on this PC. NEXUS keeps automatic backups, lets you undo deletes and can repair its own database. Your original replay files are never touched.</span>
         </div>
 
         <div class="stat-grid-6">

@@ -3,9 +3,10 @@ import { icon } from '../icons.js';
 import { esc, fmtBytes, fmtDuration, fmtDateTime, fmtElapsed, emptyState, openModal, toast } from '../ui.js';
 import { openSessionShareModal } from '../share.js';
 
-const GAME_ORDER = ['fortnite', 'valorant', 'cs2', 'lol', 'dota2', 'pubg', 'rocketleague'];
+const GAME_ORDER = ['fortnite', 'valorant', 'cs2', 'lol', 'dota2', 'pubg', 'rocketleague', 'general'];
 const GAME_META = {
   fortnite: { name: 'Fortnite', icon: 'target' },
+  general: { name: 'Any game', icon: 'sessions' },
   valorant: { name: 'Valorant', icon: 'flame' },
   cs2: { name: 'Counter-Strike 2', icon: 'zap' },
   lol: { name: 'League of Legends', icon: 'star' },
@@ -13,7 +14,7 @@ const GAME_META = {
   pubg: { name: 'PUBG: Battlegrounds', icon: 'radar' },
   rocketleague: { name: 'Rocket League', icon: 'star' }
 };
-const gameIdOf = (s) => String(s?.game || 'fortnite').toLowerCase();
+const gameIdOf = (s) => String(s?.game || 'general').toLowerCase();
 const gameMetaOf = (id) => GAME_META[id] || { name: id ? String(id).replace(/^\w/, (c) => c.toUpperCase()) : 'Other', icon: 'sessions' };
 
 export async function renderSessions(root, ctx, options = {}) {
@@ -65,12 +66,20 @@ export async function renderSessions(root, ctx, options = {}) {
           <div class="stack-8">
             <div class="row-wrap">
               ${active
-                ? `<span class="badge badge-volt"><span class="status-dot live" style="width:6px;height:6px"></span> WATCHING LIVE</span>
+                ? `<span class="badge badge-volt"><span class="status-dot live" style="width:6px;height:6px"></span> SESSION ACTIVE</span>
                    <span class="mono" style="font-size:12px;color:var(--text-secondary)" id="ses-timer">${fmtElapsed(active.startedAtUtc)}</span>`
-                : `<span class="badge">WATCHER STANDBY</span>`}
-              <span class="badge ${watcher.sourceFolderExists ? 'badge-ok' : 'badge-warn'}">${watcher.sourceFolderExists ? `${watcher.sourceReplayCount} replay files found` : 'Folder missing'}</span>
+                : `<span class="badge">NO ACTIVE SESSION</span>`}
+              ${String(watcher.sourceFolder || '').trim()
+                ? `<span class="badge ${watcher.sourceFolderExists ? 'badge-ok' : 'badge-warn'}">${watcher.sourceFolderExists ? `${watcher.sourceReplayCount} replay files found` : 'Replay folder missing'}</span>`
+                : `<span class="badge">Replay watcher optional</span>`}
+              <span class="badge">${sessions.length} session${sessions.length === 1 ? '' : 's'} saved</span>
             </div>
-            <div style="font-size:12px;color:var(--text-muted)" class="mono">Source (read-only): ${esc(watcher.sourceFolder)}</div>
+            <div style="font-size:12.5px;color:var(--text-secondary)">
+              ${active
+                ? `Recording into <strong>${esc(active.name)}</strong> (${esc((GAME_META[gameIdOf(active)] || {}).name || 'Any game')}). Enabled games attach their finished matches automatically.`
+                : 'Start a session before you play, or let NEXUS track enabled games automatically (see Settings).'}
+            </div>
+            ${String(watcher.sourceFolder || '').trim() ? `<div style="font-size:11.5px;color:var(--text-muted)" class="mono">Replay folder (read-only): ${esc(watcher.sourceFolder)}</div>` : ''}
             ${watcher.lastError ? `<div style="font-size:12px;color:var(--warn)">${esc(watcher.lastError)}</div>` : ''}
           </div>
           <div class="row-wrap">
@@ -162,10 +171,10 @@ export async function renderSessions(root, ctx, options = {}) {
                 ? emptyState({
                     iconName: 'shield',
                     title: 'No matches in this session yet',
-                    desc: gameIdOf(detail.session) === 'fortnite'
-                      ? 'NEXUS copies each new completed Fortnite .replay into this session as Game 1, Game 2, … Or import existing replays now.'
+                    desc: ['fortnite', 'general'].includes(gameIdOf(detail.session))
+                      ? 'Play an enabled game during this session and finished matches appear here. Finished .replay files are copied as Game 1, Game 2, … Or import existing replays now.'
                       : 'Play a tracked match for this game. NEXUS adds it to this session automatically.',
-                    actionHtml: gameIdOf(detail.session) === 'fortnite'
+                    actionHtml: ['fortnite', 'general'].includes(gameIdOf(detail.session))
                       ? `<button class="btn btn-sm" id="ses-empty-import" type="button">${icon('download', 14)}<span>Import Existing Replays</span></button>`
                       : ''
                   })
@@ -358,7 +367,7 @@ export async function renderSessions(root, ctx, options = {}) {
     root.querySelector('#ses-delete-btn')?.addEventListener('click', async () => {
       openModal({
         title: 'Delete Session?',
-        bodyHtml: `<p style="color:var(--text-secondary)">This removes the session with its archived replays and tracked matches from NEXUS. Archived copy files on disk and original Fortnite replays will <strong>not</strong> be deleted. You can undo this from the toast or from Data &amp; Repair.</p>`,
+        bodyHtml: `<p style="color:var(--text-secondary)">This removes the session with its archived replays and tracked matches from NEXUS. Archived copy files on disk and original replay files will <strong>not</strong> be deleted. You can undo this from the toast or from Data &amp; Repair.</p>`,
         footerHtml: `<button class="btn btn-ghost" id="ds-cancel">Cancel</button><button class="btn btn-danger" id="ds-confirm">Delete Session</button>`,
         onMount: (el, close) => {
           el.querySelector('#ds-cancel').addEventListener('click', close);
@@ -429,28 +438,28 @@ async function openImportReplaysModal(sessions, defaultSessionId, onDone) {
     return;
   }
 
-  const fortniteSessions = sessions.filter((s) => !s.game || String(s.game).toLowerCase() === 'fortnite');
-  const preselect = fortniteSessions.some((s) => s.id === defaultSessionId) ? defaultSessionId : '';
+  const replaySessions = sessions.filter((s) => !s.game || ['fortnite', 'general'].includes(String(s.game).toLowerCase()));
+  const preselect = replaySessions.some((s) => s.id === defaultSessionId) ? defaultSessionId : '';
 
   openModal({
-    title: 'Scan & Import Existing Replays (Read-Only Copy)',
+    title: 'Scan & Import Replays (Read-Only Copy)',
     size: 'wide',
     bodyHtml: `
       <div class="notice-bar">
         ${icon('shield', 16)}
-        <span>Originals stay completely untouched in your Fortnite Demos folder. Selected replays are copied as <strong>Game 1, Game 2, …</strong></span>
+        <span>Originals stay completely untouched in your replay folder. Selected .replay files are copied into the session as <strong>Game 1, Game 2, …</strong></span>
       </div>
       <div class="field">
-        <label class="field-label" for="imp-session">Target Session</label>
+        <label class="field-label" for="imp-session">Target Session (optional)</label>
         <select class="select" id="imp-session">
-          <option value="">Create new imported session automatically</option>
-          ${fortniteSessions.map((s) => `<option value="${esc(s.id)}" ${s.id === preselect ? 'selected' : ''}>${esc(s.name)} (${s.matchCount} games)</option>`).join('')}
+          <option value="">Create a new imported session</option>
+          ${replaySessions.map((s) => `<option value="${esc(s.id)}" ${s.id === preselect ? 'selected' : ''}>${esc(s.name)} (${s.matchCount} games)</option>`).join('')}
         </select>
       </div>
       ${candidates.length === 0
-        ? `<div style="padding:20px;text-align:center;color:var(--text-muted)">No .replay files found in your configured Demos folder.</div>`
+        ? `<div style="padding:20px;text-align:center;color:var(--text-muted)">No .replay files found in your replay folder. Choose the folder in Settings.</div>`
         : `<div class="row-between">
-            <span style="font-size:12px;color:var(--text-muted)">${candidates.length} most recent replay(s)</span>
+            <span style="font-size:12px;color:var(--text-muted)">${candidates.length} most recent .replay file(s)</span>
             <button class="btn btn-xs" id="imp-select-new" type="button">Select All Unarchived</button>
           </div>
           <div class="table-wrap" style="max-height:340px;overflow-y:auto">

@@ -11,22 +11,23 @@ const WIDGET_LABELS = {
   telemetry: 'System Monitor',
   trackingStatus: 'Tracking Status',
   tournaments: 'Tournament Snapshot',
-  insights: 'Fortnite Match Insights',
-  recentSessions: 'Fortnite Sessions',
+  insights: 'Match Insights',
+  recentSessions: 'Sessions',
   recentClips: 'Recent Clips'
 };
 
 const GAME_ORDER = ['valorant', 'cs2', 'lol', 'dota2', 'pubg', 'rocketleague', 'fortnite'];
 const GAME_META = {
-  fortnite: { name: 'Fortnite', short: 'FN', icon: 'target' },
-  valorant: { name: 'Valorant', short: 'VAL', icon: 'flame' },
-  cs2: { name: 'Counter-Strike 2', short: 'CS2', icon: 'zap' },
-  lol: { name: 'League of Legends', short: 'LOL', icon: 'star' },
-  dota2: { name: 'Dota 2', short: 'DOTA', icon: 'shield' },
-  pubg: { name: 'PUBG: Battlegrounds', short: 'PUBG', icon: 'radar' },
-  rocketleague: { name: 'Rocket League', short: 'RL', icon: 'trendUp' }
+  fortnite: { name: 'Fortnite', short: 'FN', icon: 'target', accent: '#C8F135' },
+  valorant: { name: 'Valorant', short: 'VAL', icon: 'flame', accent: '#FF4655' },
+  cs2: { name: 'Counter-Strike 2', short: 'CS2', icon: 'zap', accent: '#F59E0B' },
+  lol: { name: 'League of Legends', short: 'LOL', icon: 'star', accent: '#818CF8' },
+  dota2: { name: 'Dota 2', short: 'DOTA', icon: 'shield', accent: '#EF4444' },
+  pubg: { name: 'PUBG: Battlegrounds', short: 'PUBG', icon: 'radar', accent: '#FACC15' },
+  rocketleague: { name: 'Rocket League', short: 'RL', icon: 'trendUp', accent: '#38BDF8' },
+  general: { name: 'Any game', short: 'ANY', icon: 'sessions', accent: '#94A3B8' }
 };
-const gameMeta = (id) => GAME_META[id] || { name: id ? String(id) : 'Game', short: String(id || '?').slice(0, 4).toUpperCase(), icon: 'target' };
+const gameMeta = (id) => GAME_META[id] || { name: id ? String(id) : 'Game', short: String(id || '?').slice(0, 4).toUpperCase(), icon: 'target', accent: '#94A3B8' };
 const hasNum = (v) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
 const nOrNa = (v) => (hasNum(v) ? String(v) : 'N/A');
 const kdOf = (m) => (hasNum(m.kills) && hasNum(m.deaths) ? (Number(m.deaths) === 0 ? Number(m.kills) : Number(m.kills) / Number(m.deaths)) : null);
@@ -109,26 +110,44 @@ export async function renderDashboard(root, ctx) {
     .map((id) => ({ id, meta: gameMeta(id), s: byGame[id] }))
     .filter((x) => x.s && x.s.matches > 0);
 
+  const autoAll = overview.trackAllGamesWhenEnabled === true;
+  const openSessionName = overview.openSessionName || active?.name || '';
+  const waitingName = overview.waitingGame ? (overview.waitingGameName || gameMeta(overview.waitingGame).name) : '';
   const heroText = overview.activeGame
-    ? `Recording ${activeTrackedName} automatically. The match is saved here when the game ends.`
-    : active
-      ? `Fortnite replay session "${active.name}" is active. Auto Tracking for your other games keeps running.`
-      : armed.length > 0
-        ? `Ready for ${armed.map((g) => g.name).join(', ')}. Start any game — NEXUS detects it, records the match and ends the session by itself.`
-        : 'NEXUS tracks many games automatically. Set up a game once, then just play — no manual steps.';
+    ? `Recording ${activeTrackedName}. The match is saved here when the game ends.`
+    : waitingName
+      ? `${waitingName} is running. Start a session to record it, or turn on "Track all games when Auto Tracking is enabled" in Settings.`
+      : openSessionName
+        ? `Session "${openSessionName}" is open. Play an enabled game — NEXUS records its matches into this session.`
+        : autoAll && armed.length > 0
+          ? `Ready for ${armed.map((g) => g.name).join(', ')}. Start any game — NEXUS detects it, records the match and ends the session by itself.`
+          : autoAll
+            ? 'NEXUS tracks many games. Set up a game once, then just play — matches are saved automatically.'
+            : armed.length > 0
+              ? `${armed.map((g) => g.name).join(', ')} ${armed.length === 1 ? 'is' : 'are'} ready. Start a session, then play — NEXUS records enabled games only while a session is open.`
+              : 'NEXUS tracks many games. Set up a game once, then play — start a session to record matches.';
 
   const widgets = {
     hero: () => `
-      <section class="hero-card ${active || overview.activeGame ? 'session-active' : ''}">
+      <section class="hero-card ${active || overview.activeGame || openSessionName ? 'session-active' : ''}">
         <div class="row-between" style="flex-wrap:wrap;gap:18px">
           <div class="stack-8" style="min-width:260px;max-width:720px">
             <div class="row" style="gap:8px;flex-wrap:wrap">
               ${overview.activeGame
                 ? `<span class="badge badge-volt"><span class="status-dot live" style="width:6px;height:6px"></span> RECORDING ${esc(activeTrackedName.toUpperCase())}</span>`
-                : armed.length > 0
-                  ? `<span class="badge badge-ok"><span class="status-dot idle" style="width:6px;height:6px"></span> AUTO TRACKING ON</span>
-                     <span class="badge">${armed.length} GAME${armed.length === 1 ? '' : 'S'} READY</span>`
-                  : `<span class="badge badge-warn">NO GAME SET UP YET</span>`}
+                : overview.waitingGame
+                  ? `<span class="badge badge-warn">SESSION NEEDED</span>`
+                  : openSessionName
+                    ? `<span class="badge badge-volt"><span class="status-dot live" style="width:6px;height:6px"></span> SESSION ACTIVE</span>`
+                    : autoAll
+                      ? armed.length > 0
+                        ? `<span class="badge badge-ok"><span class="status-dot idle" style="width:6px;height:6px"></span> AUTO TRACKING ON</span>
+                           <span class="badge">${armed.length} GAME${armed.length === 1 ? '' : 'S'} READY</span>`
+                        : `<span class="badge badge-warn">NO GAME SET UP YET</span>`
+                      : armed.length > 0
+                        ? `<span class="badge badge-cyan">SESSION MODE</span>
+                           <span class="badge">${armed.length} GAME${armed.length === 1 ? '' : 'S'} READY</span>`
+                        : `<span class="badge badge-warn">NO GAME SET UP YET</span>`}
               ${(overview.pendingCount || 0) > 0 ? `<span class="badge badge-warn">${overview.pendingCount} WAITING FOR API</span>` : ''}
             </div>
             <h2 style="font-family:var(--font-display);font-size:26px;font-weight:700;letter-spacing:-0.01em">
@@ -138,9 +157,9 @@ export async function renderDashboard(root, ctx) {
             <div class="row-wrap" style="margin-top:4px">
               <span class="stat-chip">Tracked matches <strong>${allStats.matches ?? 0}</strong></span>
               <span class="stat-chip">Games tracked <strong>${gamesWithData.length}</strong></span>
-              ${active
-                ? `<span class="stat-chip mono">⏱ <strong id="dash-session-timer">${fmtElapsed(active.startedAtUtc)}</strong></span>
-                   <span class="stat-chip">Fortnite session <strong>${esc(active.name)}</strong></span>`
+              ${openSessionName
+                ? `${active ? `<span class="stat-chip mono">⏱ <strong id="dash-session-timer">${fmtElapsed(active.startedAtUtc)}</strong></span>` : ''}
+                   <span class="stat-chip">Session <strong>${esc(openSessionName)}</strong></span>`
                 : ''}
             </div>
           </div>
@@ -148,31 +167,52 @@ export async function renderDashboard(root, ctx) {
             ${active
               ? `<button class="btn btn-danger" id="dash-stop-session" type="button">${icon('stop', 15)}<span>Stop Session</span></button>
                  <button class="btn" id="dash-view-sessions" type="button">${icon('sessions', 15)}<span>Open Session</span></button>`
-              : ''}
+              : openSessionName
+                ? `<button class="btn" id="dash-view-sessions" type="button">${icon('sessions', 15)}<span>Open Session</span></button>`
+                : !autoAll
+                  ? `<button class="btn" id="dash-start-session" type="button">${icon('play', 15)}<span>Start Session</span></button>`
+                  : ''}
             <button class="btn btn-primary" id="dash-open-tracker" type="button">${icon('radar', 15)}<span>${armed.length > 0 ? 'Open Auto Tracking' : 'Set Up Auto Tracking'}</span></button>
             <button class="btn" id="dash-open-compare" type="button">${icon('compare', 15)}<span>Compare</span></button>
           </div>
         </div>
       </section>`,
 
-    games: () => `
+    games: () => {
+      const n = gamesWithData.length;
+      const sharePct = n > 0 ? Math.round(100 / n) : 0;
+      return `
       <div class="card stack-12">
         <div class="card-header" style="margin-bottom:0">
           <div>
             <div class="card-title">${icon('radar', 15)}<span>Your Games</span></div>
-            <div class="card-sub">Tracked matches per game</div>
+            <div class="card-sub">${n > 0 ? `${n} game${n === 1 ? '' : 's'} played · equal share each` : 'Tracked matches per game'}</div>
           </div>
           <button class="btn btn-sm btn-ghost" id="dash-all-tracker" type="button">All stats</button>
         </div>
-        ${gamesWithData.length === 0
+        ${n === 0
           ? `${emptyState({
               iconName: 'radar',
               title: 'No tracked matches yet',
-              desc: 'Set up a game once in Auto Tracking. Finished matches from every supported game show up here automatically.',
+              desc: 'Set up a game in Auto Tracking and play. Only games you actually played get a category here.',
               actionHtml: `<button class="btn btn-primary btn-sm" id="dash-games-setup" type="button">${icon('radar', 14)}<span>Set Up a Game</span></button>`
             })}
-            <div class="dash-supported">${GAME_ORDER.map((id) => `<span class="badge">${esc(gameMeta(id).name)}</span>`).join('')}</div>`
-          : `<div class="dash-games-grid">
+            <div class="dash-supported">
+              ${GAME_ORDER.map((id) => {
+                const m = gameMeta(id);
+                return `<button class="dash-supported-tile" type="button" data-setup-game="${esc(id)}" style="--game-color:${m.accent}">
+                  <span class="dash-supported-glyph">${icon(m.icon, 15)}</span>
+                  <span>${esc(m.name)}</span>
+                </button>`;
+              }).join('')}
+            </div>`
+          : `<div class="game-share-bar" aria-hidden="true">
+              ${gamesWithData.map(({ meta }) => `<span class="game-share-seg" style="--game-color:${meta.accent}" title="${esc(meta.name)} · ${sharePct}%"></span>`).join('')}
+            </div>
+            <div class="game-share-legend">
+              ${gamesWithData.map(({ meta }) => `<span><i class="game-share-dot" style="background:${meta.accent}"></i>${esc(meta.name)} <strong>${sharePct}%</strong></span>`).join('')}
+            </div>
+            <div class="dash-games-grid cols-${n}${n === 1 ? ' single' : ''}" style="grid-template-columns:repeat(${n},minmax(0,1fr))">
               ${gamesWithData.map(({ id, meta, s: gs }) => {
                 const metrics = [
                   { label: 'Win rate', value: gs.winRate !== null && gs.winRate !== undefined ? `${Math.round(gs.winRate)}%` : 'N/A' },
@@ -184,7 +224,7 @@ export async function renderDashboard(root, ctx) {
                 if (gs.providesDamage && hasNum(gs.avgDamage)) metrics.push({ label: 'Avg damage', value: Math.round(Number(gs.avgDamage)).toLocaleString('en-US') });
                 else if (gs.providesPlacement && hasNum(gs.avgPlacement)) metrics.push({ label: 'Avg placement', value: `#${Number(gs.avgPlacement).toFixed(1)}` });
                 return `
-                  <button class="dash-game-tile" type="button" data-game-tile="${esc(id)}" title="Open tracked stats">
+                  <button class="dash-game-tile" type="button" data-game-tile="${esc(id)}" title="Open tracked stats" style="--game-color:${meta.accent}">
                     <span class="dash-game-head">
                       <span class="dash-game-glyph">${icon(meta.icon, 16)}</span>
                       <span class="dash-game-name">${esc(meta.name)}</span>
@@ -197,7 +237,8 @@ export async function renderDashboard(root, ctx) {
                   </button>`;
               }).join('')}
             </div>`}
-      </div>`,
+      </div>`;
+    },
 
     recentMatches: () => `
       <div class="card">
@@ -263,8 +304,8 @@ export async function renderDashboard(root, ctx) {
           : `<div class="dash-status-list">
               ${gamesList.map((g) => {
                 const meta = gameMeta(g.game);
-                const cls = g.recording ? 'badge-volt' : g.enabled && g.configured ? (g.state === 'error' ? 'badge-warn' : 'badge-ok') : g.enabled ? 'badge-warn' : '';
-                const label = g.recording ? 'Recording' : (g.statusText || (g.enabled ? 'Enabled' : 'Off'));
+                const cls = g.recording ? 'badge-volt' : g.state === 'needs_session' ? 'badge-warn' : g.enabled && g.configured ? (g.state === 'error' ? 'badge-warn' : 'badge-ok') : g.enabled ? 'badge-warn' : '';
+                const label = g.recording ? 'Recording' : g.state === 'needs_session' ? 'Start session' : (g.statusText || (g.enabled ? 'Enabled' : 'Off'));
                 return `
                   <button class="dash-status-row" type="button" data-game-status="${esc(g.game)}" title="${esc(g.detail || '')}">
                     <span class="dash-status-glyph">${icon(meta.icon, 14)}</span>
@@ -320,29 +361,33 @@ export async function renderDashboard(root, ctx) {
               <div class="row-between">
                 <div>
                   <div style="font-weight:700;font-size:15px">${esc(dash.activeTournament.name)}</div>
-                  <div style="font-size:11.5px;color:var(--text-muted)">${esc(dash.activeTournament.format)} · ${esc(dash.activeTournament.region)} · ${esc(dash.activeTournament.eventDate)}</div>
+                  <div style="font-size:11.5px;color:var(--text-muted)">${[dash.activeTournament.format, dash.activeTournament.region, dash.activeTournament.eventDate].filter(Boolean).map((x) => esc(x)).join(' · ') || 'Tournament'}</div>
                 </div>
                 <span class="badge badge-cyan">${esc(dash.activeTournament.status)}</span>
               </div>
-              <div class="form-grid-3">
+              <div class="form-grid-4">
+                <div class="inline-list-row" style="flex-direction:column;align-items:flex-start;gap:2px">
+                  <span style="font-size:10.5px;color:var(--text-muted);text-transform:uppercase">Sessions</span>
+                  <span class="mono" style="font-size:18px;font-weight:700">${dash.activeTournament.sessionCount ?? 0}</span>
+                </div>
+                <div class="inline-list-row" style="flex-direction:column;align-items:flex-start;gap:2px">
+                  <span style="font-size:10.5px;color:var(--text-muted);text-transform:uppercase">Matches</span>
+                  <span class="mono" style="font-size:18px;font-weight:700">${dash.activeTournament.matchCount ?? 0}</span>
+                </div>
+                <div class="inline-list-row" style="flex-direction:column;align-items:flex-start;gap:2px">
+                  <span style="font-size:10.5px;color:var(--text-muted);text-transform:uppercase">Wins</span>
+                  <span class="mono" style="font-size:18px;font-weight:700">${dash.activeTournament.wins ?? 0}</span>
+                </div>
                 <div class="inline-list-row" style="flex-direction:column;align-items:flex-start;gap:2px">
                   <span style="font-size:10.5px;color:var(--text-muted);text-transform:uppercase">Points</span>
-                  <span class="mono" style="font-size:18px;font-weight:700;color:var(--accent)">${dash.activeTournament.totalPoints}</span>
-                </div>
-                <div class="inline-list-row" style="flex-direction:column;align-items:flex-start;gap:2px">
-                  <span style="font-size:10.5px;color:var(--text-muted);text-transform:uppercase">Elims</span>
-                  <span class="mono" style="font-size:18px;font-weight:700">${dash.activeTournament.totalElims}</span>
-                </div>
-                <div class="inline-list-row" style="flex-direction:column;align-items:flex-start;gap:2px">
-                  <span style="font-size:10.5px;color:var(--text-muted);text-transform:uppercase">Games</span>
-                  <span class="mono" style="font-size:18px;font-weight:700">${dash.activeTournament.matchCount}/${dash.activeTournament.scoring?.maxGames || '∞'}</span>
+                  <span class="mono" style="font-size:18px;font-weight:700;color:var(--accent)">${dash.activeTournament.totalPoints ?? 0}</span>
                 </div>
               </div>
             </div>`
           : emptyState({
               iconName: 'trophy',
-              title: 'No tournament configured',
-              desc: 'Create a tournament with custom elimination & placement scoring rules.',
+              title: 'No tournaments yet',
+              desc: 'Group sessions into a tournament to see every game, match and result in one place.',
               actionHtml: `<button class="btn btn-sm btn-cyan" id="dash-create-tourney" type="button">${icon('plus', 14)}<span>Create Tournament</span></button>`
             })}
       </div>`,
@@ -358,16 +403,16 @@ export async function renderDashboard(root, ctx) {
       <div class="card stack-12">
         <div class="card-header" style="margin-bottom:0">
           <div>
-            <div class="card-title">${icon('sparkles', 15)}<span>Fortnite Match Insights</span></div>
-            <div class="card-sub">Computed from your last ${insights.sampleSize} archived Fortnite match(es) with stats entered — real data only</div>
+            <div class="card-title">${icon('sparkles', 15)}<span>Match Insights</span></div>
+            <div class="card-sub">Computed from the last ${insights.sampleSize} archived match(es) with placement stats</div>
           </div>
           <button class="btn btn-sm btn-ghost" id="dash-open-insights" type="button">Analytics</button>
         </div>
         ${insights.sampleSize === 0
           ? emptyState({
               iconName: 'sparkles',
-              title: 'No Fortnite stats to analyze yet',
-              desc: 'Enter placement and eliminations on archived Fortnite matches to see form trends, win rate and your best drop spots here.',
+              title: 'No archived stats to analyze yet',
+              desc: 'Enter placement and eliminations on archived matches to see form trends, win rate and your best drop spots here.',
               actionHtml: `<button class="btn btn-sm" id="dash-insights-matches" type="button">${icon('matches', 14)}<span>Open Match Library</span></button>`
             })
           : `<div class="insight-grid">
@@ -419,14 +464,14 @@ export async function renderDashboard(root, ctx) {
     recentSessions: () => `
       <div class="card">
         <div class="card-header">
-          <div class="card-title">${icon('sessions', 15)}<span>Fortnite Sessions</span></div>
+          <div class="card-title">${icon('sessions', 15)}<span>Sessions</span></div>
           <button class="btn btn-sm btn-ghost" id="dash-sessions-link" type="button">All Sessions</button>
         </div>
         ${dash.recentSessions.length === 0
           ? emptyState({
               iconName: 'sessions',
-              title: 'No Fortnite sessions yet',
-              desc: 'Optional: archive finished Fortnite replays as Game 1, 2… from the Sessions view.'
+              title: 'No sessions yet',
+              desc: 'Start a session to collect tracked matches and archived replays in one place.'
             })
           : `<div class="stack-8">
               ${dash.recentSessions.map((ses) => `
@@ -439,7 +484,7 @@ export async function renderDashboard(root, ctx) {
                     <div style="font-size:11.5px;color:var(--text-muted)">${esc(ses.mode || '—')} · ${fmtRelative(ses.startedAtUtc)}</div>
                   </div>
                   <div class="row" style="gap:10px;flex-shrink:0">
-                    <span class="badge">${ses.matchCount} games</span>
+                    <span class="badge">${ses.matchCount} match${ses.matchCount === 1 ? '' : 'es'}</span>
                     ${ses.totalPoints > 0 ? `<span class="mono" style="color:var(--accent);font-size:12px;font-weight:600">${ses.totalPoints} pts</span>` : ''}
                   </div>
                 </div>
@@ -502,6 +547,10 @@ export async function renderDashboard(root, ctx) {
   root.querySelector('#dash-open-compare')?.addEventListener('click', () => ctx.navigate('compare'));
   root.querySelector('#dash-all-tracker')?.addEventListener('click', () => ctx.navigate('tracker', { pane: 'stats' }));
   root.querySelector('#dash-games-setup')?.addEventListener('click', () => ctx.navigate('tracker'));
+  root.querySelector('#dash-start-session')?.addEventListener('click', () => ctx.navigate('sessions'));
+  root.querySelectorAll('[data-setup-game]').forEach((el) => {
+    el.addEventListener('click', () => ctx.navigate('tracker'));
+  });
   root.querySelector('#dash-recent-setup')?.addEventListener('click', () => ctx.navigate('tracker'));
   root.querySelector('#dash-manage-tracking')?.addEventListener('click', () => ctx.navigate('tracker'));
   root.querySelectorAll('[data-game-tile]').forEach((el) => {

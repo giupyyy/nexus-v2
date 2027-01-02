@@ -113,7 +113,7 @@ public sealed class TrackingGameStatus
     public bool Configured { get; set; }
     public bool Running { get; set; }
     public bool Recording { get; set; }
-    // off | needs_setup | ready | running | error
+    // off | needs_setup | ready | running | needs_session | error
     public string State { get; set; } = "off";
     public string StatusText { get; set; } = string.Empty;
     public string? Detail { get; set; }
@@ -135,6 +135,15 @@ public sealed class TrackingOverview
     public bool CloseToTray { get; set; }
     public bool StartWithWindows { get; set; }
     public bool NotifyOnMatchSaved { get; set; }
+    // False (default): NEXUS records only during an open session. True: enabled games are recorded automatically.
+    public bool TrackAllGamesWhenEnabled { get; set; }
+    // Enabled game that is running right now while no session is open (session-required mode).
+    public string? WaitingGame { get; set; }
+    public string? WaitingGameName { get; set; }
+    // Open session, even when no game is being recorded yet.
+    public string? OpenSessionId { get; set; }
+    public string? OpenSessionName { get; set; }
+    public string? OpenSessionGame { get; set; }
 }
 
 public sealed class TestResult

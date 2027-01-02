@@ -13,7 +13,8 @@ export const OWNER = {
 
 const GAME_NAMES = {
   fortnite: 'Fortnite', valorant: 'Valorant', cs2: 'Counter-Strike 2',
-  lol: 'League of Legends', dota2: 'Dota 2', pubg: 'PUBG: Battlegrounds'
+  lol: 'League of Legends', dota2: 'Dota 2', pubg: 'PUBG: Battlegrounds',
+  rocketleague: 'Rocket League', general: 'Any game'
 };
 
 export function gameLabel(id) { return GAME_NAMES[id] || (id ? String(id) : 'Game'); }
@@ -22,7 +23,7 @@ export function computeTournamentRows(tournaments, matches) {
   const list = Array.isArray(tournaments) ? tournaments : [];
   const matchList = Array.isArray(matches) ? matches : [];
   return list
-    .filter((t) => t && Number(t.matchCount) > 0)
+    .filter((t) => t && (Number(t.matchCount) > 0 || Number(t.sessionCount) > 0))
     .map((t) => ({
       id: t.id,
       name: t.name,
@@ -210,10 +211,10 @@ export function buildSessionShareModel(profile, session, matches, tracked) {
       deaths: avg(archived, (m) => deathOf(m)),
       damage: avg(archived, (m) => m.damageDealt),
       placement: avg(decided, (m) => m.placement),
-      gameNames: 'Fortnite',
+      gameNames: gameLabel(session?.game || 'general'),
       rows: archived.slice(0, 6).map((m) => ({
         title: m.label || 'Game',
-        game: 'Fortnite',
+        game: gameLabel(session?.game || 'general'),
         meta: [m.dropSpot, m.mode].filter(Boolean).join(' · '),
         result: has(m.placement) ? `#${m.placement}` : 'N/A',
         line: [has(m.eliminations) ? `${m.eliminations} K` : '', deathOf(m) !== null ? `${deathOf(m)} D` : '', has(m.assists) ? `${m.assists} A` : ''].filter(Boolean).join(' · ')
@@ -491,7 +492,7 @@ export async function renderShareCanvas(model, options = {}) {
         type: 'rows', title: 'TOP GAMES',
         rows: t.topGames.map((g) => ({
           title: g.label,
-          game: 'Fortnite',
+          game: gameLabel(g.game || 'general'),
           meta: '',
           result: g.placement !== null ? `#${g.placement}` : 'N/A',
           line: g.eliminations !== null ? `${g.eliminations} elims` : 'elims N/A',

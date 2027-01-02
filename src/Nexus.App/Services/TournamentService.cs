@@ -14,18 +14,15 @@ public sealed class TournamentService
     public List<TournamentRecord> GetAllWithStats()
     {
         var tournaments = _db.GetTournaments();
+        var sessions = _db.GetSessions();
         var matches = _db.GetMatches();
-        var byTournament = matches
-            .Where(m => !string.IsNullOrEmpty(m.TournamentId))
-            .GroupBy(m => m.TournamentId!)
-            .ToDictionary(g => g.Key, g => g.ToList());
 
         foreach (var t in tournaments)
         {
-            if (byTournament.TryGetValue(t.Id, out var tMatches))
-            {
-                ComputeTournamentMetrics(t, tMatches);
-            }
+            var linkedSessions = sessions
+                .Where(s => string.Equals(s.TournamentId, t.Id, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            ComputeTournamentMetrics(t, linkedSessions, matches);
         }
 
         return tournaments;
@@ -35,8 +32,10 @@ public sealed class TournamentService
     {
         var t = _db.GetTournamentById(id);
         if (t == null) return null;
-        var matches = _db.GetMatches(tournamentId: id);
-        ComputeTournamentMetrics(t, matches);
+        var linkedSessions = _db.GetSessions()
+            .Where(s => string.Equals(s.TournamentId, id, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        ComputeTournamentMetrics(t, linkedSessions, _db.GetMatches());
         return t;
     }
 
@@ -72,7 +71,7 @@ public sealed class TournamentService
 
         if (match.Placement.HasValue && scoring.PlacementThresholds != null)
         {
-            // Cumulative threshold model (standard Fortnite scoring):
+            // Cumulative threshold model (placement ladder scoring):
             // Earn points for every threshold where placement <= threshold.Placement
             foreach (var rule in scoring.PlacementThresholds)
             {
@@ -86,29 +85,33 @@ public sealed class TournamentService
         return Math.Round(total, 2);
     }
 
-    private static void ComputeTournamentMetrics(TournamentRecord t, List<MatchRecord> matches)
+    private static void ComputeTournamentMetrics(TournamentRecord t, List<SessionRecord> sessions, List<MatchRecord> allMatches)
     {
-        t.MatchCount = matches.Count;
-        t.TotalPoints = 0;
-        t.TotalElims = 0;
-        t.Wins = 0;
-        var placements = new List<int>();
+        var linkedSessionIds = new HashSet<string>(sessions.Select(s => s.Id), StringComparer.OrdinalIgnoreCase);
+        // Archived matches linked directly to the tournament or through one of its sessions.
+        var relevantMatches = allMatches
+            .Where(m => string.Equals(m.TournamentId, t.Id, StringComparison.OrdinalIgnoreCase) ||
+                        (!string.IsNullOrEmpty(m.SessionId) && linkedSessionIds.Contains(m.SessionId)))
+            .OrderBy(m => m.RecordedAtUtc)
+            .ToList();
+        // Matches assigned to the tournament without a linked session (legacy or manual links).
+        var directMatches = relevantMatches
+            .Where(m => string.IsNullOrEmpty(m.SessionId) || !linkedSessionIds.Contains(m.SessionId))
+            .ToList();
 
-        var ordered = matches.OrderBy(m => m.RecordedAtUtc).Take(t.Scoring.MaxGames > 0 ? t.Scoring.MaxGames : int.MaxValue).ToList();
-        foreach (var m in ordered)
-        {
-            t.TotalPoints += CalculateMatchPoints(m, t.Scoring);
-            if (m.Eliminations.HasValue) t.TotalElims += m.Eliminations.Value;
-            if (m.Placement.HasValue)
-            {
-                placements.Add(m.Placement.Value);
-                if (m.Placement.Value == 1) t.Wins++;
-            }
-        }
+        // Session totals cover every game (tracked matches and archived replays) in the linked sessions.
+        t.SessionCount = sessions.Count;
+        t.MatchCount = sessions.Sum(s => s.MatchCount) + directMatches.Count;
+        t.TotalElims = sessions.Sum(s => s.TotalElims) + directMatches.Sum(m => m.Eliminations ?? 0);
+        t.Wins = sessions.Sum(s => s.Wins) + directMatches.Count(m => m.Placement == 1);
 
-        t.TotalPoints = Math.Round(t.TotalPoints, 2);
-        if (ordered.Count > 0) t.AvgPoints = Math.Round(t.TotalPoints / ordered.Count, 2);
-        if (placements.Count > 0) t.AvgPlacement = Math.Round(placements.Average(), 1);
+        // Scoring stays optional: it applies to archived matches that have placement or elimination stats.
+        var scored = t.Scoring.MaxGames > 0 ? relevantMatches.Take(t.Scoring.MaxGames).ToList() : relevantMatches;
+        t.TotalPoints = Math.Round(scored.Sum(m => CalculateMatchPoints(m, t.Scoring)), 2);
+        t.AvgPoints = scored.Count > 0 ? Math.Round(t.TotalPoints / scored.Count, 2) : null;
+
+        var placements = relevantMatches.Where(m => m.Placement.HasValue).Select(m => m.Placement!.Value).ToList();
+        t.AvgPlacement = placements.Count > 0 ? Math.Round(placements.Average(), 1) : null;
     }
 
     public TournamentRecord Save(TournamentRecord t)

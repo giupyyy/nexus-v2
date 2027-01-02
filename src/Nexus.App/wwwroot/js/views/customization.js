@@ -358,23 +358,23 @@ export async function renderCustomization(root, ctx) {
       case 'tournaments':
         return `<div class="dw-widget">
           <div class="dw-w-head"><span>Tournament Snapshot</span></div>
-          <div class="dw-tourney"><div><strong>Solo Cash Cup</strong><small>6 games · EU</small></div><span class="dw-points">128</span></div>
+          <div class="dw-tourney"><div><strong>Winter Clash</strong><small>4 sessions · 18 matches</small></div><span class="dw-points">128</span></div>
         </div>`;
       case 'insights':
         return `<div class="dw-widget">
-          <div class="dw-w-head"><span>Fortnite Match Insights</span></div>
+          <div class="dw-w-head"><span>Match Insights</span></div>
           <div class="dw-telemetry three">
+            <div class="dw-stat"><small>Win rate</small><strong>62%</strong></div>
+            <div class="dw-stat"><small>Avg kills</small><strong>7.4</strong></div>
             <div class="dw-stat"><small>Avg place</small><strong>#6.2</strong></div>
-            <div class="dw-stat"><small>Avg elims</small><strong>7.4</strong></div>
-            <div class="dw-stat"><small>Best spot</small><strong>Lazy Lake</strong></div>
           </div>
         </div>`;
       case 'recentSessions':
         return `<div class="dw-widget">
-          <div class="dw-w-head"><span>Fortnite Sessions</span></div>
+          <div class="dw-w-head"><span>Sessions</span></div>
           <div class="dw-rows">
-            <div class="dw-row"><span class="dw-dot ok"></span><span class="dw-row-main">Ranked grind</span><span class="dw-chip">6 games</span></div>
-            <div class="dw-row"><span class="dw-dot ok"></span><span class="dw-row-main">Cash cup</span><span class="dw-chip">4 games</span></div>
+            <div class="dw-row"><span class="dw-dot ok"></span><span class="dw-row-main">Evening grind</span><span class="dw-chip">6 matches</span></div>
+            <div class="dw-row"><span class="dw-dot ok"></span><span class="dw-row-main">Weekend scrims</span><span class="dw-chip">4 matches</span></div>
           </div>
         </div>`;
       case 'recentClips':

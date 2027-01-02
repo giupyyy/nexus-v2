@@ -22,7 +22,10 @@ public sealed class AppSettings
     public bool StartWithWindows { get; set; }
     public bool NotifyOnMatchSaved { get; set; } = true;
     public bool ConfirmStopSession { get; set; } = true;
-    public string DefaultGameMode { get; set; } = "Ranked Solo";
+    public string DefaultGameMode { get; set; } = "Standard";
+    // When true, enabled games are detected and recorded without a session (NEXUS starts/ends sessions by itself).
+    // When false (default), NEXUS records only while a session is open.
+    public bool TrackAllGamesWhenEnabled { get; set; }
     // True after the first-run tour has been completed or dismissed once.
     public bool TourCompleted { get; set; }
     // Check GitHub for a newer version when NEXUS opens and show the update window.
@@ -80,8 +83,8 @@ public sealed class CustomizationSettings
     [JsonIgnore]
     public string BackgroundImageUrl { get; set; } = string.Empty;
 
-    // Default dashboard: multi-game tracker first. Fortnite archive widgets stay available
-    // in Customization but are hidden by default.
+    // Default dashboard: multi-game tracker first. Extra widgets (sessions, tournaments,
+    // archive insights, clips) stay available in Customization but are hidden by default.
     public static readonly (string Id, int Span, bool Visible)[] DefaultWidgets =
     {
         ("hero", 2, true),
@@ -234,13 +237,14 @@ public sealed class TournamentRecord
 {
     public string Id { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
-    public string Format { get; set; } = "Solo";
-    public string Region { get; set; } = "EU";
+    public string Format { get; set; } = "Custom";
+    public string Region { get; set; } = string.Empty;
     public string EventDate { get; set; } = string.Empty;
     public string Status { get; set; } = "upcoming"; // upcoming | active | completed
     public string Notes { get; set; } = string.Empty;
     public TournamentScoringConfig Scoring { get; set; } = new();
     public string CreatedAtUtc { get; set; } = string.Empty;
+    public int SessionCount { get; set; }
     public int MatchCount { get; set; }
     public double TotalPoints { get; set; }
     public int TotalElims { get; set; }

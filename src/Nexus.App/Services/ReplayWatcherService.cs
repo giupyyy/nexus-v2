@@ -1,11 +1,12 @@
 using System.IO;
 using System.Security.Cryptography;
 using Nexus.App.Models;
+using Nexus.App.Services.Tracking;
 
 namespace Nexus.App.Services;
 
 /// <summary>
-/// Watches Fortnite's Demos folder strictly read-only and archives copies of new
+/// Watches the configured replay folder (.replay files, strictly read-only) and archives copies of new
 /// replays into the active session folder as Game 1, Game 2, ...
 /// Original replay files are NEVER modified, moved, or deleted.
 /// </summary>
@@ -71,8 +72,10 @@ public sealed class ReplayWatcherService : IDisposable
         };
     }
 
-    public SessionRecord StartSession(string name, string mode, string? tournamentId, string notes)
+    public SessionRecord StartSession(string name, string mode, string? tournamentId, string notes, string? game = null)
     {
+        // Known games use their short id. Empty or unknown values make a general (any game) session.
+        var normalizedGame = string.IsNullOrWhiteSpace(game) ? string.Empty : GameCatalog.Get(game.Trim())?.Id ?? string.Empty;
         lock (_sync)
         {
             if (_activeSession != null)
@@ -84,7 +87,7 @@ public sealed class ReplayWatcherService : IDisposable
             }
 
             var safeName = SanitizeFolderName(string.IsNullOrWhiteSpace(name) ? $"Session {DateTime.Now:yyyy-MM-dd HH-mm}" : name.Trim());
-            var archiveDir = BuildArchiveDir("fortnite", safeName);
+            var archiveDir = BuildArchiveDir(normalizedGame, safeName);
             Directory.CreateDirectory(archiveDir);
 
             var session = new SessionRecord
@@ -97,7 +100,7 @@ public sealed class ReplayWatcherService : IDisposable
                 Status = "active",
                 ArchivePath = archiveDir,
                 Notes = notes?.Trim() ?? string.Empty,
-                Game = "fortnite",
+                Game = normalizedGame,
                 Source = "manual"
             };
 
@@ -110,6 +113,12 @@ public sealed class ReplayWatcherService : IDisposable
 
         NotifyStatus();
         return _activeSession!;
+    }
+
+    /// <summary>The open session (active), or null. Safe to call from any thread.</summary>
+    public SessionRecord? GetOpenSession()
+    {
+        lock (_sync) return _activeSession;
     }
 
     /// <summary>Keeps the running session in memory in sync when the user edits it.</summary>
@@ -159,9 +168,10 @@ public sealed class ReplayWatcherService : IDisposable
 
     /// <summary>
     /// Automatic tracking session. Reuses a running manual session, or creates an auto session
-    /// named after the game. For Fortnite the replay watcher starts so new replays are archived.
+    /// named after the game. For replays the replay watcher starts so new replays are archived.
+    /// When createIfMissing is false, an open manual session for this game (or a general session) is required.
     /// </summary>
-    public SessionRecord EnsureAutoSession(string game, string gameName, string mode, bool watchReplays)
+    public SessionRecord? EnsureAutoSession(string game, string gameName, string mode, bool watchReplays, bool createIfMissing = true)
     {
         lock (_sync)
         {
@@ -180,6 +190,12 @@ public sealed class ReplayWatcherService : IDisposable
             }
             else
             {
+                if (!createIfMissing)
+                {
+                    // Session-required mode: never replace an open session or start recording without one.
+                    return null;
+                }
+
                 if (_activeSession != null)
                 {
                     // A session for another game is active: complete it first.
@@ -218,7 +234,7 @@ public sealed class ReplayWatcherService : IDisposable
         }
 
         NotifyStatus();
-        return _activeSession!;
+        return _activeSession;
     }
 
     /// <summary>Ends the active auto session for a game when the game closes. Manual sessions stay open.</summary>
@@ -244,7 +260,7 @@ public sealed class ReplayWatcherService : IDisposable
     private void StartWatchingInternal()
     {
         StopWatchingInternal();
-        // Replay watching only applies to Fortnite (or sessions with no game set yet).
+        // Replay watching only applies to sessions with no game set yet or Fortnite (.replay files).
         if (_activeSession != null && !string.IsNullOrEmpty(_activeSession.Game) && _activeSession.Game != "fortnite")
         {
             return;
@@ -482,7 +498,7 @@ public sealed class ReplayWatcherService : IDisposable
         if (session != null && !string.IsNullOrEmpty(session.Game) &&
             !string.Equals(session.Game, "fortnite", StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidOperationException("Choose a Fortnite session for Fortnite replays, or create a new imported session.");
+            throw new InvalidOperationException("Choose a session with no game set or a Fortnite session for .replay files, or create a new imported session.");
         }
 
         if (session == null)
@@ -501,7 +517,7 @@ public sealed class ReplayWatcherService : IDisposable
                 EndedAtUtc = nowIso,
                 Status = "completed",
                 ArchivePath = archiveDir,
-                Notes = "Imported from Fortnite Demos folder (read-only copy).",
+                Notes = "Imported from the replay folder (read-only copy).",
                 Game = "fortnite",
                 Source = "import"
             };
@@ -567,7 +583,7 @@ public sealed class ReplayWatcherService : IDisposable
         var destName = $"Game {gameNumber:D2} - {safeOrigName}";
         var destPath = Path.Combine(archiveDir, destName);
 
-        // Read-only stream copy to atomic .part file, then rename — original Fortnite replay is never modified or deleted
+        // Read-only stream copy to atomic .part file, then rename — the original replay is never modified or deleted
         var partPath = destPath + ".part";
         using (var src = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
         using (var dst = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None))
@@ -615,8 +631,9 @@ public sealed class ReplayWatcherService : IDisposable
     private string BuildArchiveDir(string game, string safeName)
         => Path.Combine(_settings.Current.ArchiveFolder, GameFolderName(game), $"{DateTime.Now:yyyy-MM-dd_HH-mm-ss}_{safeName}");
 
-    private static string GameFolderName(string? game) => (game ?? "fortnite").ToLowerInvariant() switch
+    private static string GameFolderName(string? game) => (game ?? string.Empty).Trim().ToLowerInvariant() switch
     {
+        "" or "general" => "General",
         "fortnite" => "Fortnite",
         "valorant" => "Valorant",
         "cs2" => "Counter-Strike 2",

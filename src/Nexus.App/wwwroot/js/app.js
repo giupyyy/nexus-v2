@@ -393,14 +393,27 @@ function toggleLightTheme() {
   toast(isLight ? 'Dark theme on.' : 'Light theme on.', 'ok');
 }
 
-export async function openStartSessionModal(onStarted) {
+export async function openStartSessionModal(onStarted, opts = {}) {
+  const GAME_CHOICES = [
+    ['', 'Any game'],
+    ['valorant', 'Valorant'],
+    ['cs2', 'Counter-Strike 2'],
+    ['lol', 'League of Legends'],
+    ['dota2', 'Dota 2'],
+    ['pubg', 'PUBG: Battlegrounds'],
+    ['rocketleague', 'Rocket League'],
+    ['fortnite', 'Fortnite']
+  ];
+  const MODE_CHOICES = ['Standard', 'Ranked', 'Competitive', 'Casual', 'Scrims', 'Tournament', 'Training', 'Custom'];
+  const presetTournamentId = opts?.tournamentId || '';
   let tournaments = [];
-  let defaultMode = 'Ranked Solo';
+  let defaultMode = 'Standard';
   try {
     const [tList, cfg] = await Promise.all([invoke('tournaments:list'), invoke('settings:get')]);
     tournaments = tList || [];
     defaultMode = cfg?.settings?.defaultGameMode || defaultMode;
   } catch { }
+  const modes = MODE_CHOICES.includes(defaultMode) ? MODE_CHOICES : [defaultMode, ...MODE_CHOICES];
 
   const nowLabel = new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   const nowTime = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
@@ -410,52 +423,58 @@ export async function openStartSessionModal(onStarted) {
     bodyHtml: `
       <div class="notice-bar">
         ${icon('shield', 16)}
-        <span>NEXUS watches your Fortnite Demos folder read-only and copies each finished replay as <strong>Game 1, Game 2, …</strong> Originals are never modified or deleted.</span>
+        <span>Pick a game, or <strong>Any game</strong>. While this session is open, NEXUS records matches from enabled games into it. Finished .replay files in your replay folder (optional) are copied as <strong>Game 1, Game 2, …</strong> Originals are never changed.</span>
       </div>
       <div class="field">
         <label class="field-label" for="ss-name">Session Name</label>
-        <input class="input" id="ss-name" value="Grind · ${esc(nowLabel)} ${esc(nowTime)}" placeholder="e.g. Solo Cash Cup Open" />
+        <input class="input" id="ss-name" value="Session · ${esc(nowLabel)} ${esc(nowTime)}" placeholder="e.g. Ranked grind, scrim block, tournament day" />
       </div>
       <div class="form-grid-2">
         <div class="field">
-          <label class="field-label" for="ss-mode">Mode</label>
-          <select class="select" id="ss-mode">
-            ${['Ranked Solo', 'Ranked Duo', 'Tournament Solo', 'Tournament Duo', 'Tournament Trio', 'Reload', 'Scrims', 'Creative / 1v1']
-              .map((m) => `<option ${defaultMode === m ? 'selected' : ''}>${m}</option>`).join('')}
+          <label class="field-label" for="ss-game">Game</label>
+          <select class="select" id="ss-game">
+            ${GAME_CHOICES.map(([id, name]) => `<option value="${id}" ${(!presetTournamentId && id === '') ? 'selected' : (presetTournamentId && id === '') ? 'selected' : ''}>${esc(name)}</option>`).join('')}
           </select>
         </div>
         <div class="field">
-          <label class="field-label" for="ss-tourney">Link Tournament (optional)</label>
-          <select class="select" id="ss-tourney">
-            <option value="">None</option>
-            ${tournaments.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}
+          <label class="field-label" for="ss-mode">Mode</label>
+          <select class="select" id="ss-mode">
+            ${modes.map((m) => `<option ${defaultMode === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}
           </select>
         </div>
       </div>
       <div class="field">
+        <label class="field-label" for="ss-tourney">Link Tournament (optional)</label>
+        <select class="select" id="ss-tourney">
+          <option value="">None</option>
+          ${tournaments.map((t) => `<option value="${esc(t.id)}" ${t.id === presetTournamentId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="field">
         <label class="field-label" for="ss-notes">Notes (optional)</label>
-        <textarea class="textarea" id="ss-notes" placeholder="Warmup routine, drop spot focus, duo partner…"></textarea>
+        <textarea class="textarea" id="ss-notes" placeholder="Goals, duo partner, scrim block…"></textarea>
       </div>
     `,
     footerHtml: `
       <button class="btn btn-ghost" type="button" id="ss-cancel">Cancel</button>
-      <button class="btn btn-primary" type="button" id="ss-start">${icon('play', 14)}<span>Start Watching &amp; Archiving</span></button>
+      <button class="btn btn-primary" type="button" id="ss-start">${icon('play', 14)}<span>Start Session</span></button>
     `,
     onMount: (el, close) => {
       el.querySelector('#ss-cancel').addEventListener('click', close);
       el.querySelector('#ss-start').addEventListener('click', async () => {
         const name = el.querySelector('#ss-name').value.trim();
         const mode = el.querySelector('#ss-mode').value;
+        const game = el.querySelector('#ss-game').value;
         const tournamentId = el.querySelector('#ss-tourney').value || null;
         const notes = el.querySelector('#ss-notes').value.trim();
         try {
-          const s = await invoke('sessions:start', { name, mode, tournamentId, notes });
+          const s = await invoke('sessions:start', { name, mode, tournamentId, notes, game });
           appState.activeSession = s;
           close();
-          toast(`Session "${s.name}" started. Watching for new replays.`, 'ok');
+          toast(`Session "${s.name}" started.`, 'ok');
           await refreshShellStatus();
           if (typeof onStarted === 'function') onStarted(s);
-          else if (appState.route === 'dashboard' || appState.route === 'sessions') navigate(appState.route);
+          else if (appState.route === 'dashboard' || appState.route === 'sessions' || appState.route === 'tracker') navigate(appState.route);
         } catch (err) {
           toast(err.message, 'error');
         }
@@ -470,10 +489,10 @@ async function completeStopActiveSession() {
     const stopped = await invoke('sessions:stop');
     appState.activeSession = null;
     if (stopped) {
-      toast(`Stopped "${stopped.name}" (${stopped.matchCount} game(s) archived).`, 'ok');
+      toast(`Stopped "${stopped.name}" (${stopped.matchCount} match(es)).`, 'ok');
     }
     await refreshShellStatus();
-    if (appState.route === 'dashboard' || appState.route === 'sessions') navigate(appState.route);
+    if (appState.route === 'dashboard' || appState.route === 'sessions' || appState.route === 'tracker') navigate(appState.route);
   } catch (err) {
     toast(err.message, 'error');
   }
@@ -494,7 +513,7 @@ export async function stopActiveSessionWithFeedback() {
 
   openModal({
     title: 'Stop Active Session?',
-    bodyHtml: `<p style="color:var(--text-secondary)">NEXUS will stop watching for new replays. Archived copies stay in your library and original replays are untouched.</p>`,
+    bodyHtml: `<p style="color:var(--text-secondary)">NEXUS will stop recording for this session. Tracked matches and archived copies stay in your library, and original files are untouched.</p>`,
     footerHtml: `<button class="btn btn-ghost" id="stop-keep" type="button">Keep Running</button><button class="btn btn-danger" id="stop-confirm" type="button">${icon('stop', 14)}<span>Stop Session</span></button>`,
     onMount: (el, close) => {
       el.querySelector('#stop-keep').addEventListener('click', close);

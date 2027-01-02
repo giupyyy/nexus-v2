@@ -118,9 +118,9 @@ export const WIDGET_META = {
   recentMatches: { label: 'Recent Matches', desc: 'Latest tracked matches from every game', icon: 'matches' },
   telemetry: { label: 'System Monitor', desc: 'Compact CPU, RAM, network & GPU widget', icon: 'monitor' },
   trackingStatus: { label: 'Tracking Status', desc: 'Which games are armed, off or recording', icon: 'shield' },
-  recentSessions: { label: 'Fortnite Sessions', desc: 'Archived Fortnite replay sessions (optional)', icon: 'sessions' },
-  tournaments: { label: 'Tournament Snapshot', desc: 'Fortnite event points, elims and games (optional)', icon: 'trophy' },
-  insights: { label: 'Fortnite Match Insights', desc: 'Placement, eliminations and drop spots from archived Fortnite matches (optional)', icon: 'sparkles' },
+  recentSessions: { label: 'Sessions', desc: 'Recent sessions and their match counts (optional)', icon: 'sessions' },
+  tournaments: { label: 'Tournament Snapshot', desc: 'Sessions, matches, wins and points for your events (optional)', icon: 'trophy' },
+  insights: { label: 'Match Insights', desc: 'Placement, eliminations and spots from archived matches (optional)', icon: 'sparkles' },
   recentClips: { label: 'Recent Clips', desc: 'Latest indexed clips from your clip folders', icon: 'clips' }
 };
 

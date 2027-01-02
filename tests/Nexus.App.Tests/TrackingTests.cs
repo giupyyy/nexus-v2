@@ -234,6 +234,67 @@ public class TrackingTests
         Assert.Equal("Rocket League · Stadium (Win / 2 K / 1 A)", summary.BestMatchLabel);
     }
 
+    [Fact]
+    public void Settings_Default_To_Session_Mode_And_Keep_The_Track_All_Switch()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "nexus-settings-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var db = new DatabaseService(dir);
+            var settings = new SettingsService(db);
+            Assert.False(settings.Current.TrackAllGamesWhenEnabled);
+            Assert.Equal("Standard", settings.Current.DefaultGameMode);
+
+            var copy = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(settings.Current))!;
+            copy.TrackAllGamesWhenEnabled = true;
+            settings.Save(copy);
+
+            var reloaded = new SettingsService(db);
+            Assert.True(reloaded.Current.TrackAllGamesWhenEnabled);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void ReplayWatcher_StartSession_Stores_The_Chosen_Game_Or_General()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "nexus-watcher-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var watcher = (ReplayWatcherService?)null;
+        try
+        {
+            var db = new DatabaseService(dir);
+            var settings = new SettingsService(db);
+            var s = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(settings.Current))!;
+            s.ReplaySourceFolder = "";
+            s.ArchiveFolder = Path.Combine(dir, "Replays");
+            settings.Save(s);
+            var tournaments = new TournamentService(db);
+            watcher = new ReplayWatcherService(db, settings, tournaments);
+
+            var general = watcher.StartSession("Any game session", "Standard", null, "", null);
+            Assert.Equal(string.Empty, general.Game);
+            Assert.Contains("General", general.ArchivePath);
+
+            var valo = watcher.StartSession("Valo session", "Competitive", null, "", "valorant");
+            Assert.Equal("valorant", valo.Game);
+            Assert.Contains("Valorant", valo.ArchivePath);
+            Assert.Equal("completed", db.GetSessionById(general.Id)!.Status);
+
+            watcher.StopSession();
+            Assert.Equal("completed", db.GetSessionById(valo.Id)!.Status);
+        }
+        finally
+        {
+            try { watcher?.Dispose(); } catch { }
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
     private sealed class TestHost : IDisposable
     {
         private readonly string _dir;

@@ -10,7 +10,8 @@ const GAME_META = {
   lol: { name: 'League of Legends', short: 'LOL', icon: 'star' },
   dota2: { name: 'Dota 2', short: 'DOTA', icon: 'shield' },
   pubg: { name: 'PUBG: Battlegrounds', short: 'PUBG', icon: 'trendUp' },
-  rocketleague: { name: 'Rocket League', short: 'RL', icon: 'star' }
+  rocketleague: { name: 'Rocket League', short: 'RL', icon: 'star' },
+  general: { name: 'Any game', short: 'ANY', icon: 'sessions' }
 };
 
 const METRICS = [
@@ -140,12 +141,12 @@ export async function renderCompare(root, ctx) {
 
   const sessions = (overview?.sessions || []).filter((s) => s.trackedCount > 0);
   const matches = overview?.matches || [];
-  const sessionsOf = (g) => sessions.filter((s) => (s.game || 'fortnite') === g);
+  const sessionsOf = (g) => sessions.filter((s) => (s.game || 'general') === g);
   const matchesOf = (g) => matches.filter((m) => m.game === g);
   // Every comparison is for one game only. Each mode offers only games that can be compared.
   const gamesForMode = (m) => {
     if (m === 'sessions') {
-      return [...new Set(sessions.map((s) => s.game || 'fortnite'))].filter((g) => sessionsOf(g).length >= 2);
+      return [...new Set(sessions.map((s) => s.game || 'general'))].filter((g) => sessionsOf(g).length >= 2);
     }
     return [...new Set(matches.map((x) => x.game).filter(Boolean))].filter((g) => matchesOf(g).length >= 2);
   };

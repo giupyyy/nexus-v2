@@ -35,20 +35,23 @@ public sealed class SettingsService
     private AppSettings BuildDefaults()
     {
         var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var defaultDemos = Path.Combine(localAppData, "FortniteGame", "Saved", "Demos");
+        // Replays are optional. Use the Unreal replay folder only when it exists on this PC.
+        var candidateReplays = Path.Combine(localAppData, "FortniteGame", "Saved", "Demos");
+        var defaultReplayFolder = Directory.Exists(candidateReplays) ? candidateReplays : string.Empty;
         var defaultArchive = Path.Combine(_db.DataDirectory, "Replays");
 
         Directory.CreateDirectory(defaultArchive);
 
         return new AppSettings
         {
-            ReplaySourceFolder = defaultDemos,
+            ReplaySourceFolder = defaultReplayFolder,
             ArchiveFolder = defaultArchive,
             ClipFolders = new List<string>(),
             ClipsEnabled = true,
             ClipAutoMatchWindowMinutes = 15,
             ConfirmStopSession = true,
-            DefaultGameMode = "Ranked Solo"
+            DefaultGameMode = "Standard",
+            TrackAllGamesWhenEnabled = false
         };
     }
 

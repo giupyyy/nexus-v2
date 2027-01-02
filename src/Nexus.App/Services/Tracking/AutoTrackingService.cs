@@ -24,6 +24,7 @@ public sealed class AutoTrackingService : IDisposable
     private string? _activeGame;
     private DateTime _activeSinceUtc;
     private string? _activeSessionId;
+    private string? _waitingGame;
     private volatile TrackingOverview _overview = new();
     private int _detecting;
 
@@ -82,6 +83,26 @@ public sealed class AutoTrackingService : IDisposable
         }
         RefreshOverview();
         // Pick up a game that is already running right now.
+        _ = Task.Run(Detect);
+    }
+
+    /// <summary>Call when a manual session starts or stops, so tracking reacts at once.</summary>
+    public void OnSessionChanged()
+    {
+        _waitingGame = null;
+        RefreshOverview();
+        _ = Task.Run(Detect);
+    }
+
+    /// <summary>Call after settings are saved (for example when the record-all-games switch changes).</summary>
+    public void OnSettingsChanged()
+    {
+        _waitingGame = null;
+        foreach (var a in _adapters.Values)
+        {
+            try { a.OnConfigChanged(); } catch { }
+        }
+        RefreshOverview();
         _ = Task.Run(Detect);
     }
 
@@ -156,26 +177,49 @@ public sealed class AutoTrackingService : IDisposable
         if (Interlocked.Exchange(ref _detecting, 1) == 1) return;
         try
         {
+            bool autoAll = _settings.Current.TrackAllGamesWhenEnabled;
             var activeDef = _activeGame != null ? GameCatalog.Get(_activeGame) : null;
             if (activeDef != null)
             {
                 var rec = _store.GetConfig(activeDef.Id);
                 bool stillRunning = rec.Enabled && IsConfigured(activeDef, rec) && GameProcessDetector.IsRunning(activeDef);
-                if (!stillRunning) StopGame(activeDef);
+                // In session-required mode, recording stops when the open session ends.
+                bool hasSession = autoAll || _watcher.GetOpenSession() != null;
+                if (!stillRunning || !hasSession) StopGame(activeDef);
             }
 
             if (_activeGame == null)
             {
+                var open = _watcher.GetOpenSession();
+                bool canRecord = autoAll || open != null;
+                string? waiting = null;
+
                 foreach (var def in GameCatalog.All)
                 {
                     var rec = _store.GetConfig(def.Id);
                     if (!rec.Enabled || !IsConfigured(def, rec)) continue;
-                    if (GameProcessDetector.IsRunning(def))
+                    if (!GameProcessDetector.IsRunning(def)) continue;
+
+                    if (!canRecord)
                     {
-                        StartGame(def);
+                        // Session-required mode: an enabled game is running, but nothing is recorded yet.
+                        waiting = def.Id;
                         break;
                     }
+
+                    // An open session for a specific game records only that game.
+                    if (!autoAll && open != null && !string.IsNullOrEmpty(open.Game) &&
+                        !string.Equals(open.Game, def.Id, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    StartGame(def);
+                    waiting = null;
+                    break;
                 }
+
+                bool changed = !string.Equals(_waitingGame, waiting, StringComparison.OrdinalIgnoreCase);
+                _waitingGame = waiting;
+                if (changed) RefreshOverview();
             }
         }
         catch { }
@@ -187,18 +231,41 @@ public sealed class AutoTrackingService : IDisposable
 
     private void StartGame(GameDefinition def)
     {
+        bool autoAll = _settings.Current.TrackAllGamesWhenEnabled;
+        if (!autoAll && _watcher.GetOpenSession() == null)
+        {
+            // Session-required mode: wait for the user to start a session.
+            if (!string.Equals(_waitingGame, def.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                _waitingGame = def.Id;
+                RefreshOverview();
+            }
+            return;
+        }
+
         _activeGame = def.Id;
         _activeSinceUtc = DateTime.UtcNow;
         SessionRecord? session = null;
         try
         {
-            session = _watcher.EnsureAutoSession(def.Id, def.Name, def.Name, watchReplays: def.Id == GameCatalog.Fortnite);
-            _activeSessionId = session.Id;
+            session = _watcher.EnsureAutoSession(def.Id, def.Name, def.Name, watchReplays: def.Id == GameCatalog.Fortnite, createIfMissing: autoAll);
+            _activeSessionId = session?.Id;
         }
         catch
         {
             _activeSessionId = null;
         }
+
+        if (session == null)
+        {
+            // No open session is available: do not record anything.
+            _activeGame = null;
+            _activeSessionId = null;
+            _waitingGame = autoAll ? null : def.Id;
+            RefreshOverview();
+            return;
+        }
+        _waitingGame = null;
 
         lock (_activity)
         {
@@ -313,6 +380,13 @@ public sealed class AutoTrackingService : IDisposable
                 status.StatusText = recording ? "Recording" : "Game detected";
                 status.Detail = activity ?? adapter.Detail;
             }
+            else if (!_settings.Current.TrackAllGamesWhenEnabled && string.Equals(_waitingGame, def.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                status.State = "needs_session";
+                status.Running = true;
+                status.StatusText = "Start a session";
+                status.Detail = "Game is running. Start a session to record it, or turn on \"Track all games when Auto Tracking is enabled\" in Settings.";
+            }
             else if (!string.IsNullOrWhiteSpace(adapter.LastError))
             {
                 status.State = "error";
@@ -335,6 +409,8 @@ public sealed class AutoTrackingService : IDisposable
         }
 
         var activeDef = _activeGame != null ? GameCatalog.Get(_activeGame) : null;
+        var openSession = _watcher.GetOpenSession();
+        var waitingDef = !_settings.Current.TrackAllGamesWhenEnabled && _waitingGame != null ? GameCatalog.Get(_waitingGame) : null;
         return new TrackingOverview
         {
             Games = games,
@@ -347,7 +423,13 @@ public sealed class AutoTrackingService : IDisposable
             Watching = _detectTimer != null,
             CloseToTray = _settings.Current.CloseToTray,
             StartWithWindows = _settings.Current.StartWithWindows || StartupService.IsEnabled(),
-            NotifyOnMatchSaved = _settings.Current.NotifyOnMatchSaved
+            NotifyOnMatchSaved = _settings.Current.NotifyOnMatchSaved,
+            TrackAllGamesWhenEnabled = _settings.Current.TrackAllGamesWhenEnabled,
+            WaitingGame = waitingDef?.Id,
+            WaitingGameName = waitingDef?.Name,
+            OpenSessionId = openSession?.Id,
+            OpenSessionName = openSession?.Name,
+            OpenSessionGame = openSession?.Game
         };
     }
 

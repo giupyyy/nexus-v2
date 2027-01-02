@@ -292,6 +292,60 @@ public class DataSafetyTests : IDisposable
     }
 
     [Fact]
+    public void Tournament_Aggregates_All_Games_From_Linked_Sessions()
+    {
+        var db = new DatabaseService(_dir);
+        var tournaments = new TournamentService(db);
+        var store = new TrackingRepository(db);
+        var t = tournaments.Save(new TournamentRecord
+        {
+            Name = "Multi Game Cup",
+            Format = "LAN",
+            Region = "",
+            EventDate = "2026-01-02",
+            Status = "active",
+            Scoring = new TournamentScoringConfig { PointsPerElimination = 1, MaxGames = 10 }
+        });
+        db.InsertSession(new SessionRecord
+        {
+            Id = "s-val", Name = "Valo night", Mode = "Competitive", TournamentId = t.Id,
+            StartedAtUtc = DateTime.UtcNow.ToString("O"), Status = "completed",
+            ArchivePath = "", Notes = "", Game = "valorant", Source = "manual"
+        });
+        db.InsertSession(new SessionRecord
+        {
+            Id = "s-cs", Name = "CS night", Mode = "Premier", TournamentId = t.Id,
+            StartedAtUtc = DateTime.UtcNow.ToString("O"), Status = "completed",
+            ArchivePath = "", Notes = "", Game = "cs2", Source = "manual"
+        });
+        db.InsertSession(NewSession("s-other"));
+        var nowIso = DateTime.UtcNow.ToString("O");
+        store.InsertTrackedMatch(new TrackedMatch { Id = "tm-v1", Game = "valorant", ExternalId = "v1", SessionId = "s-val", Kills = 20, Deaths = 10, Win = true, StartedAtUtc = nowIso });
+        store.InsertTrackedMatch(new TrackedMatch { Id = "tm-v2", Game = "valorant", ExternalId = "v2", SessionId = "s-val", Kills = 10, Deaths = 9, Win = false, StartedAtUtc = nowIso });
+        store.InsertTrackedMatch(new TrackedMatch { Id = "tm-c1", Game = "cs2", ExternalId = "c1", SessionId = "s-cs", Kills = 25, Deaths = 14, Win = true, StartedAtUtc = nowIso });
+
+        var stats = tournaments.GetWithStats(t.Id)!;
+        Assert.Equal(2, stats.SessionCount);
+        Assert.Equal(3, stats.MatchCount);
+        Assert.Equal(55, stats.TotalElims);
+        Assert.Equal(2, stats.Wins);
+
+        // Archived replays count for a linked session even when they were archived before the link.
+        var archived = NewMatch("m-arch", "s-val", "Game 1");
+        archived.TournamentId = null;
+        archived.Eliminations = 8;
+        archived.Placement = 1;
+        db.InsertMatch(archived);
+
+        var linked = tournaments.GetWithStats(t.Id)!;
+        Assert.Equal(2, linked.SessionCount);
+        Assert.Equal(4, linked.MatchCount);
+        Assert.Equal(63, linked.TotalElims);
+        Assert.Equal(3, linked.Wins);
+        Assert.Equal(8.0, linked.TotalPoints);
+    }
+
+    [Fact]
     public void Diagnostics_And_Repair_Report_Healthy_Database()
     {
         var db = new DatabaseService(_dir);

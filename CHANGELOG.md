@@ -2,6 +2,23 @@
 
 Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 
+## [0.10.0] - 2027-01-02
+
+### Added
+
+- **Sessions first by default.** New setting **Track all games when Auto Tracking is enabled** (off by default). When it is off, NEXUS records nothing until you start a session; enabled games are recorded only while that session is open. Turn it on to keep the old behaviour where enabled games start and end sessions by themselves.
+- **Start Session game picker.** Choose a game or **Any game**. General sessions collect matches from whichever enabled game you play and sit in their own **Any game** folder.
+- **Tournaments are now session folders.** Add or remove existing sessions, start a new session straight from a tournament, and see one set of totals for every linked session: sessions, matches, wins, eliminations and optional points. Scoring rules are optional and use generic presets.
+- **Your Games categories.** The dashboard shows only the games you actually played, each with the same width (one game = 100%, two = 50/50, three = 33% each) and a colour share bar. With no games played yet, all supported games show as equal tiles.
+
+### Changed
+
+- NEXUS no longer presents itself as a Fortnite app. Dashboard, sessions, settings, start-session, import, data and info screens use multi-game wording and generic default session modes. Fortnite replays stay available as one game source in the replay archive.
+- The default replay folder is only filled in when an Unreal replay folder exists on the PC; the replay archive is optional.
+- Dashboard widgets renamed: **Match Insights**, **Sessions**, and **Tournament Snapshot** now shows sessions, matches, wins and points.
+- Pending matches saved after a game closes now attach to manual sessions as well as automatic sessions.
+- The player-facing session and stop dialogs are no longer tied to replay watching.
+
 ## [0.9.0] - 2027-01-02
 
 ### Fixed

@@ -97,7 +97,7 @@ public sealed class TrackingRuntime
     }
 
     // Matches saved after the game closed (post-game API polling, deferred replay parsing) still belong
-    // to the auto session that was open when the match started.
+    // to the session that was open when the match started (manual or automatic).
     private string? FindSessionForMatch(TrackedMatch match)
     {
         if (!DateTime.TryParse(match.StartedAtUtc, CultureInfo.InvariantCulture,
@@ -107,7 +107,6 @@ public sealed class TrackingRuntime
         {
             foreach (var s in Db.GetSessions())
             {
-                if (!string.Equals(s.Source, "auto", StringComparison.OrdinalIgnoreCase)) continue;
                 if (!string.IsNullOrWhiteSpace(s.Game) && !string.Equals(s.Game, match.Game, StringComparison.OrdinalIgnoreCase)) continue;
                 if (!DateTime.TryParse(s.StartedAtUtc, CultureInfo.InvariantCulture,
                         DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var start)) continue;

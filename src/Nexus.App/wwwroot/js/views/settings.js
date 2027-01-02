@@ -91,6 +91,7 @@ export async function renderSettings(root, ctx) {
     s.startWithWindows = root.querySelector('#set-startup')?.checked ?? false;
     s.notifyOnMatchSaved = root.querySelector('#set-notify')?.checked ?? true;
     s.confirmStopSession = root.querySelector('#set-confirm')?.checked ?? true;
+    s.trackAllGamesWhenEnabled = root.querySelector('#set-track-all')?.checked ?? false;
   };
 
   const persist = async (showToast = true) => {
@@ -136,7 +137,11 @@ export async function renderSettings(root, ctx) {
       <span class="switch"><input type="checkbox" id="${id}" ${checked ? 'checked' : ''} /><span class="switch-track"></span></span>
     </label>`;
 
+  const MODE_OPTIONS = ['Standard', 'Ranked', 'Competitive', 'Casual', 'Scrims', 'Tournament', 'Training', 'Custom'];
+
   const render = () => {
+    const currentMode = s.defaultGameMode || 'Standard';
+    const modeOptions = MODE_OPTIONS.includes(currentMode) ? MODE_OPTIONS : [currentMode, ...MODE_OPTIONS];
     root.innerHTML = `
       <div class="stack-12 settings-page">
         <div class="set-topbar">
@@ -174,6 +179,7 @@ export async function renderSettings(root, ctx) {
                 <div class="set-card-title">${icon('settings', 15)}<span>General</span></div>
               </div>
               <div class="set-rows">
+                ${toggleRow({ id: 'set-track-all', title: 'Track all games when Auto Tracking is enabled', desc: 'On: enabled games are detected and recorded without a session. Off: start a session first — NEXUS records only while it is open.', checked: Boolean(s.trackAllGamesWhenEnabled) })}
                 ${toggleRow({ id: 'set-confirm', title: 'Confirm before stopping a session', checked: s.confirmStopSession !== false })}
                 ${toggleRow({ id: 'set-notify', title: 'Notify when a match is saved', checked: s.notifyOnMatchSaved !== false })}
                 ${toggleRow({ id: 'set-tray', title: 'Minimize button sends NEXUS to the tray', checked: s.minimizeToTray })}
@@ -185,11 +191,11 @@ export async function renderSettings(root, ctx) {
 
             <section class="card set-card">
               <div class="set-card-head">
-                <div class="set-card-title">${icon('sessions', 15)}<span>Fortnite Replay Archive</span></div>
-                <span class="badge ${cfg.demosFolderExists ? 'badge-ok' : 'badge-warn'}">${cfg.demosFolderExists ? 'Demos folder found' : 'Demos folder missing'}</span>
+                <div class="set-card-title">${icon('sessions', 15)}<span>Replay Archive</span></div>
+                <span class="badge ${cfg.demosFolderExists ? 'badge-ok' : 'badge-warn'}">${cfg.demosFolderExists ? 'Replay folder found' : 'Replay folder missing'}</span>
               </div>
               <div class="set-field-row">
-                <label class="set-field-label" for="set-demos">Demos folder (read-only)</label>
+                <label class="set-field-label" for="set-demos">Replay folder (read-only, optional)</label>
                 <div class="input-group">
                   <input class="input mono" id="set-demos" value="${esc(s.replaySourceFolder)}" spellcheck="false" />
                   <button class="btn btn-sm" id="pick-demos" type="button">Browse</button>
@@ -206,12 +212,11 @@ export async function renderSettings(root, ctx) {
                 <div class="field">
                   <label class="field-label" for="set-mode">Default session mode</label>
                   <select class="select" id="set-mode">
-                    ${['Ranked Solo', 'Ranked Duo', 'Tournament Solo', 'Tournament Duo', 'Tournament Trio', 'Reload', 'Scrims', 'Creative / 1v1']
-                      .map((m) => `<option ${s.defaultGameMode === m ? 'selected' : ''}>${m}</option>`).join('')}
+                    ${modeOptions.map((m) => `<option ${currentMode === m ? 'selected' : ''}>${m}</option>`).join('')}
                   </select>
                 </div>
               </div>
-              <div class="set-note">${icon('shield', 13)}<span>Original replays stay untouched. NEXUS only reads them and copies finished replays to the archive folder.</span></div>
+              <div class="set-note">${icon('shield', 13)}<span>Watches .replay files (Unreal Engine games, for example Fortnite) while a session is open and copies finished replays to the archive folder. Originals stay untouched.</span></div>
             </section>
 
             <section class="card set-card">
@@ -275,7 +280,7 @@ export async function renderSettings(root, ctx) {
               </div>
               <div class="set-update-row">
                 <div>
-                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.9.0')}</div>
+                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.10.0')}</div>
                   <div class="set-hint">NEXUS checks for updates on every start. Updates install by themselves and restart NEXUS.</div>
                 </div>
                 <button class="btn btn-sm" id="btn-check-updates" type="button">${icon('refresh', 14)}<span>Check for Updates</span></button>
@@ -287,7 +292,7 @@ export async function renderSettings(root, ctx) {
       </div>
     `;
 
-    root.querySelectorAll('#set-demos, #set-archive, #set-mode, #set-window, #set-confirm, #set-tray, #set-close-prompt, #set-close-tray, #set-startup, #set-notify').forEach((el) => {
+    root.querySelectorAll('#set-demos, #set-archive, #set-mode, #set-window, #set-track-all, #set-confirm, #set-tray, #set-close-prompt, #set-close-tray, #set-startup, #set-notify').forEach((el) => {
       el.addEventListener('input', markDirty);
       el.addEventListener('change', markDirty);
     });
@@ -330,7 +335,7 @@ export async function renderSettings(root, ctx) {
     });
 
     root.querySelector('#pick-demos').addEventListener('click', async () => {
-      const p = await invoke('dialog:pickFolder', { title: 'Select Fortnite Demos folder' });
+      const p = await invoke('dialog:pickFolder', { title: 'Select replay folder' });
       if (p) { root.querySelector('#set-demos').value = p; markDirty(); }
     });
     root.querySelector('#pick-archive').addEventListener('click', async () => {

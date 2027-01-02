@@ -36,7 +36,7 @@ function matchKd(m) {
 }
 
 function badgeClass(state) {
-  return state === 'ready' ? 'badge-ok' : state === 'running' ? 'badge-volt' : state === 'needs_setup' ? 'badge-warn' : state === 'error' ? 'badge-danger' : '';
+  return state === 'ready' ? 'badge-ok' : state === 'running' ? 'badge-volt' : state === 'needs_setup' || state === 'needs_session' ? 'badge-warn' : state === 'error' ? 'badge-danger' : '';
 }
 
 function resultLabel(m) {
@@ -82,22 +82,40 @@ export async function renderTracker(root, ctx, options = {}) {
     const active = overview?.activeGame;
     const ready = (overview?.games || []).filter((g) => g.enabled && g.configured).length;
     const pending = overview?.pendingCount || 0;
+    const autoAll = overview?.trackAllGamesWhenEnabled === true;
+    const waiting = overview?.waitingGame;
+    const waitingName = overview?.waitingGameName || (waiting ? gameName(waiting) : '');
+    const openSession = overview?.openSessionName || '';
 
     const heroBadge = active
       ? `<span class="badge badge-volt"><span class="status-dot live" style="width:6px;height:6px"></span> RECORDING</span>`
-      : overview?.watching
-        ? `<span class="badge badge-ok">WATCHING FOR GAMES</span>`
-        : `<span class="badge">STARTING…</span>`;
+      : waiting
+        ? `<span class="badge badge-warn">SESSION NEEDED</span>`
+        : openSession
+          ? `<span class="badge badge-volt"><span class="status-dot live" style="width:6px;height:6px"></span> SESSION ACTIVE</span>`
+          : overview?.watching
+            ? (autoAll ? `<span class="badge badge-ok">WATCHING FOR GAMES</span>` : `<span class="badge badge-cyan">SESSION MODE</span>`)
+            : `<span class="badge">STARTING…</span>`;
 
     const heroTitle = active
       ? `Tracking ${esc(overview.activeGameName || gameName(active))}`
-      : ready > 0
-        ? `${ready} game${ready === 1 ? '' : 's'} armed — start a game`
-        : 'Set up a game to start automatic tracking';
+      : waiting
+        ? `${esc(waitingName)} is running — start a session to record`
+        : openSession
+          ? `Session open — ${esc(openSession)}`
+          : ready > 0
+            ? (autoAll ? `${ready} game${ready === 1 ? '' : 's'} armed — start a game` : `${ready} game${ready === 1 ? '' : 's'} ready — start a session, then play`)
+            : autoAll ? 'Set up a game to start automatic tracking' : 'Start a session to record your games';
 
     const heroSub = active
       ? `Session: ${esc(overview.activeSessionName || '—')} · started ${esc(fmtDateTime(overview.activeSinceUtc))}`
-      : 'Sessions start and end by themselves. No manual steps, no screenshots.';
+      : waiting
+        ? 'Game is running but not recorded. Start a session first, or turn on "Track all games when Auto Tracking is enabled" in Settings.'
+        : openSession
+          ? 'Enabled games are recorded into this session while it stays open. Stop the session to finish it.'
+          : autoAll
+            ? 'Sessions start and end by themselves. No manual steps, no screenshots.'
+            : 'Recording starts only during a session. Enable a game above, start a session and play — or turn on "Track all games when Auto Tracking is enabled" in Settings.';
 
     return `
       <section class="card tracker-hero">
@@ -114,7 +132,7 @@ export async function renderTracker(root, ctx, options = {}) {
           </div>
           <div class="tracker-hero-right">
             <div class="tracker-session-chip">
-              <div class="tracker-chip-label">${icon('shield', 12)}<span>Automatic</span></div>
+              <div class="tracker-chip-label">${icon('shield', 12)}<span>Local &amp; private</span></div>
               <div class="tracker-chip-text">No game memory, no screen capture, no input automation.</div>
             </div>
           </div>
@@ -203,8 +221,8 @@ export async function renderTracker(root, ctx, options = {}) {
             ${icon('target', 20)}
             <div class="tracker-empty-title">No tracked matches yet</div>
             <div class="tracker-empty-desc">${activeTab === 'all'
-              ? 'Enable a game above and play. Each finished match is saved here automatically.'
-              : `${esc(gameName(activeTab))} has no saved matches yet. Enable it above and play a match.`}</div>
+              ? 'Enable a game, start a session, then play. Each finished match is saved here automatically.'
+              : `${esc(gameName(activeTab))} has no saved matches yet. Enable it above, start a session and play a match.`}</div>
           </div>
           ${pendingHtml()}
         </div>
@@ -415,7 +433,7 @@ export async function renderTracker(root, ctx, options = {}) {
     const steps = {
       fortnite: [
         'Start Fortnite normally. Nothing else is needed.',
-        'NEXUS watches your Fortnite Demos folder read-only and copies each new finished replay into the active session.',
+        'NEXUS watches your replay folder read-only and copies each new finished .replay into the active session while a session is open.',
         'Every copy is parsed in a separate worker process with a timeout and an EventsOnly fallback.',
         'Stats saved per match: eliminations, deaths, assists, damage, placement, win, accuracy and lobby size.'
       ],

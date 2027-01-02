@@ -40,7 +40,7 @@ export async function renderInfo(root) {
         </section>
         <section class="card info-about">
           <div class="info-about-title">About NEXUS</div>
-          <p class="info-about-text">NEXUS is a local desktop companion for your games. It detects games, records finished matches, archives Fortnite replays and compares your performance.</p>
+          <p class="info-about-text">NEXUS is a local desktop companion for your games. It tracks Valorant, Counter-Strike 2, League of Legends, Dota 2, PUBG, Rocket League and Fortnite (replays) in one place, groups sessions into tournaments and compares your performance.</p>
           <ul class="info-points">
             ${POINTS.map(([ic, title, text]) => `
               <li>

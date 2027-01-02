@@ -186,7 +186,7 @@ public sealed class NexusBridge : IDisposable
                 "sessions:list" => GetSessionsWithPoints(),
                 "sessions:get" => GetSessionDetail(GetString(p, "id")),
                 "sessions:start" => StartSession(p),
-                "sessions:stop" => _watcher.StopSession(),
+                "sessions:stop" => StopSession(),
                 "sessions:update" => UpdateSession(p),
                 "sessions:delete" => DeleteSession(GetString(p, "id")),
                 "sessions:scanCandidates" => _watcher.ScanExistingReplays(GetInt(p, "limit") ?? 60),
@@ -967,11 +967,21 @@ public sealed class NexusBridge : IDisposable
 
     private SessionRecord StartSession(JsonObject? p)
     {
-        return _watcher.StartSession(
+        var session = _watcher.StartSession(
             GetString(p, "name"),
             GetString(p, "mode"),
             GetStringOrNull(p, "tournamentId"),
-            GetString(p, "notes"));
+            GetString(p, "notes"),
+            GetStringOrNull(p, "game"));
+        _tracking.OnSessionChanged();
+        return session;
+    }
+
+    private SessionRecord? StopSession()
+    {
+        var stopped = _watcher.StopSession();
+        _tracking.OnSessionChanged();
+        return stopped;
     }
 
     private SessionRecord? UpdateSession(JsonObject? p)
@@ -990,6 +1000,7 @@ public sealed class NexusBridge : IDisposable
         _db.UpdateSession(existing);
         var updated = _db.GetSessionById(id);
         if (updated != null) _watcher.SyncActiveSession(updated);
+        _tracking.RefreshOverview();
         return updated;
     }
 
@@ -997,6 +1008,7 @@ public sealed class NexusBridge : IDisposable
     {
         if (_db.GetActiveSession()?.Id == id) _watcher.StopSession();
         var undoId = _db.DeleteSession(id);
+        _tracking.OnSessionChanged();
         return new { ok = true, undoId };
     }
 
@@ -1177,7 +1189,7 @@ public sealed class NexusBridge : IDisposable
         var saved = _settings.Save(updated);
         _watcher.Reconfigure();
         StartupService.Apply(saved.StartWithWindows);
-        _tracking.RefreshOverview();
+        _tracking.OnSettingsChanged();
         if (_settings.HasValidClipFolders())
         {
             _ = Task.Run(() => _clips.ScanAndRefresh());

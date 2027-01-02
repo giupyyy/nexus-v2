@@ -129,7 +129,7 @@ export async function renderMatches(root, ctx, options = {}) {
                   iconName: 'matches',
                   title: matches.length === 0 ? 'Your match library is empty' : 'No matches match your filters',
                   desc: matches.length === 0
-                    ? 'Start a session or import existing Fortnite replays to populate your library.'
+                    ? 'Start a session or import existing .replay files to populate your library. Tracked matches from every game live in Auto Tracking.'
                     : 'Clear search or tournament filters to view all archived matches.',
                   actionHtml: matches.length === 0
                     ? `<button class="btn btn-primary btn-sm" id="m-empty-import" type="button">${icon('download', 14)}<span>Scan &amp; Import Replays</span></button>`
@@ -271,7 +271,7 @@ export async function renderMatches(root, ctx, options = {}) {
         if (!m) return;
         openModal({
           title: `Delete ${m.label}?`,
-          bodyHtml: `<p style="color:var(--text-secondary)">Removes this match entry and its linked tracked match from NEXUS. Your original Fortnite replay file is never deleted.</p>`,
+          bodyHtml: `<p style="color:var(--text-secondary)">Removes this match entry and its linked tracked match from NEXUS. Your original replay file is never deleted.</p>`,
           footerHtml: `<button class="btn btn-ghost" id="md-no">Cancel</button><button class="btn btn-danger" id="md-yes">Delete Entry</button>`,
           onMount: (el, close) => {
             el.querySelector('#md-no').addEventListener('click', close);
@@ -353,7 +353,7 @@ export function openEditMatchModal(match, tournaments, onSaved) {
       ${match.isEncrypted ? `
         <div class="notice-bar warn">
           ${icon('lock', 16)}
-          <span>This replay's internal match events are encrypted by Fortnite. Metadata (duration, date, size) was read automatically; enter your stats below.</span>
+          <span>This replay's internal match events are encrypted by the game. Metadata (duration, date, size) was read automatically; enter your stats below.</span>
         </div>
       ` : ''}
       <div class="form-grid-3">

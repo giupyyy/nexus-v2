@@ -6,7 +6,7 @@
 [![License](https://img.shields.io/github/license/giupyyy/nexus-v2)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/2AgcfFnRRq)
 
-NEXUS is a Windows desktop app that tracks your games automatically, archives Fortnite replays and compares your performance. It runs in the background, shows your stats in one clean dashboard, and keeps your data on your own PC.
+NEXUS is a Windows desktop multi-game tracker. It records finished matches across Valorant, Counter-Strike 2, League of Legends, Dota 2, PUBG, Rocket League and Fortnite, groups sessions into tournaments and compares your performance. It runs in the background, shows your stats in one clean dashboard, and keeps your data on your own PC.
 
 It is built with **.NET 10**, **WPF + Microsoft Edge WebView2**, **SQLite** and plain JavaScript. You do not need Node.js, Python or any other developer tool to run it.
 
@@ -34,7 +34,7 @@ Released builds are self-contained, so you do not need to install .NET. They are
 
 | Game | Data source | Setup |
 | --- | --- | --- |
-| Fortnite | Local replay archive. Watches your Demos folder and copies each finished replay into the active session. | Enable Fortnite in Auto Tracking. Check the Demos folder in Settings. |
+| Fortnite | Local replay archive. Watches your replay folder (optional) and copies each finished .replay into the active session. | Enable Fortnite in Auto Tracking. Check the replay folder in Settings. |
 | Valorant | HenrikDev API (unofficial community API). | Enter your own API key, Riot ID, region and platform. |
 | Counter-Strike 2 | Official Game State Integration (local). | NEXUS writes the config file into the game `cfg` folder after you confirm. |
 | League of Legends | Official Live Client Data API (local, port 2999). | None. |
@@ -48,11 +48,11 @@ Games without a safe automatic data source (Apex Legends, Overwatch 2, Marvel Ri
 
 ## Features
 
-- **Auto Tracking**: Turn on a game once. NEXUS detects it, starts a session, records each finished match and ends the session by itself. Each game has its own setup wizard, status and enable switch.
-- **Dashboard**: Overview hero with greeting, live session status and quick actions, per-game tiles (win rate, K/D, average kills, deaths, assists, damage or placement), recent matches, tracking status and system sparklines. Optional widgets add Fortnite Sessions, Tournament Snapshot, Fortnite Match Insights and Recent Clips. The layout studio lets you drag widgets, resize them (half or full width), hide them, add them back or reset the layout.
+- **Auto Tracking**: Turn on a game once. By default you start a session first and NEXUS records enabled games only while it is open. With **Track all games when Auto Tracking is enabled** in Settings, NEXUS detects a running game, starts a session, records each finished match and ends the session by itself. Each game has its own setup wizard, status and enable switch.
+- **Dashboard**: Overview hero with greeting, live session status and quick actions, Your Games categories (only the games you played, each with equal width and a colour share bar), recent matches, tracking status and system sparklines. Optional widgets add Sessions, Tournament Snapshot, Match Insights and Recent Clips. The layout studio lets you drag widgets, resize them (half or full width), hide them, add them back or reset the layout.
 - **Sessions**: Sessions are grouped into collapsible game folders. Each session shows archived replays and tracked matches in separate tables, with combined Games, Elims, Deaths, Assists, K/D and Wins. New archive folders go under `ArchiveFolder\<Game>\`. You can scan and import existing replays read-only and share a whole session as a PNG image. Deleting a session also removes its archived replays and tracked matches from NEXUS, and Undo brings them all back.
 - **Compare**: Compare one game at a time: two sessions or two matches. Both sides use the same layout and only offer choices for the selected game. You get K/D, K/D/A, kills, deaths, assists, damage, score, win rate and placement, game-specific extra stats, totals, match lists and a map/agent breakdown. Share Image exports the comparison as PNG.
-- **Tournaments**: Build events from presets (Solo Cash Cup, Duo Cup, FNCS Finals, Custom Blank) or custom elimination and placement scoring. NEXUS totals points, averages, placement and wins from linked matches.
+- **Tournaments**: Store sessions as tournaments. Add existing sessions, detach them, or start a session linked to the tournament. Totals cover every linked session across all games (sessions, matches, wins, eliminations). Scoring rules are optional and start from generic presets.
 - **Matches & Stats**: Search, filter and sort the match archive, export CSV, edit stats (placement, eliminations, deaths, assists, duration, damage dealt/taken, drop spot, tags, notes) and view analytics charts. Deleting a match also removes its linked tracked match, and Undo brings both back.
 - **Clips**: Index `.mp4`, `.m4v`, `.mkv`, `.mov` and `.webm` files read-only from folders you choose. NEXUS shows thumbnails, plays clips in-app, suggests match links by timestamp, supports favorites, tags and notes, and never changes your clip files.
 - **System Monitor**: Live CPU, GPU (3D), memory, network and disk charts, hardware overview, fixed drive usage and NEXUS memory (app + WebView2). CPU and GPU temperatures show `N/A` because Windows does not expose them to normal desktop apps.
@@ -66,7 +66,7 @@ Games without a safe automatic data source (Apex Legends, Overwatch 2, Marvel Ri
 
 - **Everything stays local.** By default, NEXUS stores its data in `%LOCALAPPDATA%\NEXUS\`:
   - `nexus.db` — SQLite database for sessions, matches, tracked matches, tournaments, clips index, settings and profile.
-  - `Replays\<Game>\<session>\` — read-only copies of archived Fortnite replays.
+  - `Replays\<Game>\<session>\` — read-only copies of archived .replay files (Fortnite and general replay sessions).
   - `backups\` and `logs\` — database backups and crash logs.
   - Set the `NEXUS_DATA_DIR` environment variable to use a different data folder (the UI smoke test uses this to run isolated).
 - **Your files stay untouched.** Original replays are opened read-only and only copied. Clips, background images and profile pictures are opened read-only. NEXUS never edits, moves or deletes your original replay or clip files.
