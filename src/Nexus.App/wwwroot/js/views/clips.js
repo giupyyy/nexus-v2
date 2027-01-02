@@ -1,6 +1,6 @@
 import { invoke } from '../bridge.js';
 import { icon } from '../icons.js';
-import { esc, fmtBytes, fmtDateTime, emptyState, openModal, toast } from '../ui.js';
+import { esc, fmtBytes, fmtDateTime, fmtDuration, emptyState, openModal, toast } from '../ui.js';
 import { hydrateClipThumbs } from '../clip-thumbs.js';
 import { openTopPlaysModal } from '../top-plays.js';
 import { openObsSettingsModal } from '../obs-settings.js';
@@ -21,6 +21,8 @@ export async function renderClips(root, ctx, options = {}) {
     const searchWasFocused = document.activeElement?.id === 'cl-search';
     const caret = searchWasFocused ? { start: document.activeElement.selectionStart, end: document.activeElement.selectionEnd } : null;
     const groups = Array.from(new Set(clips.map((c) => c.folderGroup))).sort();
+    const clipWhen = (c) => c.recordedAtUtc || c.modifiedAtUtc || c.createdAtUtc || '';
+    const clipLength = (c) => Number(c.durationSeconds) > 0 ? fmtDuration(c.durationSeconds) : '';
     const isLinked = (c) => Boolean(c.matchId || c.trackedMatchId || c.sessionId);
     const linkText = (c) => c.matchLabel || c.trackedMatchLabel || (c.sessionName ? `Session · ${c.sessionName}` : '');
     const isSuggested = (c) => !isLinked(c) && Boolean(c.suggestedMatchId || c.suggestedTrackedMatchId || c.suggestedSessionId);
@@ -67,13 +69,13 @@ export async function renderClips(root, ctx, options = {}) {
           ? emptyState({
               iconName: 'clips',
               title: clips.length === 0 ? 'No video clips indexed yet' : 'No clips match your filters',
-              desc: 'Choose a clips folder in Settings, then rescan to index .mp4/.mkv/.mov files from your folders.',
+              desc: 'Choose a clips folder in Settings, then rescan to index .mp4/.mkv/.mov files. Clips link to replays when their times overlap.',
               actionHtml: `<button class="btn btn-primary btn-sm" id="cl-empty-scan" type="button">${icon('refresh', 14)}<span>Rescan Folders</span></button><button class="btn btn-sm" id="cl-empty-settings" type="button">${icon('settings', 14)}<span>Clips Settings</span></button>`
             })
           : `<div class="clips-grid">
               ${filtered.map((c) => `
                 <article class="clip-card">
-                  <div class="clip-thumb cl-play" data-id="${esc(c.id)}" data-clip-id="${esc(c.id)}">
+                  <div class="clip-thumb cl-play" data-id="${esc(c.id)}" data-clip-id="${esc(c.id)}" title="${esc(clipWhen(c) ? `Recorded: ${fmtDateTime(clipWhen(c))}${clipLength(c) ? ` · Length ${clipLength(c)}` : ''}` : '')}">
                     <div class="clip-thumb-top">
                       <span class="badge">${esc(c.folderGroup)}</span>
                       ${c.isFavorite ? `<span class="badge badge-volt">${icon('star', 10)}</span>` : ''}
@@ -83,7 +85,7 @@ export async function renderClips(root, ctx, options = {}) {
                   </div>
                   <div class="clip-body">
                     <div class="clip-name" title="${esc(c.fileName)}">${esc(c.fileName)}</div>
-                    <div style="font-size:11px;color:var(--text-muted)">${fmtDateTime(c.modifiedAtUtc)}</div>
+                    <div style="font-size:11px;color:var(--text-muted)">${fmtDateTime(clipWhen(c))}${clipLength(c) ? ` · ${esc(clipLength(c))}` : ''}</div>
                     <div class="row-between" style="margin-top:2px">
                       ${linkText(c)
                         ? `<span class="badge badge-cyan">${icon('link', 10)} ${esc(linkText(c))}</span>`
@@ -240,7 +242,7 @@ export function openClipPlayerModal(clip, matches, onUpdated) {
     bodyHtml: `
       <video class="video-player" controls preload="metadata" src="${esc(clip.mediaUrl)}"></video>
       <div class="row-between" style="flex-wrap:wrap;gap:8px;font-size:12px;color:var(--text-muted)">
-        <span class="mono">${esc(clip.folderGroup)} · ${fmtBytes(clip.fileSizeBytes)} · ${fmtDateTime(clip.modifiedAtUtc)}</span>
+        <span class="mono">${esc(clip.folderGroup)} · ${fmtBytes(clip.fileSizeBytes)} · ${fmtDateTime(clip.recordedAtUtc || clip.modifiedAtUtc || clip.createdAtUtc || '')}${Number(clip.durationSeconds) > 0 ? ` · ${fmtDuration(clip.durationSeconds)}` : ''}</span>
         <div class="row-wrap">
           <button class="btn btn-xs" id="cp-copy" type="button">${icon('copy', 12)}<span>Copy Clip Path</span></button>
         </div>
@@ -249,9 +251,9 @@ export function openClipPlayerModal(clip, matches, onUpdated) {
         <div class="field">
           <label class="field-label">Linked match</label>
           ${clip.trackedMatchId && !clip.matchId
-            ? `<div class="set-hint" style="margin-bottom:4px">Auto-linked to tracked match${clip.trackedMatchLabel ? `: ${esc(clip.trackedMatchLabel)}` : ''}. Pick an archived match to change it.</div>`
+            ? `<div class="set-hint" style="margin-bottom:4px">Linked to tracked match by match time${clip.trackedMatchLabel ? `: ${esc(clip.trackedMatchLabel)}` : ''}. Pick an archived match to change it.</div>`
             : clip.sessionId && !clip.matchId && !clip.trackedMatchId
-              ? `<div class="set-hint" style="margin-bottom:4px">Linked by session time${clip.sessionName ? `: ${esc(clip.sessionName)}` : ''}. Pick an archived match to change it.</div>`
+              ? `<div class="set-hint" style="margin-bottom:4px">Linked inside the session time${clip.sessionName ? `: ${esc(clip.sessionName)}` : ''}. Pick an archived match to change it.</div>`
               : ''}
           <select class="select" id="cp-match">
             <option value="">${(clip.trackedMatchId || (clip.sessionId && !clip.matchId)) ? 'Keep current automatic link' : 'Unlinked'}</option>

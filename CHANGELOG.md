@@ -2,6 +2,17 @@
 
 Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 
+## [0.18.0] - 2027-01-02
+
+### Changed
+
+- **Clips link by real replay time, not by an estimate.** NEXUS now reads each replay's real start time and length from its header and refreshes the stored match timing when it differs. A clip links to a replay only when the clip's time range overlaps that replay's time range. NEXUS also reads the clip's recorded time and length from MP4, MOV, M4V, MKV and WebM files when the video provides them; otherwise the file time is used as a single point. The old ±15-minute window and guessed 25-minute replay length are removed, so a clip close to a replay but outside it is no longer linked.
+- **Settings and clip views.** The minute window setting is removed and Settings explains exact replay timing. Clips now show their recorded time and real length when available. Old saved window values are ignored.
+
+### Fixed
+
+- **Replay header timestamp parsing.** Replay start time is now read correctly from both raw UTC ticks and DateTime binary values.
+
 ## [0.17.0] - 2027-01-02
 
 ### Added

@@ -15,7 +15,7 @@ try {
     $csproj = Join-Path $root "src\Nexus.App\Nexus.App.csproj"
     if (-not $Version) {
         $m = Select-String -Path $csproj -Pattern "<Version>([^<]+)</Version>" | Select-Object -First 1
-        $Version = if ($m) { $m.Matches[0].Groups[1].Value } else { "0.17.0" }
+        $Version = if ($m) { $m.Matches[0].Groups[1].Value } else { "0.18.0" }
     }
 
     $publishDir = Join-Path $root "publish\NEXUS"

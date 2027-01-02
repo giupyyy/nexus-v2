@@ -84,7 +84,6 @@ export async function renderSettings(root, ctx) {
     s.replaySourceFolder = root.querySelector('#set-demos')?.value.trim() ?? s.replaySourceFolder;
     s.archiveFolder = root.querySelector('#set-archive')?.value.trim() ?? s.archiveFolder;
     s.defaultGameMode = root.querySelector('#set-mode')?.value ?? s.defaultGameMode;
-    s.clipAutoMatchWindowMinutes = Number(root.querySelector('#set-window')?.value) || 15;
     s.minimizeToTray = root.querySelector('#set-tray')?.checked ?? false;
     s.closeToTray = root.querySelector('#set-close-tray')?.checked ?? true;
     s.closePromptEnabled = root.querySelector('#set-close-prompt')?.checked ?? true;
@@ -162,8 +161,6 @@ export async function renderSettings(root, ctx) {
         ${buttons ? `<div class="folder-card-actions">${buttons}</div>` : ''}
       </div>`;
   };
-
-  const windowHint = (minutes) => `A clip saved up to ${minutes} minute${minutes === 1 ? '' : 's'} before or after a match is linked to it. Linked clips also show in that session.`;
 
   const render = () => {
     const currentMode = s.defaultGameMode || 'Standard';
@@ -261,7 +258,7 @@ export async function renderSettings(root, ctx) {
                 ${clipFolders.length > 0 ? `<span class="badge badge-ok">${clipFolders.length} folder(s)</span>` : ''}
               </div>
               <div class="set-note">${icon('shield', 13)}<span>Read-only clip indexing. Choose a folder to scan your clips; files are never moved or changed. OBS Studio clip saving is set up on the Clips page.</span></div>
-              ${toggleRow({ id: 'set-clip-autolink', title: 'Link clips to matches and sessions automatically', desc: 'When NEXUS scans clips, clips near a match time are linked to that match and shown in its session. You can still change or remove links on the Clips page.', checked: s.clipAutoLink !== false })}
+              ${toggleRow({ id: 'set-clip-autolink', title: 'Link clips to matches and sessions automatically', desc: 'When NEXUS scans clips, a clip is linked to a replay only when the clip time overlaps that replay\'s real start time and length. Linked clips also show in that session. You can remove a link on the Clips page.', checked: s.clipAutoLink !== false })}
               <div class="stack-8" id="clip-folders-list">
                 ${clipFolders.length === 0
                   ? `<div class="folder-empty">${icon('folder', 16)}<span><strong>No clips folders yet.</strong> Add a folder with your clips. NEXUS only reads files and never moves or changes them.</span></div>`
@@ -277,16 +274,12 @@ export async function renderSettings(root, ctx) {
               <div class="row-wrap">
                 <button class="btn btn-sm" id="add-clip-folder" type="button">${icon('plus', 14)}<span>Add Clips Folder</span></button>
               </div>
-              <div class="clip-window-field">
+              <div class="clip-window-field clip-timing-info">
                 <div class="clip-window-head">
-                  <label class="field-label" for="set-window">Link clips within (minutes)</label>
-                  <span class="badge" id="clip-window-badge">${Number(s.clipAutoMatchWindowMinutes ?? 15)} min before &amp; after</span>
+                  <div class="field-label">${icon('info', 13)}<span>Exact replay timing</span></div>
+                  <span class="badge badge-ok">${icon('check', 10)} No estimate</span>
                 </div>
-                <div class="clip-window-row">
-                  <input class="input mono" type="number" min="1" max="180" id="set-window" value="${s.clipAutoMatchWindowMinutes ?? 15}" aria-describedby="clip-window-hint" />
-                  <span class="clip-window-unit">minutes before and after each match</span>
-                </div>
-                <div class="clip-window-hint" id="clip-window-hint">${esc(windowHint(Number(s.clipAutoMatchWindowMinutes ?? 15) || 15))}</div>
+                <div class="clip-window-hint">NEXUS reads each replay's real start time and length from the replay file. When the video provides it, NEXUS also reads the clip's recorded time and length. A clip links to a replay only when its time overlaps that replay. No minute window or estimated length is used.</div>
               </div>
             </section>
           </div>
@@ -349,7 +342,7 @@ export async function renderSettings(root, ctx) {
               </div>
               <div class="set-update-row">
                 <div>
-                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.17.0')}</div>
+                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.18.0')}</div>
                   <div class="set-hint">NEXUS checks for updates on every start. Updates install by themselves and restart NEXUS.</div>
                 </div>
                 <button class="btn btn-sm" id="btn-check-updates" type="button">${icon('refresh', 14)}<span>Check for Updates</span></button>
@@ -401,19 +394,9 @@ export async function renderSettings(root, ctx) {
       paintFolderCard('set-archive', root.querySelector('#set-archive')?.value ?? '');
       paintFolderCard('set-backup-folder', root.querySelector('#set-backup-folder')?.value ?? '');
     };
-    const updateClipWindowHint = () => {
-      const raw = Number(root.querySelector('#set-window')?.value);
-      const minutes = Math.max(1, Math.min(180, Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 15));
-      const hint = root.querySelector('#clip-window-hint');
-      if (hint) hint.textContent = windowHint(minutes);
-      const badge = root.querySelector('#clip-window-badge');
-      if (badge) badge.textContent = `${minutes} min before & after`;
-    };
-
-    root.querySelectorAll('#set-demos, #set-archive, #set-backup-folder, #set-mode, #set-window, #set-track-all, #set-confirm, #set-tray, #set-close-prompt, #set-close-tray, #set-startup, #set-notify, #set-auto-import, #set-clip-autolink').forEach((el) => {
+    root.querySelectorAll('#set-demos, #set-archive, #set-backup-folder, #set-mode, #set-track-all, #set-confirm, #set-tray, #set-close-prompt, #set-close-tray, #set-startup, #set-notify, #set-auto-import, #set-clip-autolink').forEach((el) => {
       el.addEventListener('input', () => {
         if (el.matches('#set-demos, #set-archive, #set-backup-folder')) syncFolderCards();
-        if (el.id === 'set-window') updateClipWindowHint();
         markDirty();
       });
       el.addEventListener('change', markDirty);

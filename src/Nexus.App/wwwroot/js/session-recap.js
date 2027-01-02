@@ -89,16 +89,20 @@ export async function showSessionRecap(sessionId, ctx) {
         <div>
           <div class="card-title" style="margin-bottom:6px">${icon('clips', 14)}<span>Linked clips (${clips.length})</span></div>
           ${clips.length === 0
-            ? `<div class="mini-empty">${icon('info', 15)}<span>No clips linked to this session yet. Clips saved near match times show here automatically.</span></div>`
+            ? `<div class="mini-empty">${icon('info', 15)}<span>No clips linked to this session yet. Clips link here automatically when their time overlaps a replay or session time.</span></div>`
             : `<div class="data-list" style="max-height:190px;overflow:auto" id="recap-clips">
-                ${clips.map((c) => `
+                ${clips.map((c) => {
+                  const when = c.recordedAtUtc || c.modifiedAtUtc || c.createdAtUtc || '';
+                  const length = Number(c.durationSeconds) > 0 ? fmtDuration(c.durationSeconds) : '';
+                  return `
                   <div class="data-row" style="padding:8px 10px">
                     <div class="data-row-main">
                       <div class="data-row-title" style="font-size:12px">${esc(c.fileName)}</div>
-                      <div class="data-row-sub">${esc(fmtDateTime(c.modifiedAtUtc || c.createdAtUtc || ''))}${c.matchLabel || c.trackedMatchLabel ? ` · ${esc(c.matchLabel || c.trackedMatchLabel)}` : c.modifiedAtUtc ? ` · ${esc(fmtRelative(c.modifiedAtUtc))}` : ''}</div>
+                      <div class="data-row-sub">${esc(fmtDateTime(when))}${length ? ` · ${esc(length)}` : ''}${c.matchLabel || c.trackedMatchLabel ? ` · ${esc(c.matchLabel || c.trackedMatchLabel)}` : when ? ` · ${esc(fmtRelative(when))}` : ''}</div>
                     </div>
                     <button class="btn btn-sm recap-play-clip" type="button" data-id="${esc(c.id)}">${icon('play', 13)}<span>Play</span></button>
-                  </div>`).join('')}
+                  </div>`;
+                }).join('')}
               </div>`}
         </div>
         <div>

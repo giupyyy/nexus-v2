@@ -70,13 +70,14 @@ public static class ReplayHeaderParser
                 var ticks = br.ReadInt64();
                 try
                 {
-                    if (ticks > DateTime.MinValue.Ticks && ticks < DateTime.MaxValue.Ticks)
-                    {
-                        var dt = DateTime.FromBinary(ticks);
-                        info.RecordedAtUtc = dt.Kind == DateTimeKind.Utc
-                            ? dt
-                            : DateTime.SpecifyKind(dt, DateTimeKind.Local).ToUniversalTime();
-                    }
+                    // Headers can hold raw UTC ticks (Unreal FDateTime) or a DateTime binary value.
+                    var dt = DateTime.FromBinary(ticks);
+                    if (dt.Kind == DateTimeKind.Unspecified)
+                        dt = DateTime.SpecifyKind(dt, DateTimeKind.Utc);
+                    else
+                        dt = dt.ToUniversalTime();
+                    if (dt.Year is >= 2000 and <= 2100)
+                        info.RecordedAtUtc = dt;
                 }
                 catch
                 {

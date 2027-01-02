@@ -35,10 +35,11 @@ const linkedClipsSectionHtml = (clips) => `
       </div>
     </div>
     ${clips.length === 0
-      ? `<div class="mini-empty ses-clips-empty">${icon('clips', 15)}<span>No clips linked to this session yet. Clips saved near a match time or inside the session time appear here automatically. Set how close in Settings → Clips.</span></div>`
+      ? `<div class="mini-empty ses-clips-empty">${icon('clips', 15)}<span>No clips linked to this session yet. A clip links automatically when its time overlaps a replay or the session time. Clip folders are set in Settings → Clips.</span></div>`
       : `<div class="ses-clips-grid" id="ses-clips-grid">
           ${clips.map((c) => {
-            const when = c.modifiedAtUtc || c.createdAtUtc || '';
+            const when = c.recordedAtUtc || c.modifiedAtUtc || c.createdAtUtc || '';
+            const length = Number(c.durationSeconds) > 0 ? fmtDuration(c.durationSeconds) : '';
             const linkLabel = c.matchLabel || c.trackedMatchLabel || c.sessionName || '';
             const isMatchLink = !!(c.matchId || c.trackedMatchId);
             return `<article class="ses-clip-card" data-clip-id="${esc(c.id)}">
@@ -49,8 +50,8 @@ const linkedClipsSectionHtml = (clips) => `
               <div class="ses-clip-body">
                 <div class="ses-clip-name" title="${esc(c.fileName)}">${esc(c.fileName)}</div>
                 <div class="ses-clip-meta">
-                  <span>${esc(fmtDateTime(when))}</span>
-                  ${isMatchLink && linkLabel ? `<span class="badge badge-cyan ses-clip-link" title="Linked match">${icon('link', 10)} ${esc(linkLabel)}</span>` : `<span class="badge">${icon('play', 10)} Session time</span>`}
+                  <span class="ses-clip-when" title="Clip recorded time${length ? ' and length' : ''}">${esc(fmtDateTime(when))}${length ? ` · ${esc(length)}` : ''}</span>
+                  ${isMatchLink && linkLabel ? `<span class="badge badge-cyan ses-clip-link" title="Linked by replay time">${icon('link', 10)} ${esc(linkLabel)}</span>` : `<span class="badge" title="Inside the session time">${icon('play', 10)} Session time</span>`}
                 </div>
                 <div class="row-wrap ses-clip-actions">
                   <button class="btn btn-xs btn-primary ses-clip-play" data-id="${esc(c.id)}" type="button">${icon('play', 11)}<span>Play</span></button>

@@ -222,6 +222,9 @@ public sealed class ClipRecord
     public long FileSizeBytes { get; set; }
     public string CreatedAtUtc { get; set; } = string.Empty;
     public string ModifiedAtUtc { get; set; } = string.Empty;
+    // Real clip start and length read from the video container when available. Null means unknown.
+    public string? RecordedAtUtc { get; set; }
+    public int? DurationSeconds { get; set; }
     public string? MatchId { get; set; }
     public string? MatchLabel { get; set; }
     public string? SessionId { get; set; }

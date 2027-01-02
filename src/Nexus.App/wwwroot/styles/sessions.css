@@ -186,6 +186,10 @@
   font-size: 10.5px;
   color: var(--text-muted);
 }
+.ses-clip-when {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .ses-clip-link {
   max-width: 100%;
   overflow: hidden;

@@ -544,10 +544,10 @@ async function main() {
   const clipAfter = await evaluate(`(async () => {
     const list = await window.__nexusInvoke('clips:list');
     const c = list[0] || {};
-    return { count: list.length, fav: c.isFavorite, tags: c.tags, notes: c.notes, matchId: c.matchId, cardFav: !!document.querySelector('.clip-card .badge-volt'), cardBadge: document.querySelector('.clip-card .badge-cyan')?.textContent?.trim() || '' };
+    return { count: list.length, fav: c.isFavorite, tags: c.tags, notes: c.notes, matchId: c.matchId, durationSeconds: c.durationSeconds, cardFav: !!document.querySelector('.clip-card .badge-volt'), cardBadge: document.querySelector('.clip-card .badge-cyan')?.textContent?.trim() || '' };
   })()`);
-  check('Clip metadata save, favorite badge and match link work',
-    clipAfter.count === 1 && clipAfter.fav === true && clipAfter.tags === 'smoke, clutch' && clipAfter.notes === 'tested clip' && clipAfter.matchId === 'smoke-arch-fn-1' && clipAfter.cardFav && clipAfter.cardBadge.includes('Game 1'),
+  check('Clip metadata save, favorite badge, real clip length and match link work',
+    clipAfter.count === 1 && clipAfter.fav === true && clipAfter.tags === 'smoke, clutch' && clipAfter.notes === 'tested clip' && clipAfter.matchId === 'smoke-arch-fn-1' && clipAfter.durationSeconds >= 1 && clipAfter.durationSeconds <= 3 && clipAfter.cardFav && clipAfter.cardBadge.includes('Game 1'),
     JSON.stringify(clipAfter));
 
   await click('#cl-fav');
@@ -1325,9 +1325,9 @@ async function main() {
       clipChecked: document.getElementById('set-clip-autolink')?.checked,
       autoChecked: document.getElementById('set-auto-import')?.checked,
       pickBtn: !!document.getElementById('pick-backup-folder'),
-      windowLabel: document.querySelector('label[for="set-window"]')?.textContent?.trim() || '',
-      windowHint: document.getElementById('clip-window-hint')?.textContent?.trim() || '',
-      windowBadge: document.getElementById('clip-window-badge')?.textContent?.trim() || '',
+      windowInput: !!document.getElementById('set-window'),
+      timingTitle: document.querySelector('.clip-timing-info .field-label')?.textContent?.trim() || '',
+      timingHint: document.querySelector('.clip-timing-info .clip-window-hint')?.textContent?.trim() || '',
       backupCard: !!document.querySelector('.folder-card[data-folder-card="set-backup-folder"]'),
       backupCardPath: document.querySelector('.folder-card[data-folder-card="set-backup-folder"] #set-backup-folder-fpath')?.textContent?.trim() || '',
       hiddenInputs: !!document.querySelector('input.sr-only#set-backup-folder'),
@@ -1373,7 +1373,7 @@ async function main() {
   await sleep(300);
   check('Custom backup folder, auto-import/clip-auto-link toggles and restore preview work',
     settingsNew.autoImport && settingsNew.clipAutoLink && settingsNew.clipChecked === true && settingsNew.autoChecked === false && settingsNew.pickBtn &&
-    /Link clips within \(minutes\)/i.test(settingsNew.windowLabel) && /15 minutes before or after a match/i.test(settingsNew.windowHint) && /15 min before/i.test(settingsNew.windowBadge) &&
+    !settingsNew.windowInput && /Exact replay timing/i.test(settingsNew.timingTitle) && /real start time and length/i.test(settingsNew.timingHint) && /No minute window/i.test(settingsNew.timingHint) &&
     settingsNew.backupCard && settingsNew.backupCardPath === customBackupDir && settingsNew.hiddenInputs &&
     !!settingsNew.rollback && typeof settingsNew.rollback.available === 'boolean' && (settingsNew.rollback.available ? settingsNew.rollbackRow : !settingsNew.rollbackRow) &&
     savedBackupFolder === customBackupDir && autoToggleOn?.after === true && savedAutoOn === true && savedAutoOff === false &&
@@ -1728,10 +1728,10 @@ async function main() {
     JSON.stringify({ savedProfileName, avatarPipeline, avatarShown }));
   check('Share image includes the saved avatar picture', avatarShare.hasAvatar && avatarShare.w === 1200 && avatarShare.bytes > 10000, JSON.stringify(avatarShare));
 
-  const clipFolderUi = await evaluate(`({ shown: (document.getElementById('clip-folders-list')?.innerText || '').includes('clips'), cards: document.querySelectorAll('#clip-folders-list .folder-card').length, removeBtns: document.querySelectorAll('#clip-folders-list .rm-clip-folder').length, hint: !!document.getElementById('clip-window-hint'), badge: !!document.getElementById('clip-window-badge') })`);
+  const clipFolderUi = await evaluate(`({ shown: (document.getElementById('clip-folders-list')?.innerText || '').includes('clips'), cards: document.querySelectorAll('#clip-folders-list .folder-card').length, removeBtns: document.querySelectorAll('#clip-folders-list .rm-clip-folder').length, hint: !!document.querySelector('.clip-timing-info'), windowInput: !!document.getElementById('set-window') })`);
   const clipFolderShown = clipFolderUi.shown;
   const updateSettings = await evaluate(`({ autoToggle: !!document.getElementById('set-auto-update'), hasCheck: !!document.getElementById('btn-check-updates'), versionText: document.querySelector('.set-update-row')?.innerText || '' })`);
-  check('Settings has forced updates (no opt-out), version and clip folder cards with a clear timing hint', clipFolderUi.shown && clipFolderUi.cards >= 1 && clipFolderUi.removeBtns >= 1 && clipFolderUi.hint && clipFolderUi.badge && !updateSettings.autoToggle && updateSettings.hasCheck && /NEXUS v\d+\.\d+\.\d+/.test(updateSettings.versionText), JSON.stringify({ clipFolderUi, clipFolderShown, updateSettings }));
+  check('Settings has forced updates (no opt-out), version and clip folder cards with an exact timing note', clipFolderUi.shown && clipFolderUi.cards >= 1 && clipFolderUi.removeBtns >= 1 && clipFolderUi.hint && !clipFolderUi.windowInput && !updateSettings.autoToggle && updateSettings.hasCheck && /NEXUS v\d+\.\d+\.\d+/.test(updateSettings.versionText), JSON.stringify({ clipFolderUi, clipFolderShown, updateSettings }));
 
   await click('#set-avatar-remove');
   await sleep(1000);
