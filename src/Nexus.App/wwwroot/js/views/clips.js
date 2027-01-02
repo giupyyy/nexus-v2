@@ -39,24 +39,22 @@ export async function renderClips(root, ctx, options = {}) {
     invoke('obs:status').catch(() => null)
   ]);
 
-  let folderFilter = 'ALL';
   let search = options?.search || '';
   let favOnly = false;
   let reviewOnly = false;
   let scanning = false;
   let searchTimer = 0;
+  const collapsedFolders = new Set();
 
   const render = () => {
     const searchWasFocused = document.activeElement?.id === 'cl-search';
     const caret = searchWasFocused ? { start: document.activeElement.selectionStart, end: document.activeElement.selectionEnd } : null;
-    const groups = Array.from(new Set(clips.map((c) => c.folderGroup))).sort();
     const clipWhen = (c) => c.recordedAtUtc || c.modifiedAtUtc || c.createdAtUtc || '';
     const clipLength = (c) => Number(c.durationSeconds) > 0 ? fmtDuration(c.durationSeconds) : '';
     const isLinked = (c) => Boolean(c.matchId || c.trackedMatchId || c.sessionId);
     const linkText = (c) => c.matchLabel || c.trackedMatchLabel || (c.sessionName ? `Session · ${c.sessionName}` : '');
     const isSuggested = (c) => !isLinked(c) && Boolean(c.suggestedMatchId || c.suggestedTrackedMatchId || c.suggestedSessionId);
     const filtered = clips.filter((c) => {
-      if (folderFilter !== 'ALL' && c.folderGroup !== folderFilter) return false;
       if (favOnly && !c.isFavorite) return false;
       if (reviewOnly && !c.needsReview) return false;
       if (search) {
@@ -68,35 +66,43 @@ export async function renderClips(root, ctx, options = {}) {
     });
     const suggestedCount = clips.filter(isSuggested).length;
     const reviewCount = clips.filter((c) => c.needsReview).length;
+    const folderMap = new Map();
+    for (const c of filtered) {
+      const key = String(c.folderGroup || '').trim() || 'Ungrouped';
+      if (!folderMap.has(key)) folderMap.set(key, []);
+      folderMap.get(key).push(c);
+    }
+    const folderSections = [...folderMap.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0], undefined, { sensitivity: 'base' }));
 
     root.innerHTML = `
-      <div class="stack-16">
-        <div class="row-between" style="flex-wrap:wrap;gap:12px">
-          <div class="row-wrap">
-            <span class="stat-chip">Total <strong>${clips.length}</strong></span>
-            <span class="stat-chip">Linked <strong>${clips.filter(isLinked).length}</strong></span>
-            ${suggestedCount > 0 ? `<span class="stat-chip" style="color:var(--accent-cyan)">Suggested links <strong>${suggestedCount}</strong></span>` : ''}
-            ${reviewCount > 0 ? `<span class="stat-chip" style="color:var(--warn)">Needs review <strong>${reviewCount}</strong></span>` : ''}
-            ${obs?.enabled ? `<span class="stat-chip" style="color:var(--accent-cyan)">OBS <strong>On</strong></span>` : ''}
+      <div class="stack-16 clips-page">
+        <div class="clips-overview">
+          <div class="clips-summary">
+            <span><strong>${clips.length}</strong> clip${clips.length === 1 ? '' : 's'}</span>
+            <span><strong>${clips.filter(isLinked).length}</strong> linked</span>
+            ${obs?.enabled ? '<span class="clips-summary-ok">OBS on</span>' : ''}
+            ${suggestedCount > 0 ? `<span class="clips-summary-accent">${suggestedCount} suggested link${suggestedCount === 1 ? '' : 's'}</span>` : ''}
+            ${reviewCount > 0 ? `<span class="clips-summary-warn">${reviewCount} need${reviewCount === 1 ? 's' : ''} review</span>` : ''}
           </div>
-          <div class="row-wrap">
-            ${suggestedCount > 0 ? `<button class="btn btn-sm btn-cyan" id="cl-autolink" type="button">${icon('link', 14)}<span>Auto-Link (${suggestedCount})</span></button>` : ''}
-            <button class="btn btn-sm" id="cl-recheck-links" type="button" title="Check automatic links against exact replay time">${icon('refresh', 14)}<span>Recheck Links</span></button>
-            <button class="btn btn-sm btn-cyan" id="clips-top-plays" type="button">${icon('star', 14)}<span>Top Plays</span></button>
-            <button class="btn btn-sm ${obs?.enabled ? 'btn-cyan' : ''}" id="clips-obs-save" type="button" title="${obs?.enabled ? 'Save a clip from the OBS Replay Buffer' : 'Set up OBS Studio clip saving'}">${icon('zap', 14)}<span>Save OBS Clip</span></button>
-            <button class="btn btn-sm" id="clips-obs-settings" type="button" title="OBS Studio settings">${icon('settings', 14)}<span>OBS${obs?.enabled ? ' · On' : ''}</span></button>
-            <button class="btn btn-sm" id="cl-rescan" type="button" ${scanning ? 'disabled' : ''}>${icon('refresh', 14)}<span>${scanning ? 'Scanning...' : 'Rescan Folders'}</span></button>
+          <div class="clips-toolbar">
+            <input class="input clips-search" id="cl-search" value="${esc(search)}" placeholder="Search clip filename, tag, or match…" />
+            <div class="row-wrap clips-toolbar-actions">
+              <button class="btn btn-sm ${favOnly ? 'btn-cyan' : ''}" id="cl-fav" type="button" aria-pressed="${favOnly}">${icon('star', 13)}<span>Favorites</span></button>
+              <button class="btn btn-sm ${reviewOnly ? 'btn-cyan' : ''}" id="cl-review" type="button" aria-pressed="${reviewOnly}" title="Clips with weak file time or old automatic links that need a check">${icon('info', 13)}<span>Needs review (${reviewCount})</span></button>
+              ${suggestedCount > 0 ? `<button class="btn btn-sm btn-cyan" id="cl-autolink" type="button">${icon('link', 14)}<span>Auto-Link (${suggestedCount})</span></button>` : ''}
+              <details class="clip-tools-menu" id="cl-more-menu">
+                <summary class="btn btn-sm" title="More clip tools">${icon('grip', 14)}<span>Tools</span></summary>
+                <div class="clip-tools-pop">
+                  <button class="btn btn-sm" id="cl-recheck-links" type="button" title="Check automatic links against exact replay time">${icon('refresh', 14)}<span>Recheck Links</span></button>
+                  <button class="btn btn-sm" id="clips-top-plays" type="button">${icon('star', 14)}<span>Top Plays</span></button>
+                  <button class="btn btn-sm" id="clips-obs-settings" type="button" title="OBS Studio settings">${icon('settings', 14)}<span>OBS Settings</span></button>
+                </div>
+              </details>
+              <button class="btn btn-sm ${obs?.enabled ? 'btn-cyan' : ''}" id="clips-obs-save" type="button" title="${obs?.enabled ? 'Save a clip from the OBS Replay Buffer' : 'Set up OBS Studio clip saving'}">${icon('zap', 14)}<span>Save OBS Clip</span></button>
+              <button class="btn btn-sm btn-primary" id="cl-rescan" type="button" ${scanning ? 'disabled' : ''}>${icon('refresh', 14)}<span>${scanning ? 'Scanning...' : 'Rescan Folders'}</span></button>
+            </div>
           </div>
-        </div>
-
-        <div class="row-wrap" style="gap:10px">
-          <input class="input" id="cl-search" value="${esc(search)}" placeholder="Search clip filename, tag, or match…" style="max-width:300px" />
-          <select class="select" id="cl-folder" style="width:190px">
-            <option value="ALL" ${folderFilter === 'ALL' ? 'selected' : ''}>All Folders (${clips.length})</option>
-            ${groups.map((g) => `<option value="${esc(g)}" ${folderFilter === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}
-          </select>
-          <button class="btn btn-sm ${favOnly ? 'btn-cyan' : ''}" id="cl-fav" type="button">${icon('star', 13)}<span>Favorites</span></button>
-          <button class="btn btn-sm ${reviewOnly ? 'btn-cyan' : ''}" id="cl-review" type="button" title="Clips with weak file time or old automatic links that need a check">${icon('info', 13)}<span>Needs review (${reviewCount})</span></button>
         </div>
         <div class="clip-scan-progress" id="cl-scan-progress" style="display:none"></div>
 
@@ -107,46 +113,61 @@ export async function renderClips(root, ctx, options = {}) {
               desc: 'Choose a clips folder in Settings, then rescan to index .mp4/.mkv/.mov files. Clips link to replays when their times overlap.',
               actionHtml: `<button class="btn btn-primary btn-sm" id="cl-empty-scan" type="button" ${scanning ? 'disabled' : ''}>${icon('refresh', 14)}<span>${scanning ? 'Scanning...' : 'Rescan Folders'}</span></button><button class="btn btn-sm" id="cl-empty-settings" type="button">${icon('settings', 14)}<span>Clips Settings</span></button>`
             })
-          : `<div class="clips-grid">
-              ${filtered.map((c) => {
-                const sourceLabel = timeSourceText(c);
-                const sourceClass = timeSourceClass(c);
-                const linkSourceText = c.linkSource === 'manual' ? 'Linked by hand' : c.linkSource ? 'Linked automatically' : 'Linked';
+          : `<div class="clip-folders">
+              ${folderSections.map(([folder, folderClips]) => {
+                const collapsed = collapsedFolders.has(folder);
                 return `
-                <article class="clip-card">
-                  <div class="clip-thumb cl-play" data-id="${esc(c.id)}" data-clip-id="${esc(c.id)}" title="${esc(clipWhen(c) ? `Recorded: ${fmtDateTime(clipWhen(c))}${clipLength(c) ? ` · Length ${clipLength(c)}` : ''}` : '')}">
-                    <div class="clip-thumb-top">
-                      <span class="badge">${esc(c.folderGroup)}</span>
-                      ${c.duplicateCount > 0 ? `<span class="badge clip-dup-badge" title="${c.duplicateCount} other copy(ies) in other folders; counted once">${c.duplicateCount + 1} copies</span>` : ''}
-                      ${c.isFavorite ? `<span class="badge badge-volt">${icon('star', 10)}</span>` : ''}
-                    </div>
-                    <div class="clip-play-btn">${icon('play', 18)}</div>
-                    <div class="clip-thumb-bottom">${fmtBytes(c.fileSizeBytes)}</div>
-                  </div>
-                  <div class="clip-body">
-                    <div class="clip-name" title="${esc(c.fileName)}">${esc(c.fileName)}</div>
-                    <div class="clip-time-line">
-                      <span style="font-size:11px;color:var(--text-muted)">${fmtDateTime(clipWhen(c))}${clipLength(c) ? ` · ${esc(clipLength(c))}` : ''}</span>
-                      <span class="clip-time-tag is-${sourceClass}" title="${sourceClass === 'video' ? 'Time read from the video file' : sourceClass === 'manual' ? 'Time set by hand' : 'File time only. The video has no recorded time.'}">${esc(sourceLabel)}</span>
-                    </div>
-                    <div class="row-between" style="margin-top:2px;flex-wrap:wrap;gap:4px">
-                      <div class="row-wrap" style="gap:4px">
-                        ${linkText(c)
-                          ? `<span class="badge badge-cyan" title="${esc(linkSourceText)}">${icon('link', 10)} ${esc(linkText(c))}</span>`
-                          : c.suggestedMatchLabel
-                            ? `<button class="btn btn-xs btn-cyan cl-accept-link" data-id="${esc(c.id)}" type="button" title="Link this clip automatically">${icon('link', 11)} Link ${esc(c.suggestedMatchLabel.split(' · ')[0])}</button>`
-                            : `<span class="badge">Unlinked</span>`}
-                        ${c.needsReview ? `<span class="badge badge-warn clip-review-badge" title="${esc(c.reviewReason || 'Check this clip link and time')}">Needs review</span>` : ''}
-                        ${c.duplicateCount > 0 ? `<span class="badge clip-dup-inline" title="${c.duplicateCount} other copy(ies) in other folders; counted once">${c.duplicateCount} other cop${c.duplicateCount === 1 ? 'y' : 'ies'}</span>` : ''}
-                      </div>
-                      <div class="row" style="gap:2px">
-                        <button class="icon-btn cl-reveal" data-path="${esc(c.filePath)}" title="Copy clip path" style="width:26px;height:26px">${icon('copy', 13)}</button>
-                        <button class="icon-btn cl-manage" data-id="${esc(c.id)}" title="Link match, time & edit details" style="width:26px;height:26px">${icon('edit', 13)}</button>
-                      </div>
-                    </div>
-                  </div>
-                </article>
-              `; }).join('')}
+                <section class="clip-folder" data-clip-folder="${esc(folder)}">
+                  <button class="clip-folder-head" type="button" data-clip-folder-toggle="${esc(folder)}" aria-expanded="${collapsed ? 'false' : 'true'}">
+                    <span class="clip-folder-chevron">${icon(collapsed ? 'arrowRight' : 'arrowDown', 14)}</span>
+                    <span class="clip-folder-icon">${icon('folder', 15)}</span>
+                    <span class="clip-folder-name">${esc(folder)}</span>
+                    <span class="clip-folder-count">${folderClips.length}</span>
+                    <span class="clip-folder-linked">${folderClips.filter(isLinked).length} linked</span>
+                  </button>
+                  ${collapsed ? '' : `<div class="clips-grid">
+                    ${folderClips.map((c) => {
+                      const sourceLabel = timeSourceText(c);
+                      const sourceClass = timeSourceClass(c);
+                      const linkSourceText = c.linkSource === 'manual' ? 'Linked by hand' : c.linkSource ? 'Linked automatically' : 'Linked';
+                      return `
+                      <article class="clip-card">
+                        <div class="clip-thumb cl-play" data-id="${esc(c.id)}" data-clip-id="${esc(c.id)}" title="${esc(clipWhen(c) ? `Recorded: ${fmtDateTime(clipWhen(c))}${clipLength(c) ? ` · Length ${clipLength(c)}` : ''}` : '')}">
+                          ${(c.duplicateCount > 0 || c.isFavorite) ? `<div class="clip-thumb-top">
+                            ${c.duplicateCount > 0 ? `<span class="badge clip-dup-badge" title="${c.duplicateCount} other copy(ies) in other folders; counted once">${c.duplicateCount + 1} copies</span>` : ''}
+                            ${c.isFavorite ? `<span class="badge badge-volt">${icon('star', 10)}</span>` : ''}
+                          </div>` : ''}
+                          <div class="clip-play-btn">${icon('play', 18)}</div>
+                          <div class="clip-thumb-bottom">${fmtBytes(c.fileSizeBytes)}</div>
+                        </div>
+                        <div class="clip-body">
+                          <div class="clip-name" title="${esc(c.fileName)}">${esc(c.fileName)}</div>
+                          <div class="clip-time-line">
+                            <span style="font-size:11px;color:var(--text-muted)">${fmtDateTime(clipWhen(c))}${clipLength(c) ? ` · ${esc(clipLength(c))}` : ''}</span>
+                            <span class="clip-time-tag is-${sourceClass}" title="${sourceClass === 'video' ? 'Time read from the video file' : sourceClass === 'manual' ? 'Time set by hand' : 'File time only. The video has no recorded time.'}">${esc(sourceLabel)}</span>
+                          </div>
+                          <div class="row-between" style="margin-top:2px;flex-wrap:wrap;gap:4px">
+                            <div class="row-wrap" style="gap:4px">
+                              ${linkText(c)
+                                ? `<span class="badge badge-cyan" title="${esc(linkSourceText)}">${icon('link', 10)} ${esc(linkText(c))}</span>`
+                                : c.suggestedMatchLabel
+                                  ? `<button class="btn btn-xs btn-cyan cl-accept-link" data-id="${esc(c.id)}" type="button" title="Link this clip automatically">${icon('link', 11)} Link ${esc(c.suggestedMatchLabel.split(' · ')[0])}</button>`
+                                  : `<span class="badge">Unlinked</span>`}
+                              ${c.needsReview ? `<span class="badge badge-warn clip-review-badge" title="${esc(c.reviewReason || 'Check this clip link and time')}">Needs review</span>` : ''}
+                              ${c.duplicateCount > 0 ? `<span class="badge clip-dup-inline" title="${c.duplicateCount} other copy(ies) in other folders; counted once">${c.duplicateCount} other cop${c.duplicateCount === 1 ? 'y' : 'ies'}</span>` : ''}
+                            </div>
+                            <div class="row" style="gap:2px">
+                              <button class="icon-btn cl-reveal" data-path="${esc(c.filePath)}" title="Copy clip path" style="width:26px;height:26px">${icon('copy', 13)}</button>
+                              <button class="icon-btn cl-manage" data-id="${esc(c.id)}" title="Link match, time & edit details" style="width:26px;height:26px">${icon('edit', 13)}</button>
+                            </div>
+                          </div>
+                        </div>
+                      </article>
+                      `;
+                    }).join('')}
+                  </div>`}
+                </section>`;
+              }).join('')}
             </div>`}
       </div>
     `;
@@ -167,9 +188,16 @@ export async function renderClips(root, ctx, options = {}) {
       clearTimeout(searchTimer);
       searchTimer = setTimeout(() => { searchTimer = 0; if (root.isConnected && ctx.appState?.route === 'clips') render(); }, 160);
     });
-    root.querySelector('#cl-folder')?.addEventListener('change', (e) => { folderFilter = e.target.value; render(); });
     root.querySelector('#cl-fav')?.addEventListener('click', () => { favOnly = !favOnly; render(); });
     root.querySelector('#cl-review')?.addEventListener('click', () => { reviewOnly = !reviewOnly; render(); });
+    root.querySelectorAll('[data-clip-folder-toggle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const name = btn.dataset.clipFolderToggle || '';
+        if (collapsedFolders.has(name)) collapsedFolders.delete(name);
+        else collapsedFolders.add(name);
+        render();
+      });
+    });
 
     const setScanUi = (text) => {
       root.querySelectorAll('#cl-rescan span:last-child, #cl-empty-scan span:last-child').forEach((span) => { span.textContent = text; });

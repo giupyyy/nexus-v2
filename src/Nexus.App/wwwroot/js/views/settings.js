@@ -301,7 +301,7 @@ export async function renderSettings(root, ctx) {
                 <div class="set-card-title">${icon('hardDrive', 15)}<span>Data &amp; Backups</span></div>
               </div>
               <div class="set-path mono" title="${esc(cfg.databasePath)}">${esc(cfg.databasePath)}</div>
-              <div class="set-note">One automatic backup per day (newest 7 kept) and a safety backup before every update or restore. Backups include sessions, matches, profile, settings and archive records.</div>
+              <div class="set-note">One automatic backup per day and a safety backup before every update or restore. NEXUS keeps the newest 10 backups in total and deletes the oldest when a new one is created.</div>
               <div class="set-field-row">
                 <label class="set-field-label" for="set-backup-folder">Backup folder</label>
                 <input class="sr-only" id="set-backup-folder" value="${esc(s.backupFolder || '')}" placeholder="${esc(cfg.defaultBackupDirectory || '')}" spellcheck="false" tabindex="-1" aria-hidden="true" />
@@ -342,7 +342,7 @@ export async function renderSettings(root, ctx) {
               </div>
               <div class="set-update-row">
                 <div>
-                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.19.1')}</div>
+                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.20.0')}</div>
                   <div class="set-hint">NEXUS checks for updates on every start. Updates install by themselves and restart NEXUS.</div>
                 </div>
                 <button class="btn btn-sm" id="btn-check-updates" type="button">${icon('refresh', 14)}<span>Check for Updates</span></button>

@@ -110,8 +110,16 @@ async function waitFor(expr, timeoutMs = 6000, stepMs = 120) {
   return false;
 }
 const click = (sel) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false; el.click(); return true; })()`);
+const navParents = { tracker: 'sessions', matches: 'sessions', compare: 'sessions', tournaments: 'sessions', search: 'insights', customization: 'settings', data: 'settings', info: 'settings' };
 const nav = async (route) => {
-  await click(`.nav-item[data-nav="${route}"]`);
+  const direct = await evaluate(`(() => { const el = document.querySelector('.nav-item[data-nav="${route}"]'); if (!el) return false; el.click(); return true; })()`);
+  if (direct) { await sleep(650); return; }
+  const parent = navParents[route];
+  if (!parent) { await sleep(200); return; }
+  await evaluate(`document.querySelector('.nav-item[data-nav="${parent}"]')?.click()`);
+  await sleep(450);
+  await waitFor(`!!document.querySelector('#page-tabs .page-tab[data-tab-route="${route}"]')`, 4000);
+  await click(`#page-tabs .page-tab[data-tab-route="${route}"]`);
   await sleep(650);
 };
 
@@ -189,20 +197,33 @@ async function main() {
     JSON.stringify(dashState.widgets) === JSON.stringify(['hero', 'games', 'career', 'recentMatches', 'telemetry', 'trackingStatus']) && dashState.hasCareer && !dashState.hasGoalsUi && !dashState.hasAchievements && dashState.careerAch === 0 && dashState.heroHasFortnite === false && dashState.hasTrackerBtn,
     JSON.stringify(dashState));
 
-  // 2b-2. Sidebar order: Info sits directly below Settings, with no pinned bottom button.
+  // 2b-2. Short sidebar with grouped page tabs for secondary views.
   const sidebarOrder = await evaluate(`(() => {
     const items = [...document.querySelectorAll('#sidebar-nav .nav-item')].map(e => e.dataset.nav);
     return {
       items,
-      settingsIdx: items.indexOf('settings'),
-      infoIdx: items.indexOf('info'),
       pinned: !!document.getElementById('sidebar-info-btn'),
-      infoInNav: !!document.querySelector('#sidebar-nav .nav-item[data-nav="info"]')
+      infoInSidebar: !!document.querySelector('#sidebar-nav .nav-item[data-nav="info"]'),
+      matchesInSidebar: !!document.querySelector('#sidebar-nav .nav-item[data-nav="matches"]'),
+      dataInSidebar: !!document.querySelector('#sidebar-nav .nav-item[data-nav="data"]')
     };
   })()`);
-  check('Info nav item sits directly below Settings',
-    sidebarOrder.settingsIdx >= 0 && sidebarOrder.infoIdx === sidebarOrder.settingsIdx + 1 && sidebarOrder.infoIdx === sidebarOrder.items.length - 1 && !sidebarOrder.pinned && sidebarOrder.infoInNav,
+  check('Sidebar shows only seven primary sections',
+    JSON.stringify(sidebarOrder.items) === JSON.stringify(['dashboard', 'sessions', 'clips', 'replays', 'insights', 'monitor', 'settings']) && !sidebarOrder.pinned && !sidebarOrder.infoInSidebar && !sidebarOrder.matchesInSidebar && !sidebarOrder.dataInSidebar,
     JSON.stringify(sidebarOrder));
+
+  await nav('sessions');
+  const sessionsTabs = await evaluate(`({ routes: [...document.querySelectorAll('#page-tabs .page-tab')].map(b => b.dataset.tabRoute), active: document.querySelector('#page-tabs .page-tab.active')?.dataset.tabRoute || '', sidebarActive: document.querySelector('#sidebar-nav .nav-item.active')?.dataset.nav || '' })`);
+  check('Sessions tabs group Matches & Stats, Auto Tracking, Compare and Tournaments',
+    JSON.stringify(sessionsTabs.routes) === JSON.stringify(['sessions', 'matches', 'tracker', 'compare', 'tournaments']) && sessionsTabs.active === 'sessions' && sessionsTabs.sidebarActive === 'sessions',
+    JSON.stringify(sessionsTabs));
+
+  await nav('settings');
+  const settingsTabs = await evaluate(`({ routes: [...document.querySelectorAll('#page-tabs .page-tab')].map(b => b.dataset.tabRoute), active: document.querySelector('#page-tabs .page-tab.active')?.dataset.tabRoute || '', sidebarActive: document.querySelector('#sidebar-nav .nav-item.active')?.dataset.nav || '' })`);
+  check('Settings tabs group Customization, Data & Repair and Info',
+    JSON.stringify(settingsTabs.routes) === JSON.stringify(['settings', 'customization', 'data', 'info']) && settingsTabs.active === 'settings' && settingsTabs.sidebarActive === 'settings',
+    JSON.stringify(settingsTabs));
+  await nav('dashboard');
 
   // 2c. Maximized window stays inside the desktop work area (taskbar not covered).
   await click('#win-max');
@@ -511,9 +532,23 @@ async function main() {
   })()`);
   await nav('clips');
   await waitFor(`document.querySelectorAll('.clip-card').length >= 1`, 8000);
-  const clipListState = await evaluate(`({ cards: document.querySelectorAll('.clip-card').length, name: document.querySelector('.clip-name')?.textContent?.trim() || '', folder: document.querySelector('.clip-thumb .badge')?.textContent?.trim() || '', timeTag: !!document.querySelector('.clip-time-tag'), reviewBtn: !!document.getElementById('cl-review'), recheckBtn: !!document.getElementById('cl-recheck-links'), progress: !!document.getElementById('cl-scan-progress') })`);
+  const clipListState = await evaluate(`({ cards: document.querySelectorAll('.clip-card').length, name: document.querySelector('.clip-name')?.textContent?.trim() || '', folder: document.querySelector('.clip-folder-name')?.textContent?.trim() || '', folders: document.querySelectorAll('.clip-folder').length, noFolderSelect: !document.getElementById('cl-folder'), timeTag: !!document.querySelector('.clip-time-tag'), reviewBtn: !!document.getElementById('cl-review'), recheckBtn: !!document.getElementById('cl-recheck-links'), progress: !!document.getElementById('cl-scan-progress') })`);
   check('Clips folder is indexed and listed', clipListState.cards === 1 && clipListState.name === 'smoke-clip.mp4' && clipListState.folder === 'Smoke Game', JSON.stringify(clipListState));
   check('Clips view shows time source, needs-review, recheck and scan-progress controls', clipListState.timeTag && clipListState.reviewBtn && clipListState.recheckBtn && clipListState.progress, JSON.stringify(clipListState));
+  const toolsClosed = await evaluate(`(() => { const m = document.getElementById('cl-more-menu'); const p = m?.querySelector('.clip-tools-pop'); return !!m && !!p && getComputedStyle(p).display === 'none'; })()`);
+  await click('#cl-more-menu summary');
+  await sleep(180);
+  const toolsOpen = await evaluate(`(() => { const m = document.getElementById('cl-more-menu'); return !!m?.open && getComputedStyle(m.querySelector('.clip-tools-pop')).display !== 'none'; })()`);
+  await click('#cl-more-menu summary');
+  await sleep(120);
+  const toolsClosedAgain = await evaluate(`(() => { const p = document.querySelector('#cl-more-menu .clip-tools-pop'); return !!p && getComputedStyle(p).display === 'none'; })()`);
+  check('Clips Tools menu stays compact until opened', toolsClosed && toolsOpen && toolsClosedAgain, JSON.stringify({ toolsClosed, toolsOpen, toolsClosedAgain }));
+  await click('[data-clip-folder-toggle="Smoke Game"]');
+  await sleep(250);
+  const folderCollapsed = await evaluate(`({ cards: document.querySelectorAll('.clip-card').length, expanded: [...document.querySelectorAll('.clip-folder-head')].find(b => b.dataset.clipFolderToggle === 'Smoke Game')?.getAttribute('aria-expanded') || '', heading: document.querySelector('.clip-folder-name')?.textContent?.trim() || '' })`);
+  await click('[data-clip-folder-toggle="Smoke Game"]');
+  const folderReopened = await waitFor(`document.querySelectorAll('.clip-card').length === 1`, 3000);
+  check('Clips are grouped into collapsible folders by folder name', clipListState.folders === 1 && clipListState.noFolderSelect && clipListState.folder === 'Smoke Game' && folderCollapsed.cards === 0 && folderCollapsed.expanded === 'false' && folderReopened, JSON.stringify({ clipListState, folderCollapsed, folderReopened }));
 
   const thumbOk = await waitFor(`(() => { const img = document.querySelector('.clip-thumb-img'); return !!(img && img.complete && img.naturalWidth > 0); })()`, 22000, 250);
   const thumbInfo = await evaluate(`(() => { const img = document.querySelector('.clip-thumb-img'); return img ? { w: img.naturalWidth, h: img.naturalHeight, hasClass: img.closest('.clip-thumb')?.classList.contains('has-thumb') } : null; })()`);
@@ -1838,7 +1873,7 @@ async function main() {
   const paletteHits = await evaluate(`[...document.querySelectorAll('#cmd-list .cmd-item')].filter(e => e.innerText.includes('Go to Info')).length`);
   await evaluate(`[...document.querySelectorAll('#cmd-list .cmd-item')].find(e => e.innerText.includes('Go to Info'))?.click()`);
   await sleep(600);
-  const paletteNav = await evaluate(`document.getElementById('page-title')?.textContent === 'Info' && document.querySelector('.nav-item.active')?.dataset.nav === 'info'`);
+  const paletteNav = await evaluate(`document.getElementById('page-title')?.textContent === 'Info' && document.querySelector('.nav-item.active')?.dataset.nav === 'settings' && document.querySelector('#page-tabs .page-tab.active')?.dataset.tabRoute === 'info'`);
   check('Command palette finds and opens Info', paletteHits === 1 && paletteNav, JSON.stringify({ paletteHits, paletteNav }));
   check('Command palette has Back Up Now, Organize Replay Files, Open Backups Folder and Check Archive Health', paletteExtraOk, JSON.stringify(paletteCommands.slice(0, 30)));
   const darkBefore = await evaluate(`({ accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(), radius: getComputedStyle(document.documentElement).getPropertyValue('--corner-radius').trim(), pattern: document.documentElement.dataset.pattern || '' })`);

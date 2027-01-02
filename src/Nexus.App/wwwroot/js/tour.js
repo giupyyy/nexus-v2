@@ -17,58 +17,46 @@ const STEPS = [
     text: 'Your overview: the live session, Your Games, Career with records, streaks and activity, recent matches, clips and system telemetry. Every card links to its full view.'
   },
   {
-    target: '.nav-item[data-nav="tracker"]',
-    icon: 'radar',
-    title: 'Auto Tracking',
-    text: 'Switch on a game once. NEXUS detects it, records every finished match and ends the session by itself — also while NEXUS runs in the tray. History & stats shows the results per game.'
-  },
-  {
     target: '.nav-item[data-nav="sessions"]',
     icon: 'sessions',
     title: 'Sessions',
-    text: 'Each session stores your replays as read-only copies named after the session (Game 01, Game 02…). Open a session to share it as a PNG, import existing replays, edit match stats, or organize old replay file names.'
-  },
-  {
-    target: '.nav-item[data-nav="compare"]',
-    icon: 'compare',
-    title: 'Compare',
-    text: 'Put two sessions or two matches side by side. See K/D, kills, damage, score, win rate and placement — and save the comparison as an image.'
-  },
-  {
-    target: '.nav-item[data-nav="matches"]',
-    icon: 'matches',
-    title: 'Matches & Stats',
-    text: 'Your replay archive with manual stats, charts, search, sorting and CSV export. Encrypted replays can be completed here by hand.'
-  },
-  {
-    target: '.nav-item[data-nav="tournaments"]',
-    icon: 'trophy',
-    title: 'Tournaments',
-    text: 'Create an event and store sessions from any game in it. Pick a scoring preset or set your own rules; tracked matches and archived replays both count for points.'
+    text: 'Sessions stores your replays as read-only copies. Tabs at the top open Matches & Stats, Auto Tracking, Compare and Tournaments without crowding the sidebar.'
   },
   {
     target: '.nav-item[data-nav="clips"]',
     icon: 'clips',
     title: 'Clips',
-    text: 'A read-only library of your clip folders. Clips are auto-linked to matching teammates in your sessions and play in the built-in player.'
+    text: 'A read-only library of your clip folders, grouped into folders such as Fortnite and Roblox. Clips play in the built-in player and link to matching replays.'
   },
   {
-    target: '.nav-item[data-nav="customization"]',
-    icon: 'palette',
-    title: 'Customization',
-    text: 'Choose a dark preset or the Daylight theme, pick a wallpaper from the gallery or your own image, and control each animation effect separately.'
+    target: '.nav-item[data-nav="replays"]',
+    icon: 'folder',
+    title: 'Replay Copies',
+    text: 'Keeps a second copy of archived replays in Documents\\Nexus Replays, with one folder per game and session. Clips are never copied there.'
+  },
+  {
+    target: '.nav-item[data-nav="insights"]',
+    icon: 'trendUp',
+    title: 'Insights & Search',
+    text: 'Insights compares this week and month with the period before. The Search tab finds sessions, matches, clips, tournaments and notes in one place.'
+  },
+  {
+    target: '.nav-item[data-nav="monitor"]',
+    icon: 'monitor',
+    title: 'System Monitor',
+    text: 'Live CPU, GPU, memory, network, disk and NEXUS memory charts. Click the top-bar CPU, RAM or NEXUS pill to open it at any time.'
   },
   {
     target: '.nav-item[data-nav="settings"]',
     icon: 'settings',
     title: 'Settings & Data',
-    text: 'Settings holds your paths, tray behaviour, backups, updates and this tour. Data & Repair (just above) gives you undo, restore, database repair and the crash log.'
+    text: 'Settings holds your paths, backups, updates and this tour. Tabs at the top open Customization, Data & Repair and Info.'
   },
   {
     target: '#cmd-palette-trigger',
     icon: 'search',
     title: 'Find anything fast',
-    text: 'Press Ctrl+K to search views, actions, sessions, tournaments, tracked matches and clips. Press ? for all shortcuts: L toggles the theme, Alt+1…9 jumps to the first nine views.'
+    text: 'Press Ctrl+K to search views, actions, sessions, tournaments, tracked matches and clips. Press ? for all shortcuts: L toggles the theme and Alt+1…9 jumps between sidebar sections.'
   },
   {
     target: null,

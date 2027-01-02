@@ -87,7 +87,7 @@ public sealed class AppHost : IDisposable
         _tracking.Start();
         _activeGame = _tracking.CurrentOverview.ActiveGame;
 
-        // Automatic data safety: one backup per day (first start of the day), newest 7 kept.
+        // Automatic data safety: one backup per day (first start of the day), newest 10 backups kept in total.
         _dataSafety.SetBackupDirectory(_settings.Current.BackupFolder);
         _ = Task.Run(() => _dataSafety.EnsureAutoBackup());
 

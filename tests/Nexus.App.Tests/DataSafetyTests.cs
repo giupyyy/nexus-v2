@@ -54,30 +54,56 @@ public class DataSafetyTests : IDisposable
     };
 
     [Fact]
-    public void Auto_Backups_Are_Daily_And_Keep_Seven()
+    public void Auto_Backups_Are_Daily_And_Delete_Oldest_Over_Ten()
     {
         var db = new DatabaseService(_dir);
         var safety = new DataSafetyService(db);
         var backupDir = Path.Combine(_dir, "backups");
         Directory.CreateDirectory(backupDir);
 
-        // Older automatic backups with fixed names (not today's date).
-        for (int day = 1; day <= 8; day++)
+        // Older automatic backups with fixed, increasing timestamps (not today's date).
+        for (int day = 1; day <= 12; day++)
         {
             var name = $"nexus-auto-202601{day:00}-120000.db";
-            File.Copy(db.DatabasePath, Path.Combine(backupDir, name), overwrite: true);
+            var path = Path.Combine(backupDir, name);
+            File.Copy(db.DatabasePath, path, overwrite: true);
+            File.SetLastWriteTimeUtc(path, new DateTime(2026, 1, day, 12, 0, 0, DateTimeKind.Utc));
         }
 
         safety.EnsureAutoBackup();
-        var autos = safety.ListBackups().Where(b => b.Kind == "auto").ToList();
-        Assert.Equal(DataSafetyService.AutoBackupKeep, autos.Count);
-        Assert.DoesNotContain(autos, b => b.Name.Contains("20260101"));
-        Assert.DoesNotContain(autos, b => b.Name.Contains("20260102"));
-        Assert.Contains(autos, b => b.Name.StartsWith($"nexus-auto-{DateTime.Now:yyyyMMdd}-"));
+        var backups = safety.ListBackups();
+        Assert.Equal(DataSafetyService.MaxBackups, backups.Count);
+        Assert.Equal(DataSafetyService.MaxBackups, backups.Count(b => b.Kind == "auto"));
+        Assert.DoesNotContain(backups, b => b.Name.Contains("20260101"));
+        Assert.DoesNotContain(backups, b => b.Name.Contains("20260102"));
+        Assert.DoesNotContain(backups, b => b.Name.Contains("20260103"));
+        Assert.Contains(backups, b => b.Name.StartsWith($"nexus-auto-{DateTime.Now:yyyyMMdd}-"));
 
         // Starting again on the same day does not create another automatic backup.
         safety.EnsureAutoBackup();
-        Assert.Equal(DataSafetyService.AutoBackupKeep, safety.ListBackups().Count(b => b.Kind == "auto"));
+        Assert.Equal(DataSafetyService.MaxBackups, safety.ListBackups().Count);
+    }
+
+    [Fact]
+    public void Manual_Backup_Deletes_Oldest_When_Over_Ten_Total()
+    {
+        var db = new DatabaseService(_dir);
+        var safety = new DataSafetyService(db);
+        var backupDir = Path.Combine(_dir, "backups");
+        Directory.CreateDirectory(backupDir);
+
+        for (int i = 1; i <= 10; i++)
+        {
+            var path = Path.Combine(backupDir, $"nexus-manual-202601{i:00}-120000.db");
+            File.Copy(db.DatabasePath, path, overwrite: true);
+            File.SetLastWriteTimeUtc(path, new DateTime(2026, 1, i, 12, 0, 0, DateTimeKind.Utc));
+        }
+
+        var created = safety.CreateBackup("manual");
+        var backups = safety.ListBackups();
+        Assert.Equal(DataSafetyService.MaxBackups, backups.Count);
+        Assert.Contains(backups, b => b.Name == created.Name);
+        Assert.DoesNotContain(backups, b => b.Name == "nexus-manual-20260101-120000.db");
     }
 
     [Fact]

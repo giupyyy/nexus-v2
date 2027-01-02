@@ -154,12 +154,12 @@ public static class CrashLogger
 }
 
 /// <summary>
-/// Data safety: automatic daily backups (keep 7), manual/safety backups,
+/// Data safety: automatic daily backups, manual/safety backups, a total cap of the newest 10 backups,
 /// validated restore and import/export of the whole database file.
 /// </summary>
 public sealed class DataSafetyService
 {
-    public const int AutoBackupKeep = 7;
+    public const int MaxBackups = 10;
 
     private readonly DatabaseService _db;
     private readonly string _defaultBackupDir;
@@ -199,7 +199,7 @@ public sealed class DataSafetyService
         }
     }
 
-    /// <summary>Creates one automatic backup per day (first NEXUS start of the day), keeping the newest 7.</summary>
+    /// <summary>Creates one automatic backup per day (first NEXUS start of the day) and keeps the newest 10 backups in total.</summary>
     public void EnsureAutoBackup()
     {
         try
@@ -212,7 +212,7 @@ public sealed class DataSafetyService
                 if (autos.Any(f => Path.GetFileName(f).StartsWith($"nexus-auto-{today}-", StringComparison.Ordinal))) return;
                 var path = Path.Combine(_backupDir, $"nexus-auto-{DateTime.Now:yyyyMMdd-HHmmss}.db");
                 _db.BackupDatabase(path);
-                PruneAutoBackups();
+                PruneOldestBackups();
             }
         }
         catch (Exception ex)
@@ -221,15 +221,22 @@ public sealed class DataSafetyService
         }
     }
 
-    private void PruneAutoBackups()
+    /// <summary>Keeps only the newest 10 backups in the backup folder and deletes older ones.</summary>
+    private void PruneOldestBackups()
     {
-        var autos = Directory.GetFiles(_backupDir, "nexus-auto-*.db")
-            .OrderByDescending(f => Path.GetFileName(f), StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        foreach (var old in autos.Skip(AutoBackupKeep))
+        try
         {
-            try { File.Delete(old); } catch { }
+            var files = Directory.GetFiles(_backupDir, "nexus-*.db")
+                .Select(f => new FileInfo(f))
+                .OrderByDescending(f => f.LastWriteTimeUtc)
+                .ThenByDescending(f => f.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            foreach (var old in files.Skip(MaxBackups))
+            {
+                try { old.Delete(); } catch { }
+            }
         }
+        catch { }
     }
 
     public BackupInfo CreateBackup(string prefix = "manual")
@@ -244,25 +251,9 @@ public sealed class DataSafetyService
             while (File.Exists(path))
                 path = Path.Combine(_backupDir, $"nexus-{safePrefix}-{stamp}-{n++}.db");
             _db.BackupDatabase(path);
-            if (safePrefix == "safety") PruneBackups("nexus-safety-*.db", 5);
+            PruneOldestBackups();
             return DescribeFile(path);
         }
-    }
-
-    private void PruneBackups(string pattern, int keep)
-    {
-        try
-        {
-            var files = Directory.GetFiles(_backupDir, pattern)
-                .OrderByDescending(File.GetLastWriteTimeUtc)
-                .ThenByDescending(f => Path.GetFileName(f), StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            foreach (var old in files.Skip(keep))
-            {
-                try { File.Delete(old); } catch { }
-            }
-        }
-        catch { }
     }
 
     public List<BackupInfo> ListBackups()

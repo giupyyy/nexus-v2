@@ -2,6 +2,18 @@
 
 Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 
+## [0.20.0] - 2027-01-02
+
+### Added
+
+- **Clip folders by game.** The Clips page groups clips under collapsible folder headings by folder name, for example Fortnite and Roblox, instead of a folder dropdown on the top line. Every folder shows its clip count and linked count. Cards no longer repeat the folder name.
+
+### Changed
+
+- **Shorter sidebar with page tabs.** The sidebar now shows seven primary sections. Matches & Stats, Auto Tracking, Compare and Tournaments sit under the Sessions page tabs. Customization, Data & Repair and Info sit under Settings tabs. Search sits under Insights tabs.
+- **Quieter Clips toolbar.** Search, Favorites and Needs review sit with the clip list. Recheck Links, Top Plays and OBS Settings moved into a Tools menu. Save OBS Clip and Rescan Folders stay visible.
+- **Backups keep the newest 10 in total.** Every new automatic, manual, safety or pre-update backup deletes the oldest backup when the folder has more than 10 backups.
+
 ## [0.19.1] - 2027-01-02
 
 ### Fixed

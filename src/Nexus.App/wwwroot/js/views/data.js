@@ -149,7 +149,7 @@ export async function renderData(root, ctx, options = {}) {
           <div class="stat-tile"><b>${d.trackedMatches ?? 0}</b><span>Tracked matches</span></div>
           <div class="stat-tile"><b>${d.tournaments ?? 0}</b><span>Tournaments</span></div>
           <div class="stat-tile"><b>${fmtBytes((d.databaseBytes ?? 0) + (d.walBytes ?? 0))}</b><span>Database size</span></div>
-          <div class="stat-tile"><b>${autoCount}/${data.autoBackupKeep ?? 7}</b><span>Auto backups kept</span></div>
+          <div class="stat-tile"><b>${backups.length}/${data.maxBackups ?? 10}</b><span>Backups kept</span></div>
         </div>
 
         <!-- Full health check -->
@@ -222,7 +222,7 @@ export async function renderData(root, ctx, options = {}) {
               <div class="card-header" style="margin-bottom:4px">
                 <div>
                   <div class="card-title">${icon('hardDrive', 15)}<span>Automatic &amp; Manual Backups</span></div>
-                  <div class="card-sub">One automatic backup is made per day on first start. NEXUS keeps the newest ${data.autoBackupKeep ?? 7} automatic backups. Manual and safety backups stay until you delete them.</div>
+                  <div class="card-sub">One automatic backup is made per day on first start. NEXUS keeps the newest ${data.maxBackups ?? 10} backups in total and deletes the oldest when a new one is created.</div>
                 </div>
                 <span class="badge ${autoCount > 0 ? 'badge-ok' : ''}">${autoCount} automatic</span>
               </div>

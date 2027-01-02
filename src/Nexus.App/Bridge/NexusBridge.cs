@@ -1624,7 +1624,7 @@ public sealed partial class NexusBridge : IDisposable
             backups = _dataSafety.ListBackups(),
             backupDirectory = _dataSafety.BackupDirectory,
             defaultBackupDirectory = _dataSafety.DefaultBackupDirectory,
-            autoBackupKeep = DataSafetyService.AutoBackupKeep,
+            maxBackups = DataSafetyService.MaxBackups,
             deleted = _db.ListDeleted(50),
             dataDirectory = _db.DataDirectory,
             databasePath = _db.DatabasePath,

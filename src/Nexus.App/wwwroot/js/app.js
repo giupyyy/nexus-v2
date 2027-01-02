@@ -42,6 +42,52 @@ export const NAV_ITEMS = [
 
 const PAGE_MAP = Object.fromEntries(NAV_ITEMS.map((p) => [p.id, p]));
 
+// Page groups keep the sidebar short. Related views share tabs on their parent page.
+export const NAV_GROUPS = [
+  { id: 'sessions', items: ['sessions', 'matches', 'tracker', 'compare', 'tournaments'] },
+  { id: 'insights', items: ['insights', 'search'] },
+  { id: 'settings', items: ['settings', 'customization', 'data', 'info'] }
+];
+
+export const SIDEBAR_NAV_ITEMS = [
+  { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
+  { id: 'sessions', label: 'Sessions', icon: 'sessions' },
+  { id: 'clips', label: 'Clips', icon: 'clips' },
+  { id: 'replays', label: 'Replay Copies', icon: 'folder' },
+  { id: 'insights', label: 'Insights', icon: 'trendUp' },
+  { id: 'monitor', label: 'System Monitor', icon: 'monitor' },
+  { id: 'settings', label: 'Settings', icon: 'settings' }
+];
+
+function groupForPage(pageId) {
+  return NAV_GROUPS.find((g) => g.items.includes(pageId)) || null;
+}
+
+function sidebarIdFor(pageId) {
+  const group = groupForPage(pageId);
+  return group ? group.id : pageId;
+}
+
+function renderPageTabs(activeId) {
+  const host = document.getElementById('page-tabs');
+  if (!host) return;
+  const group = groupForPage(activeId);
+  if (!group) {
+    host.classList.add('hidden');
+    host.innerHTML = '';
+    return;
+  }
+  host.classList.remove('hidden');
+  host.innerHTML = `<div class="page-tabs-inner">${group.items.map((id) => {
+    const item = PAGE_MAP[id];
+    if (!item) return '';
+    return `<button class="page-tab${id === activeId ? ' active' : ''}" type="button" role="tab" aria-selected="${id === activeId}" data-tab-route="${id}">${icon(item.icon, 14)}<span>${esc(item.label)}</span></button>`;
+  }).join('')}</div>`;
+  host.querySelectorAll('.page-tab').forEach((btn) => {
+    btn.addEventListener('click', () => navigate(btn.dataset.tabRoute));
+  });
+}
+
 export const appState = {
   route: 'dashboard',
   activeSession: null,
@@ -66,8 +112,8 @@ export function isNavVisible() {
 }
 
 export function getVisibleNavItems() {
-  // Fixed sidebar: every view is always visible in NAV_ITEMS order (Info sits below Settings).
-  return [...NAV_ITEMS];
+  // Short fixed sidebar. Secondary views sit in page tabs on grouped pages.
+  return [...SIDEBAR_NAV_ITEMS];
 }
 
 async function emitCustomizationStatus(text, state = 'ok') {
@@ -166,9 +212,11 @@ export function navigate(route, options = {}) {
   document.getElementById('page-title').textContent = page.label;
   document.getElementById('page-subtitle').textContent = page.subtitle;
 
+  const sidebarId = sidebarIdFor(page.id);
   document.querySelectorAll('.nav-item').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.nav === page.id);
+    btn.classList.toggle('active', btn.dataset.nav === sidebarId);
   });
+  renderPageTabs(page.id);
 
   if (typeof appState.cleanupFn === 'function') {
     try { appState.cleanupFn(); } catch { }
@@ -251,11 +299,10 @@ function syncThemeButton() {
 export function buildSidebar() {
   const nav = document.getElementById('sidebar-nav');
   nav.innerHTML = getVisibleNavItems().map((item) => `
-    <button class="nav-item" type="button" data-nav="${item.id}" title="${esc(item.label)}">
+    <button class="nav-item${item.id === 'monitor' || item.id === 'settings' ? ' nav-separated' : ''}" type="button" data-nav="${item.id}" title="${esc(item.label)}">
       ${icon(item.icon, 16)}
       <span>${esc(item.label)}</span>
       ${item.id === 'sessions' ? '<span class="nav-badge hidden" id="nav-badge-session"></span>' : ''}
-      ${item.id === 'matches' ? '<span class="nav-badge hidden" id="nav-badge-matches"></span>' : ''}
       ${item.id === 'clips' ? '<span class="nav-badge hidden" id="nav-badge-clips"></span>' : ''}
     </button>
   `).join('');
@@ -554,7 +601,7 @@ function isTypingTarget(target) {
 function openShortcutsModal() {
   const rows = [
     ['Ctrl + K', 'Open the command palette'],
-    ['Alt + 1…9', 'Jump to one of the first nine sidebar views'],
+    ['Alt + 1…9', 'Jump to a sidebar section'],
     ['N', 'Start or stop a session'],
     ['B', 'Add a timed note during a session'],
     ['L', 'Toggle light / dark theme'],
@@ -606,7 +653,7 @@ const PALETTE_GAME_NAMES = {
 
 function openCommandPalette() {
   const actions = [
-    ...getVisibleNavItems().map((p) => ({ label: `Go to ${p.label}`, hint: 'Navigate', icon: p.icon, run: () => navigate(p.id) })),
+    ...NAV_ITEMS.map((p) => ({ label: `Go to ${p.label}`, hint: 'Navigate', icon: p.icon, run: () => navigate(p.id) })),
     {
       label: 'Add Session Note', hint: 'Session', icon: 'info',
       run: () => openQuickNoteModal(shellNoteCtx)
