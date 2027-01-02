@@ -274,6 +274,12 @@ public sealed class AppHost : IDisposable
         try { _tray?.ShowBalloonTip(timeoutMs, title, text, icon); } catch { }
     }
 
+    /// <summary>Shows a Windows tray notice for background jobs such as clip exports.</summary>
+    public void ShowNotice(string title, string text)
+    {
+        ShowBalloon(title, text, WinForms.ToolTipIcon.Info, 5000);
+    }
+
     // ---------- Window lifecycle ----------
 
     public void ShowMainWindow()

@@ -605,10 +605,10 @@ async function main() {
 
   await click('#cl-highlights');
   await waitFor(`!!document.getElementById('highlights-modal') && document.querySelectorAll('#highlights-modal .hl-row').length >= 1`, 4000);
-  const highlightsUi = await evaluate(`({ rows: document.querySelectorAll('#highlights-modal .hl-row').length, reasons: document.querySelectorAll('#highlights-modal .hl-reasons .badge').length, build: !!document.getElementById('hl-build') })`);
+  const highlightsUi = await evaluate(`({ rows: document.querySelectorAll('#highlights-modal .hl-row').length, reasons: document.querySelectorAll('#highlights-modal .hl-reasons .badge').length, fallback: [...document.querySelectorAll('#highlights-modal .hl-reasons .badge')].some(b => b.textContent.trim() === 'Clip'), picked: document.querySelectorAll('#highlights-modal input[data-hl-pick]:checked').length, meta: document.querySelector('#highlights-modal .hl-meta')?.textContent?.trim() || '', build: !!document.getElementById('hl-build') })`);
   await click('#hl-close');
   const highlightsClosed = await waitFor(`!document.getElementById('highlights-modal')`, 3000);
-  check('Auto Highlights ranks clips with reasons and a montage action', highlightsUi.rows === 1 && highlightsUi.reasons >= 1 && highlightsUi.build && highlightsClosed, JSON.stringify({ highlightsUi, highlightsClosed }));
+  check('Auto Highlights ranks clips, shows only real reasons and offers a montage action', highlightsUi.rows === 1 && highlightsUi.reasons === 0 && !highlightsUi.fallback && highlightsUi.picked === 1 && /No linked match/.test(highlightsUi.meta) && highlightsUi.build && highlightsClosed, JSON.stringify({ highlightsUi, highlightsClosed }));
 
   await click('#cl-play-all');
   await waitFor(`!!document.getElementById('pl-modal')`, 4000);
@@ -728,6 +728,121 @@ async function main() {
   await sleep(500);
   const searchCount = await evaluate(`document.querySelectorAll('.clip-card').length`);
   check('Clip favorites filter and search work', favCount === 1 && noMatch.cards === 0 && noMatch.empty && searchCount === 1, JSON.stringify({ favCount, noMatch, searchCount }));
+
+  // 5c-3. Smart titles, local intelligence, clip text search and background export queue.
+  const smartTitle = await evaluate(`(async () => {
+    const inv = window.__nexusInvoke;
+    const list = await inv('clips:list');
+    const c = list[0] || {};
+    const sr = await inv('search:query', { query: 'Fortnite' });
+    const hits = Array.isArray(sr?.clips) ? sr.clips : [];
+    return {
+      title: c.title || '',
+      suggested: c.suggestedTitle || '',
+      cardName: document.querySelector('.clip-name')?.textContent?.trim() || '',
+      searchFound: hits.some((x) => String(x.id) === String(c.id)),
+      searchedTitle: (hits.find((x) => String(x.id) === String(c.id)) || {}).title || ''
+    };
+  })()`);
+  check('Smart titles from linked matches appear on cards and in search',
+    /Fortnite/.test(smartTitle.title) && /5 elims/.test(smartTitle.title) && /Fortnite/.test(smartTitle.cardName) && smartTitle.searchFound && /5 elims/.test(smartTitle.searchedTitle),
+    JSON.stringify(smartTitle));
+
+  const intel = await evaluate(`(async () => {
+    const inv = window.__nexusInvoke;
+    const list = await inv('clips:list');
+    const clip = list[0];
+    const analyzed = await inv('clips:analyzeAll', {});
+    const after = await inv('clips:list');
+    const c2 = (after[0] || {});
+    const setRes = await inv('clips:setTranscript', { id: clip.id, text: 'clutch smoke test words' });
+    const got = await inv('clips:getTranscript', { id: clip.id });
+    const found = await inv('search:query', { query: 'clutch', searchClipText: true });
+    const matches = Array.isArray(found?.clipTextMatches) ? found.clipTextMatches : [];
+    await inv('clips:setTranscript', { id: clip.id, text: '' });
+    const cleared = await inv('clips:getTranscript', { id: clip.id });
+    return {
+      clipId: clip.id,
+      analyzed,
+      setOk: !!setRes?.ok,
+      score: c2.highlightScore,
+      peak: c2.highlightPeakSeconds,
+      gotText: got?.text || '',
+      matches: matches.map((m) => ({ clipId: m.clipId, snippet: m.snippet || '' })),
+      clearedText: cleared?.text || ''
+    };
+  })()`);
+  check('Local highlight analysis and opt-in search inside clip text work',
+    intel.analyzed?.ok && intel.analyzed.analyzed >= 1 && intel.analyzed.failed === 0 && typeof intel.score === 'number' && intel.setOk && /clutch/i.test(intel.gotText) && intel.matches.some((m) => String(m.clipId) === String(intel.clipId) && /clutch/i.test(m.snippet)) && !intel.clearedText,
+    JSON.stringify(intel));
+
+  const watchState = await evaluate(`window.__nexusInvoke('clips:watchStatus')`);
+  check('Clip folder watcher is active for configured clip folders',
+    !!watchState?.enabled && !!watchState?.watching && Array.isArray(watchState?.folders) && watchState.folders.length >= 1,
+    JSON.stringify(watchState));
+
+  const queuePath = join(studioExportDir, 'smoke-social-portrait.mp4');
+  const queueJob = await evaluate(`(async () => {
+    const inv = window.__nexusInvoke;
+    const list = await inv('clips:list');
+    const clip = list[0];
+    const enq = await inv('clips:queueExport', {
+      type: 'trim', clipId: clip.id, startSeconds: 0, endSeconds: 1,
+      title: 'Smoke Social Clip', aspect: 'portrait', resolution: '720p',
+      targetSizeMb: 0, burnTitle: true, outputPath: ${JSON.stringify(queuePath)}
+    });
+    if (!enq?.ok || !enq.job?.id) return { enq };
+    let job = null;
+    const t0 = Date.now();
+    while (Date.now() - t0 < 30000) {
+      const q = await inv('clips:exportQueue');
+      const jobs = Array.isArray(q?.jobs) ? q.jobs : [];
+      job = jobs.find((j) => j.id === enq.job.id) || null;
+      if (job && ['done', 'failed', 'cancelled'].includes(job.status)) break;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return { enqOk: !!enq.ok, job };
+  })()`);
+  check('Background export queue builds a vertical social trim with burned title',
+    queueJob.enqOk && queueJob.job?.status === 'done' && Number(queueJob.job?.progress) === 100 && exportFileOk(queuePath),
+    JSON.stringify(queueJob));
+
+  await click('#cl-exports-btn');
+  await waitFor(`!!document.getElementById('export-queue-modal') && document.querySelectorAll('#export-queue-list .queue-row').length >= 1`, 5000);
+  const queueUi = await evaluate(`({ modal: !!document.getElementById('export-queue-modal'), rows: document.querySelectorAll('#export-queue-list .queue-row').length, done: document.querySelectorAll('#export-queue-list .queue-status.is-done').length, folder: !!document.getElementById('export-queue-open-folder'), refresh: !!document.getElementById('export-queue-refresh') })`);
+  await click('#export-queue-close');
+  const queueClosed = await waitFor(`!document.getElementById('export-queue-modal')`, 3000);
+  check('Export Queue window lists finished jobs with progress and folder controls', queueUi.modal && queueUi.rows >= 1 && queueUi.done >= 1 && queueUi.folder && queueUi.refresh && queueClosed, JSON.stringify({ queueUi, queueClosed }));
+
+  await click('#cl-montage');
+  await waitFor(`!!document.getElementById('montage-modal') && document.querySelectorAll('#montage-list .montage-row').length >= 1`, 4000);
+  const montageSocialUi = await evaluate(`({ aspect: document.getElementById('montage-aspect')?.options?.length || 0, resolution: document.getElementById('montage-resolution')?.options?.length || 0, size: document.getElementById('montage-size')?.options?.length || 0, burn: !!document.getElementById('montage-burn-title'), privacy: !!document.getElementById('montage-privacy'), cutStart: document.querySelectorAll('#montage-list .montage-row .m-start').length, cutEnd: document.querySelectorAll('#montage-list .montage-row .m-end').length, best: document.querySelectorAll('#montage-list .montage-row .m-best').length })`);
+  await click('#montage-close');
+  const montageSocialClosed = await waitFor(`!document.getElementById('montage-modal')`, 3000);
+  check('Montage Builder offers social shapes, target size, burned title, privacy and per-clip best cuts', montageSocialUi.aspect === 3 && montageSocialUi.resolution >= 2 && montageSocialUi.size >= 3 && montageSocialUi.burn && montageSocialUi.privacy && montageSocialUi.cutStart >= 1 && montageSocialUi.cutEnd >= 1 && montageSocialUi.best >= 1 && montageSocialClosed, JSON.stringify({ montageSocialUi, montageSocialClosed }));
+
+  await click('.cl-share');
+  await waitFor(`!!document.getElementById('clip-share-modal')`, 4000);
+  const sharePrivacyUi = await evaluate(`({ title: !!document.getElementById('share-title-input'), hideName: !!document.getElementById('share-hide-name'), hideFolder: !!document.getElementById('share-hide-folder'), hideDate: !!document.getElementById('share-hide-date'), hideSize: !!document.getElementById('share-hide-size'), copyImg: !!document.getElementById('share-copy') })`);
+  await click('#share-close');
+  const sharePrivacyClosed = await waitFor(`!document.getElementById('clip-share-modal')`, 3000);
+  check('Share card offers title and privacy controls for name, date, size and folder', Object.values(sharePrivacyUi).every(Boolean) && sharePrivacyClosed, JSON.stringify({ sharePrivacyUi, sharePrivacyClosed }));
+
+  await click('#cl-duplicates');
+  await waitFor(`!!document.getElementById('dup-modal') && document.querySelectorAll('#dup-body .dup-group').length >= 1`, 6000);
+  await evaluate(`document.querySelector('#dup-body .dup-compare')?.click()`);
+  await waitFor(`document.querySelectorAll('#dup-body .dup-compare-panel video').length >= 1`, 4000);
+  const dupCompareUi = await evaluate(`({ compare: document.querySelectorAll('#dup-body .dup-compare').length, panel: document.querySelectorAll('#dup-body .dup-compare-panel').length, videos: document.querySelectorAll('#dup-body .dup-compare-panel video').length, recycle: document.querySelectorAll('#dup-body .dup-recycle').length })`);
+  await click('#dup-close');
+  const dupCompareClosed = await waitFor(`!document.getElementById('dup-modal')`, 3000);
+  check('Duplicate Cleaner shows side-by-side video preview and a Recycle Bin action', dupCompareUi.compare >= 1 && dupCompareUi.panel >= 1 && dupCompareUi.videos >= 1 && dupCompareUi.recycle >= 1 && dupCompareClosed, JSON.stringify({ dupCompareUi, dupCompareClosed }));
+
+  await click('#cl-review-queue');
+  await waitFor(`!!document.getElementById('review-queue-modal')`, 4000);
+  const reviewUi = await evaluate(`({ close: !!document.getElementById('rq-close'), hasQueue: !!document.getElementById('rq-progress'), empty: !!document.querySelector('#review-queue-modal .rq-empty') })`);
+  await click('#rq-close');
+  const reviewClosed = await waitFor(`!document.getElementById('review-queue-modal')`, 3000);
+  check('Review Queue window opens with batch controls or an empty state', reviewUi.close && (reviewUi.hasQueue || reviewUi.empty) && reviewClosed, JSON.stringify({ reviewUi, reviewClosed }));
 
   // Dashboard stats button opens the tracker History & stats pane directly.
   await nav('dashboard');
@@ -1924,7 +2039,9 @@ async function main() {
   const clipFolderUi = await evaluate(`({ shown: (document.getElementById('clip-folders-list')?.innerText || '').includes('clips'), cards: document.querySelectorAll('#clip-folders-list .folder-card').length, removeBtns: document.querySelectorAll('#clip-folders-list .rm-clip-folder').length, hint: !!document.querySelector('.clip-timing-info'), windowInput: !!document.getElementById('set-window') })`);
   const clipFolderShown = clipFolderUi.shown;
   const updateSettings = await evaluate(`({ autoToggle: !!document.getElementById('set-auto-update'), hasCheck: !!document.getElementById('btn-check-updates'), versionText: document.querySelector('.set-update-row')?.innerText || '' })`);
-  check('Settings has forced updates (no opt-out), version and clip folder cards with an exact timing note', clipFolderUi.shown && clipFolderUi.cards >= 1 && clipFolderUi.removeBtns >= 1 && clipFolderUi.hint && !clipFolderUi.windowInput && !updateSettings.autoToggle && updateSettings.hasCheck && /NEXUS v\d+\.\d+\.\d+/.test(updateSettings.versionText), JSON.stringify({ clipFolderUi, clipFolderShown, updateSettings }));
+  check('Settings has forced updates (no opt-out), version and clip folder cards with an exact timing note', clipFolderUi.shown && clipFolderUi.cards >= 1 && clipFolderUi.removeBtns >= 1 && clipFolderUi.hint && !clipFolderUi.windowInput && !updateSettings.autoToggle && updateSettings.hasCheck && /NEXUS \d+\.\d+\.\d+/.test(updateSettings.versionText), JSON.stringify({ clipFolderUi, clipFolderShown, updateSettings }));
+  const clipIntelToggles = await evaluate(`({ watch: !!document.getElementById('set-clip-watch'), watchOn: document.getElementById('set-clip-watch')?.checked, analysis: !!document.getElementById('set-clip-analysis'), analysisOn: document.getElementById('set-clip-analysis')?.checked, text: !!document.getElementById('set-clip-text-search'), textOn: document.getElementById('set-clip-text-search')?.checked })`);
+  check('Settings has clip folder watch, local highlight analysis and clip text search toggles', clipIntelToggles.watch && clipIntelToggles.watchOn && clipIntelToggles.analysis && clipIntelToggles.text && clipIntelToggles.textOn === false, JSON.stringify(clipIntelToggles));
 
   await click('#set-avatar-remove');
   await sleep(1000);
@@ -2138,6 +2255,22 @@ async function main() {
     exampleOk && naturalOk && naturalSearch.query === 'Clips this month' && naturalSearch.examples >= 3 && naturalSearch.chips.some(t => /Clips/i.test(t)) && naturalSearch.chips.some(t => /month/i.test(t)),
     JSON.stringify(naturalSearch));
 
+  const clipTextToggle = await evaluate(`(async () => {
+    const cb = document.getElementById('search-clip-text');
+    if (!cb) return { ok: false };
+    const before = cb.checked;
+    cb.click();
+    await new Promise((r) => setTimeout(r, 500));
+    const cfg = await window.__nexusInvoke('settings:get');
+    const after = cb.checked;
+    cb.click();
+    await new Promise((r) => setTimeout(r, 500));
+    return { ok: true, before, after, saved: !!cfg?.settings?.clipTextSearchEnabled, hint: document.querySelector('.search-clip-text-text')?.innerText || '' };
+  })()`);
+  check('Search page has an opt-in Search inside clip text toggle saved in settings',
+    clipTextToggle.ok && clipTextToggle.after === true && clipTextToggle.saved && /local/i.test(clipTextToggle.hint),
+    JSON.stringify(clipTextToggle));
+
   await nav('tracker');
   await waitFor(`!!document.getElementById('tracker-health-card') || !!document.querySelector('.tracker-tab[data-pane="games"]')`, 6000);
   if (!(await evaluate(`!!document.getElementById('tracker-health-card')`))) {
@@ -2186,6 +2319,20 @@ async function main() {
     storageUi.moveBtn && storageUi.rows >= 1 && /Archive/i.test(storageUi.title) && /Mirror/i.test(storageUi.title) && storageUi.chips >= 4 &&
     storageMove.ovOk && storageMove.pvOk && storageMove.mvOk && storageMove.movedFiles >= 1 && storageMove.undoOk && storageDiskOk,
     JSON.stringify({ rows: storageUi.rows, chips: storageUi.chips, storageMove, storageDiskOk }));
+  await waitFor(`!!document.getElementById('storage-cleanup-card')`, 6000);
+  const cleanupUi = await evaluate(`(async () => {
+    const r = await window.__nexusInvoke('studio:storageReport');
+    return {
+      card: !!document.getElementById('storage-cleanup-card'),
+      cleanBtn: !!document.getElementById('storage-clean-temp'),
+      backups: !!document.getElementById('storage-open-backups'),
+      exports: !!document.getElementById('storage-open-exports'),
+      apiOk: r?.ok !== false && typeof r?.backupBytes === 'number' && typeof r?.tempBytes === 'number' && typeof r?.reclaimableBytes === 'number'
+    };
+  })()`);
+  check('Data view shows reclaimable space for temp exports, backups and exports',
+    cleanupUi.card && cleanupUi.cleanBtn && cleanupUi.backups && cleanupUi.exports && cleanupUi.apiOk,
+    JSON.stringify(cleanupUi));
 
   const guard = await evaluate(`window.__nexusInvoke('archive:guardCheck')`);
   check('Archive guard returns a quiet background status without repeating alerts',
@@ -2242,6 +2389,9 @@ async function main() {
   check('Migration bundle exports with checksums, previews counts and shows Settings controls',
     mig.ex?.ok && existsSync(bundlePath) && mig.pv?.valid && mig.pv?.includeReplays && mig.pv?.replayFileCount >= 1 && (mig.pv?.counts?.sessions || 0) >= 4 && mig.bad?.valid === false && migModal && migCopy,
     JSON.stringify({ exOk: mig.ex?.ok, bytes: mig.ex?.bytes || 0, replayFiles: mig.pv?.replayFileCount || 0, counts: mig.pv?.counts, badValid: mig.bad?.valid, migModal }));
+  const migWizard = await evaluate(`({ steps: document.querySelectorAll('.mig-step').length, folderCheck: !!document.getElementById('mig-folder-check'), title: /Move NEXUS to a New PC/i.test(document.body.innerText || '') })`);
+  check('Settings shows the Move NEXUS to a New PC wizard with three steps and folder check',
+    migWizard.title && migWizard.steps === 3 && migWizard.folderCheck, JSON.stringify(migWizard));
 
   // 14g-4. v0.16.0: full health check, off-PC backup, manual tracking, OBS clip saving and session bundles.
   const offPcFolder = mkdtempSync(join(tmpdir(), 'nexus-offpc-smoke-'));

@@ -86,6 +86,8 @@ public sealed partial class NexusBridge : IDisposable
 
         // Recheck links made by versions before exact replay timing was stored.
         try { _clips.EnsureExactLinkRecheck(); } catch { }
+        try { InitClipExportQueue(); } catch { }
+        RestartClipFolderWatcher();
     }
 
     /// <summary>Unsubscribes from long-lived services when the window (and its WebView) closes.</summary>
@@ -98,6 +100,7 @@ public sealed partial class NexusBridge : IDisposable
         _watcher.StatusChanged -= _onWatcherStatus;
         _tracking.MatchSaved -= _onTrackingMatch;
         _tracking.StatusChanged -= _onTrackingStatus;
+        DisposeClipFolderWatcher();
     }
 
     public void Emit(string eventName, object? payload)
@@ -259,6 +262,26 @@ public sealed partial class NexusBridge : IDisposable
                 "clips:removeFromIndex" => ClipRemoveFromIndexAction(p),
                 "clips:restoreHidden" => ClipRestoreHiddenAction(),
                 "clips:studioStatus" => ClipStudioStatusAction(),
+                "clips:exportQueue" => ClipExportQueueAction(),
+                "clips:queueExport" => ClipQueueExportAction(p),
+                "clips:cancelExport" => ClipCancelExportAction(p),
+                "clips:retryExport" => ClipRetryExportAction(p),
+                "clips:removeExportJob" => ClipRemoveExportJobAction(p),
+                "clips:analyze" => ClipAnalyzeAction(p),
+                "clips:analyzeAll" => ClipAnalyzeAllAction(p),
+                "clips:searchText" => ClipSearchTextAction(p),
+                "clips:setTranscript" => ClipSetTranscriptAction(p),
+                "clips:getTranscript" => ClipGetTranscriptAction(p),
+                "clips:rebuildTextIndex" => ClipRebuildTextIndexAction(p),
+                "clips:refreshSmartTitles" => ClipRefreshSmartTitlesAction(),
+                "clips:setTitle" => ClipSetTitleAction(p),
+                "clips:watchStatus" => ClipWatchStatusAction(),
+                "clips:watchRestart" => ClipWatchRestartAction(),
+                "clips:recyclePreview" => ClipRecyclePreviewAction(p),
+                "clips:recycleExtraCopies" => ClipRecycleExtrasAction(p),
+                "studio:storageReport" => StudioStorageReportAction(),
+                "studio:cleanTemp" => StudioCleanTempAction(),
+                "studio:openFolder" => StudioOpenFolderAction(p),
                 "replayTiming:check" => _replayTimings.Scan(),
                 "replayTiming:apply" => ApplyReplayTiming(p),
                 "replayTiming:dismiss" => DismissReplayTimingWarning(p),
@@ -1605,6 +1628,7 @@ public sealed partial class NexusBridge : IDisposable
         _watcher.Reconfigure();
         StartupService.Apply(saved.StartWithWindows);
         _tracking.OnSettingsChanged();
+        RestartClipFolderWatcher();
         if (_settings.HasValidClipFolders())
         {
             _ = Task.Run(() => _clips.ScanAndRefresh(_settings.Current.ClipAutoLink));

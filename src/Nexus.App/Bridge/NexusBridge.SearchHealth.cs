@@ -24,7 +24,8 @@ public sealed partial class NexusBridge
             Result = GetString(p, "result").Trim(),
             Favorite = favorite,
             Tag = GetString(p, "tag").Trim(),
-            Limit = GetInt(p, "limit") ?? 25
+            Limit = GetInt(p, "limit") ?? 25,
+            SearchClipText = GetBool(p, "searchClipText") ?? false
         };
         return GlobalSearch.Query(request);
     }

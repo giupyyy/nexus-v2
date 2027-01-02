@@ -3,6 +3,7 @@ import { icon } from '../icons.js';
 import { drawSparkline } from '../charts.js';
 import { esc, fmtBytes, fmtKbps, fmtElapsed, fmtRelative, fmtDuration, fmtDateTime, emptyState, toast } from '../ui.js';
 import { hydrateClipThumbs } from '../clip-thumbs.js';
+import { openSmartRecapModal } from '../clip-studio.js';
 
 const WIDGET_LABELS = {
   hero: 'Overview',
@@ -137,7 +138,10 @@ export async function renderDashboard(root, ctx) {
         <div class="card-title">${icon('clips', 15)}<span>This week in clips</span></div>
         <div class="card-sub">Clips from the last 7 days, ranked by favorites and linked matches.</div>
       </div>
-      <button class="btn btn-sm btn-ghost" id="dash-digest-open" type="button">Open Clips ${icon('arrowRight', 12)}</button>
+      <div class="row-wrap dash-digest-actions" style="gap:6px">
+        <button class="btn btn-sm" id="dash-digest-recap" type="button" title="Build a recap video from this week's clips">${icon('clips', 13)}<span>Build Recap</span></button>
+        <button class="btn btn-sm btn-ghost" id="dash-digest-open" type="button">Open Clips ${icon('arrowRight', 12)}</button>
+      </div>
     </div>
     <div class="dash-digest-grid">
       <div class="dash-digest-stats">
@@ -761,6 +765,20 @@ export async function renderDashboard(root, ctx) {
   });
   root.querySelector('#dash-all-clips')?.addEventListener('click', () => ctx.navigate('clips'));
   root.querySelector('#dash-digest-open')?.addEventListener('click', () => ctx.navigate('clips'));
+  root.querySelector('#dash-digest-recap')?.addEventListener('click', () => {
+    if (weekClips.length === 0) { toast('No clips from the last 7 days to recap yet.', 'warn'); return; }
+    openSmartRecapModal({
+      title: 'This week in clips',
+      clips: weekClips,
+      lines: [
+        `${weekClips.length} clip${weekClips.length === 1 ? '' : 's'} this week`,
+        `${weekLinked} linked to matches`,
+        `${weekFavorites} favorite${weekFavorites === 1 ? '' : 's'}`
+      ],
+      folderName: 'This week',
+      onDone: () => ctx.navigate('dashboard')
+    });
+  });
   root.querySelector('#dash-digest-play')?.addEventListener('click', () => {
     if (weekTopClip) ctx.openClipPlayerModal(weekTopClip, allMatches, () => ctx.navigate('dashboard'));
   });
@@ -822,6 +840,7 @@ export async function renderDashboard(root, ctx) {
   const unsubSys = on('system:snapshot', renderTelemetry);
   const unsubArchived = on('replay:archived', () => ctx.navigate('dashboard'));
   const unsubTracked = on('tracking:match', () => ctx.navigate('dashboard'));
+  const unsubClips = on('clips:changed', () => ctx.navigate('dashboard'));
   const timer = setInterval(() => {
     const tEl = root.querySelector('#dash-session-timer');
     if (tEl && active) tEl.textContent = fmtElapsed(active.startedAtUtc);
@@ -831,6 +850,7 @@ export async function renderDashboard(root, ctx) {
     unsubSys();
     unsubArchived();
     unsubTracked();
+    unsubClips();
     clearInterval(timer);
   };
 }

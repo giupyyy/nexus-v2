@@ -223,9 +223,11 @@ public sealed partial class DatabaseService
             EnsureColumn(conn, "clips", "link_source", "TEXT NULL");
             EnsureColumn(conn, "clips", "needs_review", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumn(conn, "clips", "review_reason", "TEXT NOT NULL DEFAULT ''");
+            EnsureColumn(conn, "clips", "title", "TEXT NOT NULL DEFAULT ''");
             EnsureColumn(conn, "clip_index_exclusions", "file_name", "TEXT NOT NULL DEFAULT ''");
             EnsureColumn(conn, "clip_index_exclusions", "folder_group", "TEXT NOT NULL DEFAULT ''");
             EnsureColumn(conn, "matches", "timing_mismatch_seconds", "INTEGER NULL");
+            EnsureClipIndexSchema(conn);
             using (var clipIndexes = conn.CreateCommand())
             {
                 clipIndexes.CommandText = "CREATE INDEX IF NOT EXISTS idx_clips_session ON clips(session_id); CREATE INDEX IF NOT EXISTS idx_clips_tracked ON clips(tracked_match_id); CREATE INDEX IF NOT EXISTS idx_clips_content_hash ON clips(content_hash);";
@@ -1828,7 +1830,7 @@ public sealed partial class DatabaseService
             using (var delete = conn.CreateCommand())
             {
                 delete.Transaction = tx;
-                delete.CommandText = "DELETE FROM clips WHERE id = $id";
+                delete.CommandText = "DELETE FROM clips WHERE id = $id; DELETE FROM clip_local_analysis WHERE clip_id = $id; DELETE FROM clip_text_index WHERE clip_id = $id;";
                 delete.Parameters.AddWithValue("$id", id);
                 delete.ExecuteNonQuery();
             }
@@ -1920,13 +1922,17 @@ public sealed partial class DatabaseService
                        CASE WHEN tm.id IS NULL THEN NULL ELSE COALESCE(NULLIF(tm.label, ''), NULLIF(tm.map, ''), NULLIF(tm.mode, ''), 'Match') END AS tracked_label,
                        c.link_excluded,
                        c.recorded_at_utc, c.duration_seconds,
-                       c.recorded_time_source, c.content_hash, c.inspected_utc, c.link_source, c.needs_review, c.review_reason
+                       c.recorded_time_source, c.content_hash, c.inspected_utc, c.link_source, c.needs_review, c.review_reason,
+                       COALESCE(c.title, ''), COALESCE(a.highlight_score, 0), a.peak_seconds, COALESCE(a.reasons_json, '[]'),
+                       COALESCE(a.motion_score, 0), COALESCE(a.loudness_score, 0),
+                       CASE WHEN EXISTS (SELECT 1 FROM clip_text_index t WHERE t.clip_id = c.id AND trim(t.text) <> '') THEN 1 ELSE 0 END
                 FROM clips c
                 LEFT JOIN matches m ON m.id = c.match_id
                 LEFT JOIN sessions s ON s.id = c.session_id
                 LEFT JOIN sessions ms ON ms.id = m.session_id
                 LEFT JOIN tracked_matches tm ON tm.id = c.tracked_match_id
                 LEFT JOIN sessions ts ON ts.id = tm.session_id
+                LEFT JOIN clip_local_analysis a ON a.clip_id = c.id
                 ORDER BY c.modified_at_utc DESC
                 """;
             using var r = cmd.ExecuteReader();
@@ -1960,6 +1966,11 @@ public sealed partial class DatabaseService
                     LinkSource = r.IsDBNull(23) ? null : r.GetString(23),
                     NeedsReview = !r.IsDBNull(24) && r.GetInt32(24) != 0,
                     ReviewReason = r.IsDBNull(25) ? null : r.GetString(25),
+                    Title = r.IsDBNull(26) ? string.Empty : r.GetString(26),
+                    HighlightScore = r.IsDBNull(27) ? 0 : r.GetDouble(27),
+                    HighlightPeakSeconds = r.IsDBNull(28) ? null : r.GetDouble(28),
+                    HighlightReasons = ParseReasonsJson(r.IsDBNull(29) ? null : r.GetString(29)),
+                    HasTranscript = !r.IsDBNull(32) && r.GetInt32(32) != 0,
                     TimeSource = r.IsDBNull(18) || string.IsNullOrWhiteSpace(r.GetString(18)) ? "file"
                         : r.IsDBNull(20) || string.IsNullOrWhiteSpace(r.GetString(20)) || r.GetString(20) == "video" ? "video"
                         : r.GetString(20)
@@ -1978,8 +1989,8 @@ public sealed partial class DatabaseService
             using var conn = OpenConnection();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
-                INSERT INTO clips (id, file_name, file_path, folder_group, source_root, file_size_bytes, created_at_utc, modified_at_utc, recorded_at_utc, duration_seconds, recorded_time_source, content_hash, inspected_utc, match_id, session_id, tracked_match_id, link_excluded, is_favorite, tags, notes)
-                VALUES ($id, $name, $path, $group, $root, $size, $created, $mod, $rec, $dur, $tsrc, $hash, $insp, $mid, $sid, $tid, $excluded, $fav, $tags, $notes)
+                INSERT INTO clips (id, file_name, file_path, folder_group, source_root, file_size_bytes, created_at_utc, modified_at_utc, recorded_at_utc, duration_seconds, recorded_time_source, content_hash, inspected_utc, match_id, session_id, tracked_match_id, link_excluded, is_favorite, tags, notes, title)
+                VALUES ($id, $name, $path, $group, $root, $size, $created, $mod, $rec, $dur, $tsrc, $hash, $insp, $mid, $sid, $tid, $excluded, $fav, $tags, $notes, $title)
                 ON CONFLICT(file_path) DO UPDATE SET
                     file_name = excluded.file_name,
                     folder_group = excluded.folder_group,
@@ -2012,11 +2023,12 @@ public sealed partial class DatabaseService
             cmd.Parameters.AddWithValue("$fav", c.IsFavorite ? 1 : 0);
             cmd.Parameters.AddWithValue("$tags", c.Tags ?? string.Empty);
             cmd.Parameters.AddWithValue("$notes", c.Notes ?? string.Empty);
+            cmd.Parameters.AddWithValue("$title", c.Title ?? string.Empty);
             cmd.ExecuteNonQuery();
         }
     }
 
-    public void UpdateClipMetadata(string id, string? matchId, bool isFavorite, string tags, string notes)
+    public void UpdateClipMetadata(string id, string? matchId, bool isFavorite, string tags, string notes, string? title = null)
     {
         lock (_lock)
         {
@@ -2027,7 +2039,8 @@ public sealed partial class DatabaseService
                     match_id = $mid,
                     is_favorite = $fav,
                     tags = $tags,
-                    notes = $notes
+                    notes = $notes,
+                    title = COALESCE($title, title)
                 WHERE id = $id
                 """;
             cmd.Parameters.AddWithValue("$id", id);
@@ -2035,6 +2048,7 @@ public sealed partial class DatabaseService
             cmd.Parameters.AddWithValue("$fav", isFavorite ? 1 : 0);
             cmd.Parameters.AddWithValue("$tags", tags ?? string.Empty);
             cmd.Parameters.AddWithValue("$notes", notes ?? string.Empty);
+            cmd.Parameters.AddWithValue("$title", (object?)title ?? DBNull.Value);
             cmd.ExecuteNonQuery();
         }
     }

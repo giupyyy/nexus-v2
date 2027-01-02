@@ -29,6 +29,13 @@ public sealed class LinkRecheckResult
     public int ManualSkipped { get; set; }
 }
 
+public sealed class ClipAnalysisBatchResult
+{
+    public int Analyzed { get; set; }
+    public int Failed { get; set; }
+    public int Remaining { get; set; }
+}
+
 public sealed class ClipLibraryService
 {
     private static readonly HashSet<string> SupportedExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -283,6 +290,15 @@ public sealed class ClipLibraryService
             if (linked > 0) clips = GetAllWithSuggestions();
         }
         FinishScan();
+        // Local, opt-in background work: never blocks the scan result and never leaves this PC.
+        try
+        {
+            if (_settings.Current.ClipLocalAnalysisEnabled)
+                _ = Task.Run(() => AnalyzeAllMissing(force: false));
+            if (_settings.Current.ClipTextSearchEnabled)
+                _ = Task.Run(() => ClipTextIndexService.RebuildAsync(_db, _db.GetClips(), includeWhisper: true, force: false, CancellationToken.None));
+        }
+        catch { }
         return clips;
     }
 
@@ -379,6 +395,8 @@ public sealed class ClipLibraryService
             clip.SuggestedTrackedMatchId = best.TrackedMatchId;
         }
 
+        ApplySmartSuggestions(clips);
+
         // Content duplicates are shown and counted once.
         var visible = ClipCollectionHelper.CollapseDuplicates(clips);
         ApplyReviewFlags(visible);
@@ -390,8 +408,233 @@ public sealed class ClipLibraryService
         var clip = _db.GetClips().FirstOrDefault(c => string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase));
         if (clip == null) return null;
         NormalizeClips(new[] { clip });
+        ApplySmartSuggestions(new[] { clip });
         clip.MediaUrl = MediaUrl(clip.Id);
         return clip;
+    }
+
+    // ---------- Smart titles/tags from linked matches ----------
+
+    private static readonly HashSet<string> TacticalGames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "valorant", "cs2", "counterstrike", "counter-strike", "counter-strike 2", "lol", "leagueoflegends", "league of legends", "dota2"
+    };
+
+    private static string GameDisplayName(string? raw)
+    {
+        var game = (raw ?? string.Empty).Trim();
+        if (game.Length == 0) return string.Empty;
+        return game.ToLowerInvariant() switch
+        {
+            "fortnite" => "Fortnite",
+            "valorant" => "Valorant",
+            "cs2" or "counterstrike" or "counter-strike" or "counter-strike-2" => "Counter-Strike 2",
+            "lol" or "leagueoflegends" or "league of legends" => "League of Legends",
+            "dota2" or "dota" => "Dota 2",
+            "pubg" or "battlegrounds" => "PUBG: Battlegrounds",
+            "rocketleague" or "rocket league" => "Rocket League",
+            "apex" => "Apex Legends",
+            "overwatch" => "Overwatch",
+            _ => CultureInfo.InvariantCulture.TextInfo.ToTitleCase(game.Replace('-', ' '))
+        };
+    }
+
+    private static string SlugToken(string? value)
+    {
+        var clean = (value ?? string.Empty).Trim().ToLowerInvariant();
+        var sb = new StringBuilder();
+        foreach (var ch in clean)
+        {
+            if (char.IsLetterOrDigit(ch)) sb.Append(ch);
+            else if (ch == ' ' || ch == '-' || ch == '_' || ch == ':')
+            {
+                if (sb.Length > 0 && sb[^1] != '-') sb.Append('-');
+            }
+        }
+        return sb.ToString().Trim('-');
+    }
+
+    private (string Title, string Tags) ComputeSmartMetadata(ClipRecord clip)
+    {
+        string gameRaw = string.Empty;
+        string game = string.Empty;
+        bool isWin = false;
+        bool hasLoss = false;
+        int? placement = null;
+        int? primary = null; // eliminations / kills
+        int? deaths = null;
+        int? assists = null;
+        bool tactical = false;
+
+        if (!string.IsNullOrWhiteSpace(clip.MatchId))
+        {
+            var match = _db.GetMatchById(clip.MatchId);
+            if (match == null) return (string.Empty, string.Empty);
+            var session = !string.IsNullOrWhiteSpace(match.SessionId) ? _db.GetSessionById(match.SessionId) : null;
+            gameRaw = (session?.Game ?? string.Empty).Trim();
+            placement = match.Placement;
+            isWin = placement == 1;
+            hasLoss = placement.HasValue && placement.Value > 1;
+            primary = match.Eliminations;
+            deaths = match.Deaths;
+            assists = match.Assists;
+            game = GameDisplayName(gameRaw);
+            tactical = TacticalGames.Contains(gameRaw) || TacticalGames.Contains(game);
+        }
+        else if (!string.IsNullOrWhiteSpace(clip.TrackedMatchId))
+        {
+            var tracked = _db.GetTrackedMatchById(clip.TrackedMatchId);
+            if (tracked == null) return (string.Empty, string.Empty);
+            gameRaw = (tracked.Game ?? string.Empty).Trim();
+            placement = tracked.Placement;
+            isWin = tracked.Win == true || placement == 1;
+            hasLoss = tracked.Win == false || (placement.HasValue && placement.Value > 1);
+            primary = tracked.Kills;
+            deaths = tracked.Deaths;
+            assists = tracked.Assists;
+            game = GameDisplayName(gameRaw);
+            if (game.Length == 0) game = GameDisplayName(tracked.Label);
+            tactical = TacticalGames.Contains(gameRaw) || TacticalGames.Contains(game);
+        }
+        else
+        {
+            return (string.Empty, string.Empty);
+        }
+
+        if (game.Length == 0) game = "Match";
+        var parts = new List<string> { game };
+        if (isWin) parts.Add("Win");
+        else if (hasLoss)
+        {
+            if (placement.HasValue && placement.Value > 1) parts.Add("#" + placement.Value);
+            else parts.Add("Loss");
+        }
+
+        string? performance = null;
+        if (tactical)
+        {
+            if (primary.HasValue || deaths.HasValue || assists.HasValue)
+            {
+                if (deaths.HasValue || assists.HasValue)
+                    performance = $"{primary ?? 0}/{deaths ?? 0}/{assists ?? 0}";
+                else
+                    performance = $"{primary ?? 0} kills";
+            }
+        }
+        else if (primary.HasValue)
+        {
+            performance = $"{primary.Value} elims";
+        }
+        if (!string.IsNullOrWhiteSpace(performance)) parts.Add(performance!);
+        if (parts.Count == 1) parts.Add("Match");
+
+        var title = string.Join(" · ", parts);
+        var tags = new List<string>();
+        var gameTag = SlugToken(gameRaw.Length > 0 ? gameRaw : game);
+        if (gameTag.Length > 0) tags.Add(gameTag);
+        if (isWin) tags.Add("win");
+        else if (hasLoss) tags.Add("loss");
+        if (!string.IsNullOrWhiteSpace(performance))
+        {
+            if (tactical && performance!.Contains('/')) tags.Add(performance.Replace('/', '-'));
+            else if (tactical) tags.Add(performance.Split(' ')[0] + "-kills");
+            else tags.Add($"{primary}-elims");
+        }
+        var tagString = string.Join(", ", tags.Where(t => t.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase));
+        return (title, tagString);
+    }
+
+    private void ApplySmartSuggestions(IEnumerable<ClipRecord> clips)
+    {
+        foreach (var clip in clips)
+        {
+            var (title, tags) = ComputeSmartMetadata(clip);
+            clip.SuggestedTitle = title;
+            clip.SuggestedTags = tags;
+        }
+    }
+
+    /// <summary>Fills empty titles and tags for linked clips from match data. Never overrides user text.</summary>
+    public int RefreshSmartTitles()
+    {
+        var updated = 0;
+        foreach (var clip in _db.GetClips())
+        {
+            if (string.IsNullOrWhiteSpace(clip.MatchId) && string.IsNullOrWhiteSpace(clip.TrackedMatchId)) continue;
+            var (title, tags) = ComputeSmartMetadata(clip);
+            var changed = false;
+            if (string.IsNullOrWhiteSpace(clip.Title) && !string.IsNullOrWhiteSpace(title))
+                changed |= _db.SetClipTitleIfEmpty(clip.Id, title);
+            if (string.IsNullOrWhiteSpace(clip.Tags) && !string.IsNullOrWhiteSpace(tags))
+                changed |= _db.SetClipTagsIfEmpty(clip.Id, tags);
+            if (changed) updated++;
+        }
+        return updated;
+    }
+
+    public bool SetClipTitle(string id, string? title)
+    {
+        var existing = _db.GetClips().FirstOrDefault(c => string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (existing == null) throw new InvalidOperationException("Clip was not found.");
+        _db.UpdateClipTitle(existing.Id, title);
+        return true;
+    }
+
+    private void ApplySmartMetadataIfEmpty(string id)
+    {
+        var updated = _db.GetClips().FirstOrDefault(c => string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (updated == null) return;
+        var (title, tags) = ComputeSmartMetadata(updated);
+        if (string.IsNullOrWhiteSpace(updated.Title) && !string.IsNullOrWhiteSpace(title))
+            _db.SetClipTitleIfEmpty(id, title);
+        if (string.IsNullOrWhiteSpace(updated.Tags) && !string.IsNullOrWhiteSpace(tags))
+            _db.SetClipTagsIfEmpty(id, tags);
+    }
+
+    // ---------- Local highlight analysis ----------
+
+    /// <summary>Analyzes one clip locally and saves the highlight score and peak time.</summary>
+    public ClipAnalysisResult AnalyzeClip(string id)
+    {
+        var clip = _db.GetClips().FirstOrDefault(c => string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (clip == null) return new ClipAnalysisResult { Ok = false, Message = "Clip was not found." };
+        var result = ClipAnalysisService.AnalyzeAsync(clip.FilePath).GetAwaiter().GetResult();
+        if (result.Ok)
+        {
+            _db.SaveClipAnalysis(clip.Id, result.MotionScore, result.LoudnessScore, result.HighlightScore, result.PeakSeconds, result.Reasons);
+        }
+        return result;
+    }
+
+    /// <summary>Analyzes every clip without a saved analysis (or all clips when force is true).</summary>
+    public ClipAnalysisBatchResult AnalyzeAllMissing(bool force = false, CancellationToken ct = default)
+    {
+        var result = new ClipAnalysisBatchResult();
+        var clips = _db.GetClips();
+        var existing = force
+            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(_db.GetAllClipAnalyses().Keys, StringComparer.OrdinalIgnoreCase);
+        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var clip in clips)
+        {
+            if (ct.IsCancellationRequested) break;
+            if (!force && existing.Contains(clip.Id)) continue;
+            if (string.IsNullOrWhiteSpace(clip.FilePath) || !File.Exists(clip.FilePath)) { result.Failed++; continue; }
+            if (!seenPaths.Add(clip.FilePath)) continue;
+            var analysis = ClipAnalysisService.AnalyzeAsync(clip.FilePath, ct).GetAwaiter().GetResult();
+            if (analysis.Ok)
+            {
+                _db.SaveClipAnalysis(clip.Id, analysis.MotionScore, analysis.LoudnessScore, analysis.HighlightScore, analysis.PeakSeconds, analysis.Reasons);
+                result.Analyzed++;
+            }
+            else
+            {
+                result.Failed++;
+            }
+        }
+        var after = _db.GetAllClipAnalyses();
+        result.Remaining = _db.GetClips().Count(c => !after.ContainsKey(c.Id));
+        return result;
     }
 
     private static string SafeFullPath(string path)
@@ -584,6 +827,7 @@ public sealed class ClipLibraryService
                 _db.UpdateClipMetadata(id, null, isFavorite, tags, notes);
                 // Explicit Remove link also removes tracked/session-time links and keeps it unlinked.
                 _db.UpdateClipLink(id, null, null, null, true, null);
+                ApplySmartMetadataIfEmpty(id);
                 return;
             }
             if (!string.IsNullOrEmpty(existing.TrackedMatchId)
@@ -591,10 +835,12 @@ public sealed class ClipLibraryService
             {
                 // Keep tracked/session links when the user only edits favorite, tags or notes.
                 _db.UpdateClipMetadata(id, null, isFavorite, tags, notes);
+                ApplySmartMetadataIfEmpty(id);
                 return;
             }
             _db.UpdateClipMetadata(id, null, isFavorite, tags, notes);
             _db.UpdateClipLink(id, null, null, null, true, null);
+            ApplySmartMetadataIfEmpty(id);
             return;
         }
 
@@ -603,6 +849,7 @@ public sealed class ClipLibraryService
         {
             _db.UpdateClipMetadata(id, targetId, isFavorite, tags, notes);
             _db.UpdateClipLink(id, targetId, archived.SessionId, null, false, "manual");
+            ApplySmartMetadataIfEmpty(id);
             return;
         }
 
@@ -611,11 +858,13 @@ public sealed class ClipLibraryService
             var sessionId = _db.GetTrackedMatchSessionId(targetId);
             _db.UpdateClipMetadata(id, null, isFavorite, tags, notes);
             _db.UpdateClipLink(id, null, sessionId, targetId, false, "manual");
+            ApplySmartMetadataIfEmpty(id);
             return;
         }
 
         _db.UpdateClipMetadata(id, targetId, isFavorite, tags, notes);
         _db.UpdateClipLink(id, targetId, null, null, false, "manual");
+        ApplySmartMetadataIfEmpty(id);
     }
 
     /// <summary>Sets a manual clip start time (UTC ISO), or clears the override when null and re-reads the video.</summary>
@@ -770,6 +1019,7 @@ public sealed class ClipLibraryService
             }
         }
 
+        RefreshSmartTitles();
         return result;
     }
 
@@ -825,6 +1075,7 @@ public sealed class ClipLibraryService
             }
         }
 
+        if (autoLink) RefreshSmartTitles();
         var allClips = _db.GetClips();
         NormalizeClips(allClips);
         foreach (var clip in allClips)
@@ -1050,16 +1301,19 @@ public sealed class ClipLibraryService
             if (!string.IsNullOrEmpty(clip.SuggestedTrackedMatchId))
             {
                 _db.UpdateClipLink(clip.Id, null, clip.SuggestedSessionId, clip.SuggestedTrackedMatchId, false, "auto");
+                ApplySmartMetadataIfEmpty(clip.Id);
                 linked++;
             }
             else if (!string.IsNullOrEmpty(clip.SuggestedMatchId) && _db.GetMatchById(clip.SuggestedMatchId) != null)
             {
                 _db.UpdateClipLink(clip.Id, clip.SuggestedMatchId, clip.SuggestedSessionId, null, false, "auto");
+                ApplySmartMetadataIfEmpty(clip.Id);
                 linked++;
             }
             else if (!string.IsNullOrEmpty(clip.SuggestedSessionId))
             {
                 _db.UpdateClipLink(clip.Id, null, clip.SuggestedSessionId, null, false, "auto");
+                ApplySmartMetadataIfEmpty(clip.Id);
                 linked++;
             }
         }

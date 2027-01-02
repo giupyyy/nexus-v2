@@ -2,6 +2,26 @@
 
 This guide is for publishing a new NEXUS version to GitHub Releases so users can download it and the in-app update check (on startup, in Settings, and in the command palette) can find it.
 
+## Version naming and order
+
+NEXUS uses `MAJOR.MINOR.PATCH` in release order, starting at `1.0.0`:
+
+- **MAJOR** (`2.0.0`): breaking changes or a large redesign.
+- **MINOR** (`1.1.0`): new features, backwards compatible.
+- **PATCH** (`1.0.1`): bug fixes only.
+
+Use these exact forms so every release sorts the same way:
+
+| Item | Form | Example |
+| --- | --- | --- |
+| Release title | `NEXUS X.Y.Z` | `NEXUS 1.0.0` |
+| Git tag | `vX.Y.Z` | `v1.0.0` |
+| Installer file | `NEXUS-Setup-X.Y.Z.exe` | `NEXUS-Setup-1.0.0.exe` |
+| Portable file | `NEXUS-win-x64.zip` | `NEXUS-win-x64.zip` |
+| Workflow input | `X.Y.Z` (no `v`) | `1.0.0` |
+
+Number releases in one line: `1.0.0`, `1.0.1`, `1.1.0`, `2.0.0`. Do not skip backwards, reuse a number, or put `v` in the release title or workflow input. Older `0.x` releases stay as they are so update checks and download links keep working.
+
 ## Before you publish
 
 1. Make sure the changes are merged into the default branch (`main`) and the **Build NEXUS (Windows x64)** workflow passes on it.
@@ -15,7 +35,7 @@ This guide is for publishing a new NEXUS version to GitHub Releases so users can
 2. Go to **Actions → Publish NEXUS Release**.
 3. Click **Run workflow**.
 4. Select the branch `main`.
-5. Enter the version **without** the `v` prefix, for example `0.3.0`.
+5. Enter the version **without** the `v` prefix, for example `1.0.0`.
 6. Leave **Mark as a pre-release** off for a normal release.
 7. Click **Run workflow**.
 
@@ -26,7 +46,7 @@ The workflow does all of the following:
 - Publishes the self-contained Windows x64 app with the entered version.
 - Creates `NEXUS-win-x64.zip`.
 - Installs Inno Setup and builds `NEXUS-Setup-<version>.exe`.
-- Creates the tag `v<version>` at the built commit.
+- Creates the tag `v<version>` at the built commit and names the release `NEXUS <version>`.
 - Publishes a GitHub Release with both files attached and generates release notes.
 
 When it finishes, open the **Releases** page to check the assets and notes. Users can download the installer or portable ZIP. The in-app update check reads the latest non-prerelease release.
@@ -44,8 +64,8 @@ If you prefer git tags:
 3. Create and push the matching tag:
 
    ```powershell
-   git tag v0.3.1
-   git push origin v0.3.1
+   git tag v1.0.1
+   git push origin v1.0.1
    ```
 
 The **Build NEXUS (Windows x64)** workflow runs on the tag, builds the app, ZIP and installer, and publishes the GitHub Release for that tag.

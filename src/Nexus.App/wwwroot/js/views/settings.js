@@ -93,6 +93,9 @@ export async function renderSettings(root, ctx) {
     s.autoImportReplays = root.querySelector('#set-auto-import')?.checked ?? false;
     s.archiveGuardEnabled = root.querySelector('#set-archive-guard')?.checked ?? true;
     s.clipAutoLink = root.querySelector('#set-clip-autolink')?.checked ?? true;
+    s.clipFolderWatchEnabled = root.querySelector('#set-clip-watch')?.checked ?? (s.clipFolderWatchEnabled !== false);
+    s.clipLocalAnalysisEnabled = root.querySelector('#set-clip-analysis')?.checked ?? Boolean(s.clipLocalAnalysisEnabled);
+    s.clipTextSearchEnabled = root.querySelector('#set-clip-text-search')?.checked ?? Boolean(s.clipTextSearchEnabled);
   };
 
   const persist = async (showToast = true) => {
@@ -123,6 +126,7 @@ export async function renderSettings(root, ctx) {
       try {
         await persist(false);
         paintStatus();
+        refreshMigrationFolderCheck();
       } catch (err) {
         toast(err.message || 'Could not save settings.', 'error');
       }
@@ -158,6 +162,119 @@ export async function renderSettings(root, ctx) {
         </div>
         ${buttons ? `<div class="folder-card-actions">${buttons}</div>` : ''}
       </div>`;
+  };
+
+  const normalizeFolder = (p) => String(p || '').trim().replace(/[\\/]+$/, '').replace(/\//g, '\\').toLowerCase();
+
+  const reloadSettingsFromServer = async () => {
+    try {
+      const fresh = await invoke('settings:get');
+      if (fresh?.settings) Object.assign(s, JSON.parse(JSON.stringify(fresh.settings)));
+      clipFolders = (s.clipFolders || []).slice();
+      if (fresh && typeof fresh === 'object') Object.assign(cfg, fresh);
+      if (fresh?.profile) {
+        profile.displayName = fresh.profile.displayName || '';
+        profile.avatarDataUrl = fresh.profile.avatarDataUrl || '';
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const replaceClipFolder = async (oldPath) => {
+    if (!oldPath) return;
+    let picked = '';
+    try {
+      picked = await invoke('dialog:pickFolder', { title: 'Choose the new location for this clip folder' });
+    } catch (err) {
+      toast(err.message || 'Could not open the folder picker.', 'error');
+      return;
+    }
+    if (!picked) return;
+    syncFormToState();
+    const oldKey = normalizeFolder(oldPath);
+    const pickedKey = normalizeFolder(picked);
+    const list = clipFolders.slice();
+    const idx = list.findIndex((f) => normalizeFolder(f) === oldKey);
+    if (idx >= 0) list[idx] = picked;
+    else if (!list.some((f) => normalizeFolder(f) === pickedKey)) list.push(picked);
+    const deduped = [];
+    const seen = new Set();
+    for (const f of list) {
+      const key = normalizeFolder(f);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      deduped.push(f);
+    }
+    clipFolders = deduped;
+    clearTimeout(settingsTimer);
+    settingsTimer = null;
+    await persist(false);
+    render();
+    toast('Clip folder updated. NEXUS will scan the new folder.', 'ok');
+  };
+
+  const refreshMigrationFolderCheck = async () => {
+    const holder = root.querySelector('#mig-folder-check');
+    if (!holder) return;
+    const folders = clipFolders.slice();
+    if (!folders.length) {
+      holder.innerHTML = `<div class="mig-folder-empty">${icon('folder', 14)}<span>No clip folders are set. Add one in the Clips section above.</span></div>`;
+      return;
+    }
+    holder.innerHTML = `<div class="mig-folder-empty">Checking clip folders…</div>`;
+    let status = null;
+    try {
+      status = await invoke('clips:watchRestart');
+    } catch {
+      try { status = await invoke('clips:watchStatus'); } catch { status = null; }
+    }
+    const currentHolder = root.querySelector('#mig-folder-check');
+    if (!currentHolder) return;
+    const watched = new Set((Array.isArray(status?.folders) ? status.folders : []).map(normalizeFolder));
+    const watchChecked = Boolean(status && !status.lastError && s.clipFolderWatchEnabled !== false);
+    const missing = folders.filter((f) => watchChecked && !watched.has(normalizeFolder(f)));
+    currentHolder.innerHTML = `
+      <div class="mig-folder-list">
+        ${folders.map((f) => {
+          const found = watched.has(normalizeFolder(f));
+          const isMissing = watchChecked && !found;
+          const pill = found
+            ? '<span class="badge badge-ok mig-folder-pill">Found</span>'
+            : isMissing
+              ? '<span class="badge badge-warn mig-folder-pill">Missing</span>'
+              : '<span class="badge mig-folder-pill">Not checked</span>';
+          const action = isMissing
+            ? `<button class="btn btn-xs mig-folder-replace" data-old="${esc(f)}" type="button">${icon('folder', 11)}<span>Choose folder…</span></button>`
+            : '';
+          return `<div class="mig-folder-row ${isMissing ? 'is-missing' : ''}">
+            <span class="mig-folder-ic" aria-hidden="true">${icon('folder', 14)}</span>
+            <div class="mig-folder-info">
+              <div class="mig-folder-name">${esc(folderLeaf(f) || f)} ${pill}</div>
+              <div class="mig-folder-path mono" title="${esc(f)}">${esc(f)}</div>
+            </div>
+            ${action}
+          </div>`;
+        }).join('')}
+      </div>
+      ${!watchChecked
+        ? `<div class="mig-folder-hint">Folder watch is off, so NEXUS cannot check these paths now. Turn on “Watch clip folders” and save to check them.</div>`
+        : missing.length
+          ? `<div class="mig-folder-hint mig-folder-hint-row"><button class="btn btn-xs btn-primary" id="mig-remap-folder" data-old="${esc(missing[0])}" type="button">${icon('folder', 11)}<span>Choose missing folder…</span></button><span>Replace the first missing folder, or use a row button.</span></div>`
+          : `<div class="mig-folder-hint mig-folder-hint-row"><span class="mig-folder-ok-ic">${icon('check', 12)}</span><span>${folders.length === 1 ? 'Clip folder found' : 'All clip folders found'}. Clip links and tags are ready.</span></div>`}
+    `;
+    currentHolder.querySelectorAll('.mig-folder-replace, #mig-remap-folder').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (btn.disabled) return;
+        btn.disabled = true;
+        try { await replaceClipFolder(btn.dataset.old || ''); }
+        catch (err) {
+          toast(err.message || 'Could not replace the clip folder.', 'error');
+          btn.disabled = false;
+        }
+      });
+    });
   };
 
   const render = () => {
@@ -255,6 +372,11 @@ export async function renderSettings(root, ctx) {
               </div>
               <div class="set-note">${icon('shield', 13)}<span>Read-only clip indexing. Choose a folder to scan your clips; files are never moved or changed. OBS Studio clip saving is set up on the Clips page.</span></div>
               ${toggleRow({ id: 'set-clip-autolink', title: 'Link clips to matches and sessions automatically', desc: 'When NEXUS scans clips, a clip is linked to a replay only when the clip time overlaps that replay\'s real start time and length. Linked clips also show in that session. You can remove a link on the Clips page.', checked: s.clipAutoLink !== false })}
+              <div class="set-clip-options">
+                ${toggleRow({ id: 'set-clip-watch', title: 'Watch clip folders', desc: 'Index new clips from OBS and recorders automatically. Unfinished files are ignored.', checked: s.clipFolderWatchEnabled !== false })}
+                ${toggleRow({ id: 'set-clip-analysis', title: 'Analyze sound and motion for highlights', desc: 'Finds loud and fast moments locally with FFmpeg. Nothing leaves this PC.', checked: Boolean(s.clipLocalAnalysisEnabled) })}
+                ${toggleRow({ id: 'set-clip-text-search', title: 'Search inside clip text', desc: 'Builds a local text index from transcripts and matching .srt/.txt files. Off by default.', checked: Boolean(s.clipTextSearchEnabled) })}
+              </div>
               <div class="stack-8" id="clip-folders-list">
                 ${clipFolders.length === 0
                   ? `<div class="folder-empty">${icon('folder', 16)}<span><strong>No clips folders yet.</strong> Add a folder with your clips. NEXUS only reads files and never moves or changes them.</span></div>`
@@ -317,14 +439,32 @@ export async function renderSettings(root, ctx) {
               </div>
             </section>
 
-            <section class="card set-card" id="migration-card">
+            <section class="card set-card mig-wizard" id="migration-card">
               <div class="set-card-head">
-                <div class="set-card-title">${icon('external', 15)}<span>Move to a New PC</span></div>
+                <div class="set-card-title">${icon('external', 15)}<span>Move NEXUS to a New PC</span></div>
+                <span class="badge">3 steps</span>
               </div>
-              <div class="set-note">${icon('shield', 13)}<span>Export one bundle with your database, settings, themes, profile, archive manifest and checksums. Replay files are optional. Import it on another PC with a preview.</span></div>
-              <div class="row-wrap">
-                <button class="btn btn-sm btn-primary" id="mig-export" type="button">${icon('download', 14)}<span>Export Bundle…</span></button>
-                <button class="btn btn-sm" id="mig-import" type="button">${icon('upload', 14)}<span>Import Bundle…</span></button>
+              <div class="set-note">${icon('shield', 13)}<span>Your bundle includes settings, sessions, matches, clip tags, covers, links and hidden duplicates. Replay files are optional. Import uses a preview.</span></div>
+              <div class="mig-steps">
+                <div class="mig-step">
+                  <div class="mig-step-head"><span class="mig-step-num">1</span><span class="mig-step-title">Export on this PC</span></div>
+                  <div class="mig-step-desc">Save one bundle file with the database, settings, themes, profile, archive manifest and checksums. Add replay files only if you need them.</div>
+                  <div class="row-wrap">
+                    <button class="btn btn-sm btn-primary" id="mig-export" type="button">${icon('download', 14)}<span>Export Bundle…</span></button>
+                  </div>
+                </div>
+                <div class="mig-step">
+                  <div class="mig-step-head"><span class="mig-step-num">2</span><span class="mig-step-title">Import on the new PC</span></div>
+                  <div class="mig-step-desc">Open the bundle on the new PC, check the preview and import it. NEXUS saves a safety backup first. Clip tags, covers and links come with the database.</div>
+                  <div class="row-wrap">
+                    <button class="btn btn-sm" id="mig-import" type="button">${icon('upload', 14)}<span>Import Bundle…</span></button>
+                  </div>
+                </div>
+                <div class="mig-step">
+                  <div class="mig-step-head"><span class="mig-step-num">3</span><span class="mig-step-title">Check clip folders after import</span></div>
+                  <div class="mig-step-desc">Imported links keep working when the clip folder is at the same path. If a folder moved, choose its new location here.</div>
+                  <div id="mig-folder-check" class="mig-folder-check"><div class="mig-folder-empty">Checking clip folders…</div></div>
+                </div>
               </div>
             </section>
 
@@ -338,7 +478,7 @@ export async function renderSettings(root, ctx) {
               </div>
               <div class="set-update-row">
                 <div>
-                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.22.0')}</div>
+                  <div style="font-weight:600;font-size:12.5px">NEXUS ${esc(cfg.appVersion || '1.0.0')}</div>
                   <div class="set-hint">NEXUS checks for a newer version when it starts. Updates are optional: choose Update now, or close the window and update later.</div>
                 </div>
                 <button class="btn btn-sm" id="btn-check-updates" type="button">${icon('refresh', 14)}<span>Check for Updates</span></button>
@@ -390,7 +530,7 @@ export async function renderSettings(root, ctx) {
       paintFolderCard('set-archive', root.querySelector('#set-archive')?.value ?? '');
       paintFolderCard('set-backup-folder', root.querySelector('#set-backup-folder')?.value ?? '');
     };
-    root.querySelectorAll('#set-demos, #set-archive, #set-backup-folder, #set-mode, #set-track-all, #set-confirm, #set-tray, #set-startup, #set-notify, #set-auto-import, #set-clip-autolink').forEach((el) => {
+    root.querySelectorAll('#set-demos, #set-archive, #set-backup-folder, #set-mode, #set-track-all, #set-confirm, #set-tray, #set-startup, #set-notify, #set-auto-import, #set-clip-autolink, #set-clip-watch, #set-clip-analysis, #set-clip-text-search').forEach((el) => {
       el.addEventListener('input', () => {
         if (el.matches('#set-demos, #set-archive, #set-backup-folder')) syncFolderCards();
         markDirty();
@@ -497,7 +637,7 @@ export async function renderSettings(root, ctx) {
       openModal({
         title: 'Export Migration Bundle',
         bodyHtml: `
-          <div class="notice-bar">${icon('shield', 16)}<span>The bundle contains a copy of your database (sessions, matches, tracked stats, clips index, tournaments, profile, settings and themes) plus a manifest with SHA-256 checksums and your archive list.</span></div>
+          <div class="notice-bar">${icon('shield', 16)}<span>The bundle contains a copy of your database (sessions, matches, tracked stats, clips index with tags, covers, links and hidden duplicates, tournaments, profile, settings and themes) plus a manifest with SHA-256 checksums and your archive list.</span></div>
           <label class="row-between" style="padding:10px 0;gap:12px">
             <span><strong style="font-size:12.5px">Include replay files</strong><br><span class="set-hint">Adds the archived .replay files from this PC. The bundle can be large.</span></span>
             <span class="switch"><input type="checkbox" id="mig-include-replays" /><span class="switch-track"></span></span>
@@ -567,6 +707,11 @@ export async function renderSettings(root, ctx) {
                 try { await ctx.reloadCustomization?.(); } catch { }
                 try { await ctx.refreshShellStatus?.(); } catch { }
                 if (Array.isArray(r.warnings) && r.warnings.length) toast(r.warnings[0], 'warn');
+                clearTimeout(settingsTimer);
+                settingsTimer = null;
+                dirty = false;
+                await reloadSettingsFromServer();
+                render();
               } catch (err) {
                 toast(err.message || 'Could not import the migration bundle.', 'error');
                 btn.disabled = false;
@@ -630,12 +775,14 @@ export async function renderSettings(root, ctx) {
       try {
         await persist(true);
         paintStatus();
+        refreshMigrationFolderCheck();
       } catch (err) {
         toast(err.message, 'error');
       }
     });
 
     paintStatus();
+    refreshMigrationFolderCheck();
   };
 
   render();

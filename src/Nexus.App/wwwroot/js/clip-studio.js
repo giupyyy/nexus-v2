@@ -1,6 +1,6 @@
 // Clip studio UI: montage builder, quick trim, share cards, auto highlights,
 // duplicate cleaner and playlist mode. All data comes from the local NEXUS bridge.
-import { invoke } from './bridge.js';
+import { invoke, on } from './bridge.js';
 import { icon } from './icons.js';
 import { esc, fmtBytes, fmtDateTime, fmtDuration, openModal, closeModal, toast } from './ui.js';
 import { hydrateClipThumbs } from './clip-thumbs.js';
@@ -107,32 +107,322 @@ const cssAccent = () => {
   return '#C8F135';
 };
 
+// ---------- Background export queue ----------
+
+const queueState = { jobs: [], exportDir: '', ffmpegAvailable: true };
+let queueListenersReady = false;
+let queueChangeCallback = null;
+let queuePollTimer = null;
+let queueFetching = false;
+let queueModalOpen = false;
+
+const activeQueueCount = () => queueState.jobs.filter((j) => j && (j.status === 'queued' || j.status === 'running')).length;
+const failedQueueCount = () => queueState.jobs.filter((j) => j && j.status === 'failed').length;
+
+function normalizeQueueJobs(res) {
+  if (!res || typeof res !== 'object') return;
+  if (Array.isArray(res.jobs)) queueState.jobs = res.jobs;
+  if (typeof res.exportDir === 'string') queueState.exportDir = res.exportDir;
+  if (typeof res.ffmpegAvailable === 'boolean') queueState.ffmpegAvailable = res.ffmpegAvailable;
+  try {
+    const id = queueState._currentId;
+    if (id) {
+      const job = queueState.jobs.find((j) => String(j.id) === String(id));
+      if (job) queueState._currentId = null;
+    }
+  } catch { }
+}
+
+function notifyQueueChange() {
+  const info = {
+    active: activeQueueCount(),
+    failed: failedQueueCount(),
+    jobs: queueState.jobs,
+    exportDir: queueState.exportDir,
+    ffmpegAvailable: queueState.ffmpegAvailable
+  };
+  if (typeof queueChangeCallback === 'function') {
+    try { queueChangeCallback(info.active, queueState.jobs, info); } catch { }
+  }
+  if (typeof renderOpenQueueModal === 'function') renderOpenQueueModal();
+  scheduleQueuePoll();
+}
+
+function mergeQueueJob(job) {
+  if (!job || !job.id) return;
+  const idx = queueState.jobs.findIndex((j) => String(j.id) === String(job.id));
+  if (idx >= 0) queueState.jobs[idx] = { ...queueState.jobs[idx], ...job };
+  else queueState.jobs = [job, ...queueState.jobs];
+}
+
+async function refreshExportQueue() {
+  if (queueFetching) return;
+  queueFetching = true;
+  try {
+    const res = await invoke('clips:exportQueue', {});
+    normalizeQueueJobs(res);
+  } catch {
+    // Keep the last known state if the host is busy or the route is not ready.
+  } finally {
+    queueFetching = false;
+  }
+  notifyQueueChange();
+}
+
+function scheduleQueuePoll() {
+  if (queuePollTimer) { clearTimeout(queuePollTimer); queuePollTimer = null; }
+  const shouldPoll = activeQueueCount() > 0 || queueModalOpen;
+  if (!shouldPoll) return;
+  queuePollTimer = setTimeout(() => {
+    queuePollTimer = null;
+    if (queueModalOpen && !document.getElementById('export-queue-modal')) queueModalOpen = false;
+    refreshExportQueue();
+  }, 2200);
+}
+
+function bindQueueEvents() {
+  if (queueListenersReady) return;
+  queueListenersReady = true;
+  try {
+    on('clips:exportProgress', (job) => {
+      mergeQueueJob(job);
+      notifyQueueChange();
+    });
+    on('clips:exportDone', (job) => {
+      mergeQueueJob(job);
+      notifyQueueChange();
+      refreshExportQueue();
+    });
+  } catch { }
+}
+
+export function initExportQueueWatcher(onChange) {
+  queueChangeCallback = typeof onChange === 'function' ? onChange : null;
+  bindQueueEvents();
+  refreshExportQueue();
+  return () => { queueChangeCallback = null; };
+}
+
+let renderOpenQueueModal = null;
+
+const queueStatusLabel = (job) => {
+  const status = String(job?.status || 'queued');
+  if (status === 'queued') return 'Queued';
+  if (status === 'running') return 'Exporting';
+  if (status === 'done') return 'Done';
+  if (status === 'failed') return 'Failed';
+  if (status === 'cancelled') return 'Cancelled';
+  return status;
+};
+
+const queueStatusTone = (job) => {
+  const status = String(job?.status || '');
+  if (status === 'done') return 'is-done';
+  if (status === 'failed') return 'is-failed';
+  if (status === 'cancelled') return 'is-cancelled';
+  if (status === 'running') return 'is-running';
+  return 'is-queued';
+};
+
+export function openExportQueueModal() {
+  bindQueueEvents();
+  queueModalOpen = true;
+  openModal({
+    title: 'Export Queue',
+    size: 'wide',
+    dismissible: true,
+    bodyHtml: `
+      <div class="studio-wrap" id="export-queue-modal">
+        <div class="queue-head">
+          <div class="studio-hint" id="export-queue-hint">Exports run in the background. You can keep using NEXUS while a video builds.</div>
+          <div class="row-wrap" style="gap:6px">
+            <button class="btn btn-xs" id="export-queue-open-folder" type="button">${icon('folder', 12)}<span>Open exports folder</span></button>
+            <button class="btn btn-xs btn-ghost" id="export-queue-refresh" type="button">${icon('refresh', 12)}<span>Refresh</span></button>
+          </div>
+        </div>
+        <div class="queue-list" id="export-queue-list"><div class="mini-empty">${icon('refresh', 16)}<span>Loading exports…</span></div></div>
+      </div>`,
+    footerHtml: `<button class="btn btn-ghost" id="export-queue-close" type="button">Close</button>`,
+    onMount: (el, close) => {
+      const listEl = el.querySelector('#export-queue-list');
+      const hintEl = el.querySelector('#export-queue-hint');
+
+      const paint = () => {
+        if (!listEl || !listEl.isConnected) return;
+        const jobs = Array.isArray(queueState.jobs) ? queueState.jobs : [];
+        if (hintEl) {
+          hintEl.textContent = queueState.ffmpegAvailable === false
+            ? 'FFmpeg is needed to export videos.'
+            : 'Exports run in the background. You can keep using NEXUS while a video builds.';
+        }
+        if (jobs.length === 0) {
+          listEl.innerHTML = `<div class="studio-empty"><div><div class="studio-empty-title">No exports yet</div><div class="studio-hint">Montages, trims and recaps you build appear here with progress.</div></div></div>`;
+          return;
+        }
+        listEl.innerHTML = jobs.map((job) => {
+          const status = String(job?.status || 'queued');
+          const progress = Math.max(0, Math.min(100, Number(job?.progress) || (status === 'done' ? 100 : 0)));
+          const running = status === 'running' || status === 'queued';
+          const canRetry = status === 'failed' || status === 'cancelled';
+          const canRemove = status !== 'running' && status !== 'queued';
+          const detail = job?.error || job?.message || '';
+          return `
+            <div class="queue-row" data-id="${esc(job.id)}">
+              <div class="queue-row-head">
+                <div class="queue-title-wrap">
+                  <span class="queue-title">${esc(job.title || 'Export')}</span>
+                  <span class="badge queue-type">${esc(job.type || 'video')}</span>
+                </div>
+                <span class="queue-status ${queueStatusTone(job)}">${esc(queueStatusLabel(job))}</span>
+              </div>
+              <div class="queue-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}"><span style="width:${progress}%"></span></div>
+              ${detail ? `<div class="queue-row-detail ${status === 'failed' ? 'is-error' : ''}">${esc(detail)}</div>` : ''}
+              ${job.outputPath ? `<div class="queue-path mono" title="${esc(job.outputPath)}">${esc(job.outputPath)}</div>` : ''}
+              <div class="queue-actions">
+                ${running ? `<button class="btn btn-xs btn-ghost queue-cancel" data-id="${esc(job.id)}" type="button">${icon('close', 11)}<span>Cancel</span></button>` : ''}
+                ${canRetry ? `<button class="btn btn-xs queue-retry" data-id="${esc(job.id)}" type="button">${icon('refresh', 11)}<span>Retry</span></button>` : ''}
+                ${job.outputPath ? `<button class="btn btn-xs queue-copy" data-path="${esc(job.outputPath)}" type="button">${icon('copy', 11)}<span>Copy path</span></button>` : ''}
+                ${canRemove ? `<button class="btn btn-xs btn-ghost queue-remove" data-id="${esc(job.id)}" type="button">${icon('trash', 11)}<span>Remove</span></button>` : ''}
+              </div>
+            </div>`;
+        }).join('');
+      };
+
+      const runAction = async (method, id, rowBtn) => {
+        if (rowBtn) rowBtn.disabled = true;
+        try {
+          const res = await invoke(method, { id });
+          if (res && res.ok === false) throw new Error(res.message || 'Export action failed.');
+          if (res?.job) mergeQueueJob(res.job);
+          await refreshExportQueue();
+        } catch (err) {
+          toast(err?.message || 'Export action failed.', 'error');
+          if (rowBtn) rowBtn.disabled = false;
+        }
+      };
+
+      listEl?.addEventListener('click', async (e) => {
+        const cancelBtn = e.target.closest('.queue-cancel');
+        if (cancelBtn) { runAction('clips:cancelExport', cancelBtn.dataset.id, cancelBtn); return; }
+        const retryBtn = e.target.closest('.queue-retry');
+        if (retryBtn) { runAction('clips:retryExport', retryBtn.dataset.id, retryBtn); return; }
+        const removeBtn = e.target.closest('.queue-remove');
+        if (removeBtn) { runAction('clips:removeExportJob', removeBtn.dataset.id, removeBtn); return; }
+        const copyBtn = e.target.closest('.queue-copy');
+        if (copyBtn) {
+          try { await invoke('clipboard:copy', { text: copyBtn.dataset.path || '' }); toast('Export path copied to clipboard.', 'ok'); }
+          catch (err) { toast(err?.message || 'Could not copy the path.', 'error'); }
+        }
+      });
+
+      el.querySelector('#export-queue-close')?.addEventListener('click', close);
+      el.querySelector('#export-queue-refresh')?.addEventListener('click', () => { refreshExportQueue(); });
+      el.querySelector('#export-queue-open-folder')?.addEventListener('click', async () => {
+        try {
+          const res = await invoke('studio:openFolder', { target: 'exports' });
+          if (res && res.ok === false) throw new Error(res.message || 'Could not open the exports folder.');
+        } catch (err) {
+          toast(err?.message || 'Could not open the exports folder.', 'error');
+        }
+      });
+
+      renderOpenQueueModal = () => {
+        if (!document.getElementById('export-queue-modal')) {
+          queueModalOpen = false;
+          renderOpenQueueModal = null;
+          scheduleQueuePoll();
+          return;
+        }
+        paint();
+      };
+      paint();
+      refreshExportQueue();
+      scheduleQueuePoll();
+    }
+  });
+}
+
 // ---------- Montage builder ----------
 
-export function openMontageModal({ clips = [], selectedIds = [], folderName = '', onDone = null } = {}) {
+const baseClipName = (c) => String(c?.fileName || 'clip').replace(/\.[^.]+$/, '');
+
+function bestRangeForClip(c) {
+  const dur = Number(c?.durationSeconds) > 0 ? Number(c.durationSeconds) : 0;
+  if (!dur) return null;
+  const len = Math.min(15, dur);
+  let center = Number(c?.highlightPeakSeconds);
+  if (!Number.isFinite(center) || center <= 0) center = dur / 2;
+  center = Math.max(0, Math.min(dur, center));
+  const start = Math.max(0, Math.min(dur - len, center - len / 2));
+  const round1 = (n) => Math.round(n * 10) / 10;
+  const s = round1(start);
+  const e = round1(Math.min(dur, start + len));
+  return { start: s, end: e > s ? e : round1(dur) };
+}
+
+const bestRangeError = 'Clip length is not known yet, so the best 15 seconds cannot be picked.';
+
+export function openMontageModal({ clips = [], selectedIds = [], folderName = '', onDone = null, title = '', lines = [], smartMode = false } = {}) {
   const list = (Array.isArray(clips) ? clips : []).filter((c) => c && c.id);
   if (list.length === 0) { toast('No clips to add to a montage.', 'warn'); return; }
   const byId = new Map(list.map((c) => [String(c.id), c]));
   const wanted = (Array.isArray(selectedIds) ? selectedIds : []).map(String).filter((id) => byId.has(id));
-  const checked = new Set(wanted.length > 0 ? wanted : list.map((c) => String(c.id)));
+  const cutState = new Map();
   let order = list.map((c) => String(c.id));
-  if (wanted.length > 0) {
-    const first = wanted.filter((id) => byId.has(id));
-    order = [...first, ...order.filter((id) => !first.includes(id))];
+  let checked;
+
+  if (smartMode) {
+    const ranked = list.slice().sort((a, b) =>
+      (Number(b.highlightScore) || 0) - (Number(a.highlightScore) || 0) ||
+      (Number(Boolean(b.isFavorite)) - Number(Boolean(a.isFavorite))) ||
+      (Number(Boolean(isLinked(b))) - Number(Boolean(isLinked(a)))) ||
+      String(clipWhen(b)).localeCompare(String(clipWhen(a))));
+    const topIds = ranked.slice(0, 6).map((c) => String(c.id));
+    order = [...topIds, ...order.filter((id) => !topIds.includes(id))];
+    checked = new Set(topIds);
+    for (const id of topIds) {
+      const range = bestRangeForClip(byId.get(id));
+      if (range) cutState.set(id, { start: String(range.start), end: String(range.end) });
+    }
+  } else {
+    checked = new Set(wanted.length > 0 ? wanted : list.map((c) => String(c.id)));
+    if (wanted.length > 0) {
+      const first = wanted.filter((id) => byId.has(id));
+      order = [...first, ...order.filter((id) => !first.includes(id))];
+    }
   }
   let building = false;
+
+  const smartHint = (c) => {
+    const score = Number(c?.highlightScore) || 0;
+    const reasons = Array.isArray(c?.highlightReasons) ? c.highlightReasons.filter(Boolean).slice(0, 2) : [];
+    if (score <= 0 && reasons.length === 0) return '';
+    const parts = [];
+    if (score > 0) parts.push(`Highlight ${Math.round(score)}`);
+    if (reasons.length) parts.push(reasons.join(' · '));
+    return `<div class="m-smart-hint" title="From local sound and motion analysis">${icon('sparkles', 10)}<span>${esc(parts.join(' · '))}</span></div>`;
+  };
 
   const rowHtml = (id, index) => {
     const c = byId.get(id);
     if (!c) return '';
     const on = checked.has(id);
+    const cut = cutState.get(id) || {};
+    const startVal = cut.start !== undefined && cut.start !== null ? String(cut.start) : '';
+    const endVal = cut.end !== undefined && cut.end !== null ? String(cut.end) : '';
     return `
       <div class="montage-row ${on ? 'is-checked' : ''}" data-id="${esc(id)}">
         <label class="montage-check"><input type="checkbox" data-m-check="${esc(id)}" ${on ? 'checked' : ''} /><span>${icon('check', 11)}</span></label>
         <div class="montage-mini clip-thumb" data-clip-id="${esc(c.id)}"></div>
         <div class="montage-info">
-          <div class="montage-name" title="${esc(c.fileName)}">${esc(c.fileName)}</div>
+          <div class="montage-name" title="${esc(c.fileName)}">${esc(c.title || c.suggestedTitle || c.fileName)}</div>
           <div class="montage-meta">${esc(clipFolder(c))} · ${esc(fmtDateTimeShort(clipWhen(c)) || 'No date')}${clipLength(c) ? ` · ${esc(clipLength(c))}` : ''}</div>
+          ${smartHint(c)}
+          <div class="montage-cuts">
+            <label class="m-cut-field"><span>Start</span><input class="input m-start" data-id="${esc(id)}" type="number" min="0" step="0.1" value="${esc(startVal)}" placeholder="0" aria-label="Start seconds for ${esc(c.fileName)}" /></label>
+            <label class="m-cut-field"><span>End</span><input class="input m-end" data-id="${esc(id)}" type="number" min="0" step="0.1" value="${esc(endVal)}" placeholder="Full" aria-label="End seconds for ${esc(c.fileName)}" /></label>
+            <button class="btn btn-xs m-best" data-id="${esc(id)}" type="button" title="Use 15 seconds around the detected highlight">${icon('sparkles', 11)}<span>Best 15s</span></button>
+          </div>
         </div>
         <div class="montage-order">
           <button class="icon-btn m-up" data-id="${esc(id)}" type="button" title="Move up" ${index === 0 ? 'disabled' : ''}>${icon('arrowUp', 12)}</button>
@@ -142,10 +432,13 @@ export function openMontageModal({ clips = [], selectedIds = [], folderName = ''
   };
 
   const selectedClipIds = () => order.filter((id) => checked.has(id));
-  const defaultTitle = `${folderName || 'NEXUS'} Montage`;
+  const defaultTitle = title || `${folderName || 'NEXUS'} Montage`;
+  const linesHint = Array.isArray(lines) && lines.filter(Boolean).length
+    ? `<div class="studio-smart-lines">${lines.filter(Boolean).map((l) => `<span>${esc(l)}</span>`).join('')}</div>`
+    : '';
 
   openModal({
-    title: 'Montage Builder',
+    title: smartMode ? 'Smart Recap Builder' : 'Montage Builder',
     size: 'wide',
     dismissible: true,
     bodyHtml: `
@@ -157,9 +450,38 @@ export function openMontageModal({ clips = [], selectedIds = [], folderName = ''
           </div>
           <div class="field studio-montage-options">
             <label class="studio-toggle"><input type="checkbox" id="montage-title-card" checked /><span>Add title card at the start</span></label>
-            <div class="field-hint">Clips are scaled to 720p and joined with FFmpeg. Original files are never changed.</div>
+            <label class="studio-toggle"><input type="checkbox" id="montage-burn-title" /><span>Burn title onto video</span></label>
+            <label class="studio-toggle"><input type="checkbox" id="montage-privacy" /><span>Hide file details (metadata + neutral file name)</span></label>
+            <div class="field-hint">Original files are never changed. Exports run in the background.</div>
           </div>
         </div>
+        <div class="studio-export-options">
+          <div class="studio-option-field">
+            <label class="field-label" for="montage-aspect">Video shape</label>
+            <select class="select" id="montage-aspect">
+              <option value="landscape" selected>Landscape · 16:9</option>
+              <option value="square">Square · 1:1</option>
+              <option value="portrait">Portrait · 9:16 (Shorts / TikTok / Reels)</option>
+            </select>
+          </div>
+          <div class="studio-option-field">
+            <label class="field-label" for="montage-resolution">Quality</label>
+            <select class="select" id="montage-resolution">
+              <option value="720p" selected>720p</option>
+              <option value="1080p">1080p</option>
+            </select>
+          </div>
+          <div class="studio-option-field">
+            <label class="field-label" for="montage-size">Target file size</label>
+            <select class="select" id="montage-size">
+              <option value="0" selected>Best quality</option>
+              <option value="25">About 25 MB</option>
+              <option value="50">About 50 MB</option>
+              <option value="100">About 100 MB</option>
+            </select>
+          </div>
+        </div>
+        ${linesHint}
         <div class="studio-list-head">
           <span class="field-label">Clips <span class="badge" id="montage-count">0</span></span>
           <div class="row-wrap" style="gap:6px">
@@ -170,12 +492,13 @@ export function openMontageModal({ clips = [], selectedIds = [], folderName = ''
         <div class="montage-list" id="montage-list"></div>
         <div class="studio-status" id="montage-status" hidden></div>
       </div>`,
-    footerHtml: `<button class="btn btn-ghost" id="montage-close" type="button">Close</button><button class="btn btn-primary" id="montage-build" type="button">${icon('clips', 14)}<span>Build Montage</span></button>`,
+    footerHtml: `<button class="btn btn-ghost" id="montage-close" type="button">Close</button><button class="btn btn-primary" id="montage-build" type="button">${icon('clips', 14)}<span>${smartMode ? 'Build Recap' : 'Build Montage'}</span></button>`,
     onMount: (el, close) => {
       const listEl = el.querySelector('#montage-list');
       const countEl = el.querySelector('#montage-count');
       const statusEl = el.querySelector('#montage-status');
       const buildBtn = el.querySelector('#montage-build');
+      const buildLabelText = smartMode ? 'Build Recap' : 'Build Montage';
       const setStatus = (text, tone = '') => {
         if (!statusEl) return;
         if (!text) { statusEl.hidden = true; statusEl.className = 'studio-status'; statusEl.textContent = ''; return; }
@@ -185,9 +508,8 @@ export function openMontageModal({ clips = [], selectedIds = [], folderName = ''
       };
       const updateCount = () => {
         const n = selectedClipIds().length;
-        if (countEl) countEl.textContent = String(n);
-        if (buildBtn) buildBtn.disabled = building || n === 0;
         if (countEl) countEl.textContent = `${n} / ${order.length}`;
+        if (buildBtn) buildBtn.disabled = building || n === 0;
       };
       const paint = () => {
         listEl.innerHTML = order.map((id, i) => rowHtml(id, i)).join('');
@@ -195,6 +517,16 @@ export function openMontageModal({ clips = [], selectedIds = [], folderName = ''
         updateCount();
       };
       listEl.addEventListener('click', (e) => {
+        const best = e.target.closest('.m-best');
+        if (best) {
+          const id = best.dataset.id;
+          if (!checked.has(id)) { checked.add(id); }
+          const range = bestRangeForClip(byId.get(id));
+          if (!range) { toast(bestRangeError, 'warn'); return; }
+          cutState.set(id, { start: String(range.start), end: String(range.end) });
+          paint();
+          return;
+        }
         const up = e.target.closest('.m-up');
         const down = e.target.closest('.m-down');
         if (!up && !down) return;
@@ -206,6 +538,15 @@ export function openMontageModal({ clips = [], selectedIds = [], folderName = ''
         order[from] = order[to];
         order[to] = tmp;
         paint();
+      });
+      listEl.addEventListener('input', (e) => {
+        const inp = e.target.closest('.m-start, .m-end');
+        if (!inp) return;
+        const id = inp.dataset.id;
+        const cur = { ...(cutState.get(id) || {}) };
+        if (inp.classList.contains('m-start')) cur.start = inp.value;
+        else cur.end = inp.value;
+        cutState.set(id, cur);
       });
       listEl.addEventListener('change', (e) => {
         const cb = e.target.closest('[data-m-check]');
@@ -223,39 +564,79 @@ export function openMontageModal({ clips = [], selectedIds = [], folderName = ''
         if (building) return;
         const ids = selectedClipIds();
         if (ids.length === 0) { toast('Select at least one clip for the montage.', 'warn'); return; }
+        const specs = [];
+        let rangeError = '';
+        for (const id of ids) {
+          const cut = cutState.get(id) || {};
+          const startRaw = String(cut.start ?? '').trim();
+          const endRaw = String(cut.end ?? '').trim();
+          const start = startRaw === '' ? null : Number(startRaw);
+          const end = endRaw === '' ? null : Number(endRaw);
+          if (start !== null && (!Number.isFinite(start) || start < 0)) { rangeError = 'Start time must be 0 seconds or more.'; break; }
+          if (end !== null && (!Number.isFinite(end) || end <= 0)) { rangeError = 'End time must be longer than 0 seconds.'; break; }
+          if (start !== null && end !== null && !(end > start)) { rangeError = 'End time must be greater than start time.'; break; }
+          const spec = { clipId: id };
+          if (start !== null) spec.startSeconds = start;
+          if (end !== null) spec.endSeconds = end;
+          specs.push(spec);
+        }
+        if (rangeError) { setStatus(rangeError, 'error'); toast(rangeError, 'warn'); return; }
         building = true;
         updateCount();
         const label = buildBtn.querySelector('span');
-        if (label) label.textContent = 'Building…';
-        setStatus(`Building montage from ${ids.length} clip(s)… This can take a few minutes for long clips.`, 'working');
+        if (label) label.textContent = 'Queuing…';
+        setStatus(`Adding montage from ${ids.length} clip(s) to the export queue…`, 'working');
         try {
-          const res = await invoke('clips:exportMontage', {
-            clipIds: ids,
+          const targetSize = Number(el.querySelector('#montage-size')?.value) || 0;
+          const res = await invoke('clips:queueExport', {
+            type: 'montage',
             title: (el.querySelector('#montage-title')?.value || defaultTitle).trim() || defaultTitle,
+            lines: (Array.isArray(lines) ? lines : []).filter(Boolean),
+            clips: specs,
             addTitleCard: Boolean(el.querySelector('#montage-title-card')?.checked),
-            outputPath: null
+            aspect: el.querySelector('#montage-aspect')?.value || 'landscape',
+            resolution: el.querySelector('#montage-resolution')?.value || '720p',
+            targetSizeMb: targetSize > 0 ? targetSize : 0,
+            burnTitle: Boolean(el.querySelector('#montage-burn-title')?.checked),
+            hideMetadata: Boolean(el.querySelector('#montage-privacy')?.checked),
+            privacy: { hideFileName: Boolean(el.querySelector('#montage-privacy')?.checked) }
           });
-          if (res?.cancelled) {
-            setStatus('Export cancelled.');
-          } else if (res?.ok) {
-            const msg = res.message || 'Montage saved.';
-            setStatus(`${msg}${res.path ? ` ${res.path}` : ''}`, 'ok');
-            toast('Montage saved.', 'ok');
-            if (typeof onDone === 'function') { try { await onDone(); } catch { } }
-          } else {
-            throw new Error(res?.message || 'Could not build the montage.');
-          }
+          if (res && res.ok === false) throw new Error(res.message || 'Could not add the montage to the export queue.');
+          if (res?.job) mergeQueueJob(res.job);
+          close();
+          toast('Montage added to the export queue.', 'ok');
+          refreshExportQueue();
+          if (typeof onDone === 'function') { try { await onDone(); } catch { } }
         } catch (err) {
-          const msg = err?.message || 'Could not build the montage.';
+          const msg = err?.message || 'Could not add the montage to the export queue.';
           setStatus(msg, 'error');
           toast(msg, 'error');
         }
         building = false;
-        if (label) label.textContent = 'Build Montage';
+        if (label) label.textContent = buildLabelText;
         updateCount();
       });
       paint();
     }
+  });
+}
+
+export function openSmartRecapModal({ title = '', clips = [], lines = [], folderName = '', onDone = null } = {}) {
+  const list = (Array.isArray(clips) ? clips : []).filter((c) => c && c.id);
+  if (list.length === 0) { toast('No clips available for a recap.', 'warn'); return; }
+  const ranked = list.slice().sort((a, b) =>
+    (Number(b.highlightScore) || 0) - (Number(a.highlightScore) || 0) ||
+    (Number(Boolean(b.isFavorite)) - Number(Boolean(a.isFavorite))) ||
+    (Number(Boolean(isLinked(b))) - Number(Boolean(isLinked(a)))) ||
+    String(clipWhen(b)).localeCompare(String(clipWhen(a))));
+  openMontageModal({
+    clips: ranked,
+    selectedIds: ranked.slice(0, 6).map((c) => c.id),
+    folderName: folderName || 'Recap',
+    title: title || 'Smart Recap',
+    lines: Array.isArray(lines) ? lines : [],
+    smartMode: true,
+    onDone
   });
 }
 
@@ -286,9 +667,37 @@ export function openTrimModal({ clip, onDone = null } = {}) {
             <input class="input" id="trim-end" type="number" min="0.1" step="0.1" value="${knownDuration ? knownDuration.toFixed(1) : ''}" placeholder="End of clip" />
           </div>
         </div>
+        <div class="studio-export-options">
+          <div class="studio-option-field">
+            <label class="field-label" for="trim-aspect">Video shape</label>
+            <select class="select" id="trim-aspect">
+              <option value="landscape" selected>Landscape · 16:9</option>
+              <option value="square">Square · 1:1</option>
+              <option value="portrait">Portrait · 9:16 (Shorts / TikTok / Reels)</option>
+            </select>
+          </div>
+          <div class="studio-option-field">
+            <label class="field-label" for="trim-resolution">Quality</label>
+            <select class="select" id="trim-resolution">
+              <option value="720p" selected>720p</option>
+              <option value="1080p">1080p</option>
+            </select>
+          </div>
+          <div class="studio-option-field">
+            <label class="field-label" for="trim-size">Target file size</label>
+            <select class="select" id="trim-size">
+              <option value="0" selected>Best quality</option>
+              <option value="25">About 25 MB</option>
+              <option value="50">About 50 MB</option>
+              <option value="100">About 100 MB</option>
+            </select>
+          </div>
+          <label class="studio-toggle trim-burn-toggle"><input type="checkbox" id="trim-burn-title" /><span>Burn clip title on video</span></label>
+          <label class="studio-toggle trim-burn-toggle"><input type="checkbox" id="trim-privacy" /><span>Hide file details (metadata + neutral file name)</span></label>
+        </div>
         <div class="studio-trim-info">
           <span id="trim-length">${knownDuration ? `Length: ${esc(fmtDuration(knownDuration))}` : 'Length: read from video'}</span>
-          <span class="studio-hint">A new copy is saved. The original clip is not changed.</span>
+          <span class="studio-hint">A new copy is saved in the background. The original clip is not changed.</span>
         </div>
         <div class="studio-status" id="trim-status" hidden></div>
       </div>`,
@@ -355,31 +764,37 @@ export function openTrimModal({ clip, onDone = null } = {}) {
         const { start, end } = readRange();
         if (!(end > start)) { toast('End time must be greater than start time.', 'warn'); return; }
         exportBtn.disabled = true;
-        label.textContent = 'Exporting…';
-        setStatus('Exporting a trimmed copy…', 'working');
+        label.textContent = 'Queuing…';
+        setStatus('Adding trimmed copy to the export queue…', 'working');
         try {
-          const res = await invoke('clips:exportTrim', {
-            id: clip.id,
+          const targetSize = Number(el.querySelector('#trim-size')?.value) || 0;
+          const res = await invoke('clips:queueExport', {
+            type: 'trim',
+            clipId: clip.id,
             startSeconds: start,
             endSeconds: end,
-            outputPath: null
+            title: String(clip.title || clip.suggestedTitle || baseClipName(clip)).trim(),
+            aspect: el.querySelector('#trim-aspect')?.value || 'landscape',
+            resolution: el.querySelector('#trim-resolution')?.value || '720p',
+            targetSizeMb: targetSize > 0 ? targetSize : 0,
+            burnTitle: Boolean(el.querySelector('#trim-burn-title')?.checked),
+            hideMetadata: Boolean(el.querySelector('#trim-privacy')?.checked),
+            privacy: { hideFileName: Boolean(el.querySelector('#trim-privacy')?.checked) }
           });
-          if (res?.cancelled) {
-            setStatus('Export cancelled.');
-          } else if (res?.ok) {
-            setStatus(`${res.message || 'Trimmed copy saved.'}${res.path ? ` ${res.path}` : ''}`, 'ok');
-            toast('Trimmed copy saved.', 'ok');
-            if (typeof onDone === 'function') { try { await onDone(); } catch { } }
-          } else {
-            throw new Error(res?.message || 'Could not export the trimmed clip.');
-          }
+          if (res && res.ok === false) throw new Error(res.message || 'Could not add the trimmed clip to the export queue.');
+          if (res?.job) mergeQueueJob(res.job);
+          close();
+          toast('Trim added to the export queue.', 'ok');
+          refreshExportQueue();
+          if (typeof onDone === 'function') { try { await onDone(); } catch { } }
         } catch (err) {
-          const msg = err?.message || 'Could not export the trimmed clip.';
+          const msg = err?.message || 'Could not add the trimmed clip to the export queue.';
           setStatus(msg, 'error');
           toast(msg, 'error');
+          exportBtn.disabled = false;
+          label.textContent = 'Export Trimmed Copy';
+          return;
         }
-        exportBtn.disabled = false;
-        label.textContent = 'Export Trimmed Copy';
       });
       updateEstimate();
     }
@@ -388,7 +803,14 @@ export function openTrimModal({ clip, onDone = null } = {}) {
 
 // ---------- Clip share card ----------
 
-async function paintClipCard(canvas, clip, matches) {
+async function paintClipCard(canvas, clip, matches, options = {}) {
+  const opts = {
+    title: String(options?.title ?? clip.title ?? clip.suggestedTitle ?? baseClipName(clip)).trim(),
+    hideName: Boolean(options?.hideName),
+    hideDate: Boolean(options?.hideDate),
+    hideSize: Boolean(options?.hideSize),
+    hideFolder: Boolean(options?.hideFolder)
+  };
   const W = 1080;
   const H = 1080;
   canvas.width = W;
@@ -511,28 +933,39 @@ async function paintClipCard(canvas, clip, matches) {
   // Folder + name
   let y = 684;
   const folder = clipFolder(clip);
-  ctx.font = '700 20px Segoe UI, Arial, sans-serif';
-  const fW = ctx.measureText(folder.toUpperCase()).width + 30;
-  ctx.fillStyle = 'rgba(200,241,53,0.12)';
-  roundRect(ctx, 76, y - 26, fW, 38, 19);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(200,241,53,0.45)';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-  ctx.fillStyle = accent;
-  ctx.fillText(folder.toUpperCase(), 91, y - 1);
+  if (!opts.hideFolder) {
+    ctx.font = '700 20px Segoe UI, Arial, sans-serif';
+    const fW = ctx.measureText(folder.toUpperCase()).width + 30;
+    ctx.fillStyle = 'rgba(200,241,53,0.12)';
+    roundRect(ctx, 76, y - 26, fW, 38, 19);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(200,241,53,0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = accent;
+    ctx.fillText(folder.toUpperCase(), 91, y - 1);
+  }
 
   y += 70;
   ctx.fillStyle = '#F4F7FA';
   ctx.font = '800 46px Segoe UI, Arial, sans-serif';
-  const nameLines = wrapCanvasText(ctx, clip.fileName || 'Clip', W - 152, 2);
+  const displayName = opts.hideName
+    ? (opts.title || clip.title || clip.suggestedTitle || baseClipName(clip))
+    : (clip.fileName || opts.title || 'Clip');
+  const nameLines = wrapCanvasText(ctx, displayName, W - 152, 2);
   for (const line of nameLines) { ctx.fillText(line, 76, y); y += 54; }
 
   y += 8;
-  ctx.fillStyle = 'rgba(255,255,255,0.68)';
-  ctx.font = '500 23px Segoe UI, Arial, sans-serif';
-  const meta = [fmtDateTime(clipWhen(clip)), len, fmtBytes(clip.fileSizeBytes || 0)].filter(Boolean).join('  ·  ');
-  ctx.fillText(meta, 76, y);
+  const metaParts = [
+    opts.hideDate ? '' : fmtDateTime(clipWhen(clip)),
+    len,
+    opts.hideSize ? '' : fmtBytes(clip.fileSizeBytes || 0)
+  ].filter(Boolean);
+  if (metaParts.length) {
+    ctx.fillStyle = 'rgba(255,255,255,0.68)';
+    ctx.font = '500 23px Segoe UI, Arial, sans-serif';
+    ctx.fillText(metaParts.join('  ·  '), 76, y);
+  }
 
   y += 48;
   const tags = String(clip.tags || '').split(',').map((t) => t.trim()).filter(Boolean).slice(0, 5);
@@ -581,31 +1014,82 @@ async function paintClipCard(canvas, clip, matches) {
 
 export function openClipShareModal({ clip, matches = [] } = {}) {
   if (!clip || !clip.id) { toast('Choose a clip first.', 'warn'); return; }
+  const defaultTitle = String(clip.title || clip.suggestedTitle || baseClipName(clip)).trim();
   openModal({
     title: 'Clip Share Card',
     size: 'wide',
     dismissible: true,
     bodyHtml: `
       <div class="studio-wrap clip-share-wrap" id="clip-share-modal">
-        <canvas class="clip-share-canvas" id="clip-share-canvas" width="1080" height="1080" aria-label="Share card preview"></canvas>
+        <div class="clip-share-layout">
+          <canvas class="clip-share-canvas" id="clip-share-canvas" width="1080" height="1080" aria-label="Share card preview"></canvas>
+          <div class="clip-share-controls">
+            <div class="field">
+              <label class="field-label" for="share-title-input">Display title</label>
+              <input class="input" id="share-title-input" value="${esc(defaultTitle)}" maxlength="70" autocomplete="off" />
+              <div class="field-hint">Shown on the card when the file name is hidden.</div>
+            </div>
+            <div class="share-privacy-list">
+              <label class="studio-toggle"><input type="checkbox" id="share-hide-name" checked /><span>Hide file name</span></label>
+              <label class="studio-toggle"><input type="checkbox" id="share-hide-folder" /><span>Hide folder name</span></label>
+              <label class="studio-toggle"><input type="checkbox" id="share-hide-date" /><span>Hide date</span></label>
+              <label class="studio-toggle"><input type="checkbox" id="share-hide-size" /><span>Hide file size</span></label>
+            </div>
+            <div class="studio-hint">File paths are never shown on the card.</div>
+          </div>
+        </div>
         <div class="studio-hint" id="clip-share-hint">Preparing preview…</div>
       </div>`,
-    footerHtml: `<button class="btn btn-ghost" id="share-copy-summary" type="button">${icon('copy', 13)}<span>Copy Summary</span></button><span style="flex:1"></span><button class="btn" id="share-close" type="button">Close</button><button class="btn btn-primary" id="share-save" type="button">${icon('download', 14)}<span>Save PNG</span></button>`,
+    footerHtml: `<button class="btn btn-ghost" id="share-copy-summary" type="button">${icon('copy', 13)}<span>Copy Summary</span></button><button class="btn" id="share-copy" type="button">${icon('copy', 13)}<span>Copy Image</span></button><span style="flex:1"></span><button class="btn" id="share-close" type="button">Close</button><button class="btn btn-primary" id="share-save" type="button">${icon('download', 14)}<span>Save PNG</span></button>`,
     onMount: (el, close) => {
       const canvas = el.querySelector('#clip-share-canvas');
       const hint = el.querySelector('#clip-share-hint');
       const saveBtn = el.querySelector('#share-save');
+      const copyImageBtn = el.querySelector('#share-copy');
+      const titleInput = el.querySelector('#share-title-input');
+      let paintSeq = 0;
+      const readOptions = () => ({
+        title: String(titleInput?.value || '').trim(),
+        hideName: Boolean(el.querySelector('#share-hide-name')?.checked),
+        hideFolder: Boolean(el.querySelector('#share-hide-folder')?.checked),
+        hideDate: Boolean(el.querySelector('#share-hide-date')?.checked),
+        hideSize: Boolean(el.querySelector('#share-hide-size')?.checked)
+      });
+      const repaint = () => {
+        const seq = ++paintSeq;
+        const opts = readOptions();
+        return paintClipCard(canvas, clip, matches, opts)
+          .then(() => { if (seq === paintSeq && hint) hint.textContent = '1080 × 1080 PNG. Ready to save or copy.'; })
+          .catch(() => { if (seq === paintSeq && hint) hint.textContent = 'Could not draw the clip card.'; });
+      };
       el.querySelector('#share-close')?.addEventListener('click', close);
-      paintClipCard(canvas, clip, matches)
-        .then(() => { if (hint) hint.textContent = '1080 × 1080 PNG. Ready to save or copy.'; })
-        .catch(() => { if (hint) hint.textContent = 'Could not draw the clip card.'; });
+      titleInput?.addEventListener('input', repaint);
+      ['#share-hide-name', '#share-hide-folder', '#share-hide-date', '#share-hide-size'].forEach((sel) => {
+        el.querySelector(sel)?.addEventListener('change', repaint);
+      });
+      repaint();
+      copyImageBtn?.addEventListener('click', async () => {
+        if (copyImageBtn.disabled) return;
+        copyImageBtn.disabled = true;
+        try {
+          const data = canvas.toDataURL('image/png');
+          const res = await invoke('clipboard:copyPng', { data });
+          if (res && res.ok === false) throw new Error(res.message || 'Could not copy the clip card image.');
+          toast('Clip card image copied to clipboard.', 'ok');
+        } catch (err) {
+          toast(err?.message || 'Could not copy the clip card image.', 'error');
+        }
+        copyImageBtn.disabled = false;
+      });
       saveBtn?.addEventListener('click', async () => {
         if (saveBtn.disabled) return;
         saveBtn.disabled = true;
         try {
           const data = canvas.toDataURL('image/png');
+          const opts = readOptions();
           const base = safeSlug(String(clip.fileName || 'clip').replace(/\.[^.]+$/, ''), 'clip');
-          const res = await invoke('dialog:savePng', { data, defaultName: `${base}-clip-card.png` });
+          const defaultName = opts.hideName ? 'nexus-clip-card.png' : `${base}-clip-card.png`;
+          const res = await invoke('dialog:savePng', { data, defaultName });
           if (res?.cancelled) { /* user closed the save dialog */ }
           else if (res?.ok) { toast(`Clip card saved.${res.path ? ` ${res.path}` : ''}`, 'ok'); }
           else throw new Error(res?.message || 'Could not save the clip card.');
@@ -615,13 +1099,17 @@ export function openClipShareModal({ clip, matches = [] } = {}) {
         saveBtn.disabled = false;
       });
       el.querySelector('#share-copy-summary')?.addEventListener('click', async () => {
+        const opts = readOptions();
         const match = (matches || []).find((m) => String(m.id) === String(clip.matchId || ''));
+        const displayName = opts.hideName
+          ? (opts.title || clip.title || clip.suggestedTitle || baseClipName(clip))
+          : (clip.fileName || 'Clip');
         const lines = [
-          clip.fileName || 'Clip',
-          `Folder: ${clipFolder(clip)}`,
-          clipWhen(clip) ? `Date: ${fmtDateTime(clipWhen(clip))}` : '',
+          displayName,
+          opts.hideFolder ? '' : `Folder: ${clipFolder(clip)}`,
+          (opts.hideDate || !clipWhen(clip)) ? '' : `Date: ${fmtDateTime(clipWhen(clip))}`,
           lenText(clip) ? `Length: ${lenText(clip)}` : '',
-          `Size: ${fmtBytes(clip.fileSizeBytes || 0)}`,
+          opts.hideSize ? '' : `Size: ${fmtBytes(clip.fileSizeBytes || 0)}`,
           clip.isFavorite ? 'Favorite: yes' : '',
           clip.tags ? `Tags: ${clip.tags}` : '',
           linkText(clip) ? `Linked: ${linkText(clip)}` : '',
@@ -705,7 +1193,7 @@ export function openHighlightsModal({ clips = [], matches = [], folderName = '',
               <div class="hl-info">
                 <div class="hl-name" title="${esc(c.fileName)}">${esc(c.fileName)}</div>
                 <div class="hl-reasons">
-                  ${it.reasons.length ? it.reasons.map((r) => `<span class="badge badge-cyan">${esc(r)}</span>`).join('') : '<span class="badge">Clip</span>'}
+                  ${it.reasons.map((r) => `<span class="badge badge-cyan">${esc(r)}</span>`).join('')}
                 </div>
                 <div class="hl-meta">${esc(it.match?.label || linkText(c) || 'No linked match')}${it.match?.sessionName ? ` · ${esc(it.match.sessionName)}` : ''} · ${esc(fmtBytes(c.fileSizeBytes || 0))}</div>
               </div>
@@ -763,6 +1251,9 @@ export async function openDuplicatesModal({ onChanged = null } = {}) {
   let loading = true;
   let error = '';
   let pending = null;
+  let recyclePending = null;
+  let compareGroups = new Set();
+  let canUndo = false;
   let busy = false;
 
   const modal = openModal({
@@ -770,9 +1261,10 @@ export async function openDuplicatesModal({ onChanged = null } = {}) {
     size: 'wide',
     dismissible: true,
     bodyHtml: `<div class="studio-wrap" id="dup-modal"><div class="dup-body" id="dup-body"><div class="mini-empty">${icon('refresh', 16)}<span>Checking for duplicate copies…</span></div></div></div>`,
-    footerHtml: `<button class="btn btn-ghost" id="dup-close" type="button">Close</button>`,
+    footerHtml: `<button class="btn btn-ghost" id="dup-undo" type="button" hidden title="Undo the last index-only duplicate cleanup">Undo last change</button><span style="flex:1"></span><button class="btn btn-ghost" id="dup-close" type="button">Close</button>`,
     onMount: (el, close) => {
       const body = el.querySelector('#dup-body');
+      const undoBtn = el.querySelector('#dup-undo');
       el.querySelector('#dup-close')?.addEventListener('click', close);
 
       const normalize = (res) => ({
@@ -781,7 +1273,14 @@ export async function openDuplicatesModal({ onChanged = null } = {}) {
         hiddenCount: Number(res?.hiddenCount ?? (Array.isArray(res?.hidden) ? res.hidden.length : 0)) || 0
       });
 
+      const syncUndo = () => {
+        if (!undoBtn) return;
+        undoBtn.hidden = !canUndo;
+        undoBtn.disabled = busy;
+      };
+
       const paint = () => {
+        syncUndo();
         if (loading) {
           body.innerHTML = `<div class="mini-empty">${icon('refresh', 16)}<span>Checking for duplicate copies…</span></div>`;
           return;
@@ -804,10 +1303,12 @@ export async function openDuplicatesModal({ onChanged = null } = {}) {
         if (groups.length === 0) {
           html += `<div class="studio-empty">${icon('check', 20)}<div><div class="studio-empty-title">No duplicate clips in the index</div><div class="studio-hint">Every indexed clip is a single unique video.</div></div></div>`;
         } else {
+          html += `<div class="studio-hint">Choose <strong>Keep this copy</strong> to remove extra copies from the NEXUS index only, or use <strong>Move extras to Recycle Bin</strong> after a side-by-side check.</div>`;
           html += groups.map((g, gi) => {
             const copies = Array.isArray(g.copies) ? g.copies : [];
             const primaryId = String(g.primaryClipId || copies[0]?.id || '');
             const hash = String(g.contentHash || '').slice(0, 10);
+            const comparing = compareGroups.has(gi);
             const rows = copies.map((c) => {
               const isPrimary = String(c.id) === primaryId;
               const id = String(c.id);
@@ -830,6 +1331,23 @@ export async function openDuplicatesModal({ onChanged = null } = {}) {
                   </div>
                 </div>`;
             }).join('');
+            let compareHtml = '';
+            if (comparing) {
+              const items = copies.slice(0, 2).map((c) => {
+                const isPrimary = String(c.id) === primaryId;
+                return `
+                  <div class="dup-compare-item ${isPrimary ? 'is-primary' : ''}">
+                    <video class="dup-compare-video" controls preload="metadata" src="${esc(c.mediaUrl || '')}"></video>
+                    <div class="dup-compare-name">${esc(c.folderGroup || 'Ungrouped')} · ${esc(c.fileName || 'Clip')}</div>
+                    <div class="dup-compare-meta">${esc(fmtBytes(c.fileSizeBytes || 0))} · ${isPrimary ? 'Kept copy' : 'Extra copy'}</div>
+                  </div>`;
+              }).join('');
+              compareHtml = `
+                <div class="dup-compare-panel" data-group="${gi}">
+                  <div class="dup-compare-grid">${items}</div>
+                  <div class="studio-hint">Side-by-side preview of the copies. Play both to compare before you clean up.</div>
+                </div>`;
+            }
             let confirmHtml = '';
             if (pending && pending.group === gi) {
               const keep = copies.find((c) => String(c.id) === pending.id);
@@ -843,26 +1361,100 @@ export async function openDuplicatesModal({ onChanged = null } = {}) {
                   </div>
                 </div>`;
             }
+            let recycleHtml = '';
+            if (recyclePending && recyclePending.group === gi) {
+              const kept = copies.find((c) => String(c.id) === primaryId);
+              const extras = recyclePending.extras || [];
+              recycleHtml = `
+                <div class="dup-recycle-confirm" data-group="${gi}">
+                  <span>Move ${extras.length} extra cop${extras.length === 1 ? 'y' : 'ies'} (${esc(fmtBytes(recyclePending.totalBytes || 0))}) to the Windows Recycle Bin? Kept copy: <strong>${esc(kept?.folderGroup || 'this folder')} / ${esc(kept?.fileName || 'this copy')}</strong> stays. Extra copies go to the Windows Recycle Bin. The kept copy stays.</span>
+                  <div class="row-wrap" style="gap:6px">
+                    <button class="btn btn-xs btn-ghost dup-recycle-cancel" type="button" ${busy ? 'disabled' : ''}>Cancel</button>
+                    <button class="btn btn-xs btn-danger dup-recycle-confirm-btn" data-group="${gi}" type="button" ${busy ? 'disabled' : ''}>${icon('trash', 11)}<span>Move to Recycle Bin</span></button>
+                  </div>
+                </div>`;
+            }
             return `
               <section class="dup-group" data-group="${gi}">
-                <div class="dup-group-head"><span>${copies.length} copies</span><span class="mono">hash ${esc(hash || '—')}…</span></div>
+                <div class="dup-group-head">
+                  <span>${copies.length} copies</span>
+                  <span class="mono">hash ${esc(hash || '—')}…</span>
+                  <div class="dup-group-tools">
+                    <button class="btn btn-xs dup-compare" data-group="${gi}" type="button" ${busy ? 'disabled' : ''}>${icon('compare', 11)}<span>${comparing ? 'Hide side-by-side' : 'Compare side by side'}</span></button>
+                    <button class="btn btn-xs dup-recycle" data-group="${gi}" type="button" ${busy || copies.length <= 1 ? 'disabled' : ''}>${icon('trash', 11)}<span>Move extras to Recycle Bin</span></button>
+                  </div>
+                </div>
                 ${rows}
+                ${compareHtml}
                 ${confirmHtml}
+                ${recycleHtml}
               </section>`;
           }).join('');
         }
         body.innerHTML = html;
-        body.querySelector('#dup-restore')?.addEventListener('click', restoreHidden);
+        body.querySelector('#dup-restore')?.addEventListener('click', () => restoreHidden());
         body.querySelectorAll('.dup-copy-path').forEach((btn) => btn.addEventListener('click', async () => {
           try { await invoke('clipboard:copy', { text: btn.dataset.path || '' }); toast('Clip path copied to clipboard.', 'ok'); }
           catch (err) { toast(err?.message || 'Could not copy the path.', 'error'); }
         }));
         body.querySelectorAll('.dup-keep').forEach((btn) => btn.addEventListener('click', () => {
           if (busy) return;
+          recyclePending = null;
           pending = { group: Number(btn.dataset.group), id: btn.dataset.id };
           paint();
         }));
         body.querySelector('.dup-cancel')?.addEventListener('click', () => { pending = null; paint(); });
+        body.querySelectorAll('.dup-compare').forEach((btn) => btn.addEventListener('click', () => {
+          const gi = Number(btn.dataset.group);
+          if (compareGroups.has(gi)) compareGroups.delete(gi); else compareGroups.add(gi);
+          pending = null;
+          recyclePending = null;
+          paint();
+        }));
+        body.querySelectorAll('.dup-recycle').forEach((btn) => btn.addEventListener('click', async () => {
+          if (busy) return;
+          const gi = Number(btn.dataset.group);
+          const group = (data.groups || [])[gi];
+          if (!group) return;
+          btn.disabled = true;
+          try {
+            const res = await invoke('clips:recyclePreview', { contentHash: group.contentHash, keepId: group.primaryClipId });
+            if (res && res.ok === false) throw new Error(res.message || 'Could not check the duplicate copies.');
+            const extras = Array.isArray(res?.extras) ? res.extras : [];
+            if (extras.length === 0) { toast('No extra copies are available to move.', 'info'); btn.disabled = false; return; }
+            pending = null;
+            recyclePending = { group: gi, extras, totalBytes: Number(res?.totalBytes) || extras.reduce((a, x) => a + (Number(x.sizeBytes) || 0), 0) };
+            paint();
+          } catch (err) {
+            toast(err?.message || 'Could not check the duplicate copies.', 'error');
+            btn.disabled = false;
+          }
+        }));
+        body.querySelector('.dup-recycle-cancel')?.addEventListener('click', () => { recyclePending = null; paint(); });
+        body.querySelector('.dup-recycle-confirm-btn')?.addEventListener('click', async () => {
+          if (busy || !recyclePending) return;
+          const gi = recyclePending.group;
+          const group = (data.groups || [])[gi];
+          if (!group) return;
+          busy = true;
+          paint();
+          try {
+            const res = await invoke('clips:recycleExtraCopies', { contentHash: group.contentHash, keepId: group.primaryClipId });
+            if (res && res.ok === false) throw new Error(res.message || 'Could not move the extra copies to the Recycle Bin.');
+            const moved = Number(res?.moved) || 0;
+            const failed = Number(res?.failed) || 0;
+            const msg = res?.message || `Moved ${moved} extra cop${moved === 1 ? 'y' : 'ies'} to the Windows Recycle Bin${failed ? ` · ${failed} failed` : ''}.`;
+            toast(msg, failed ? 'warn' : 'ok', { durationMs: 6000 });
+            recyclePending = null;
+            compareGroups.delete(gi);
+            if (typeof onChanged === 'function') { try { await onChanged(); } catch { } }
+            await load(false);
+          } catch (err) {
+            toast(err?.message || 'Could not move the extra copies to the Recycle Bin.', 'error');
+            busy = false;
+            paint();
+          }
+        });
         body.querySelector('.dup-confirm-btn')?.addEventListener('click', async () => {
           const gi = Number(body.querySelector('.dup-confirm-btn').dataset.group);
           const keepId = String(body.querySelector('.dup-confirm-btn').dataset.id);
@@ -875,6 +1467,7 @@ export async function openDuplicatesModal({ onChanged = null } = {}) {
             for (const c of others) await invoke('clips:removeFromIndex', { id: c.id });
             toast(`Kept 1 copy. Removed ${others.length} extra cop${others.length === 1 ? 'y' : 'ies'} from the index. Files stay on disk.`, 'ok');
             pending = null;
+            canUndo = true;
             if (typeof onChanged === 'function') { try { await onChanged(); } catch { } }
             await load(false);
           } catch (err) {
@@ -885,13 +1478,14 @@ export async function openDuplicatesModal({ onChanged = null } = {}) {
         });
       };
 
-      const restoreHidden = async () => {
+      const restoreHidden = async (undoMessage = '') => {
         if (busy) return;
         busy = true;
         try {
           const res = await invoke('clips:restoreHidden');
           const n = Number(res?.restored) || Number(data.hiddenCount) || 0;
-          toast(`Restored ${n} hidden cop${n === 1 ? 'y' : 'ies'}. Rescan to index them again.`, 'ok');
+          toast(undoMessage || `Restored ${n} hidden cop${n === 1 ? 'y' : 'ies'}. Rescan to index them again.`, 'ok');
+          canUndo = false;
           if (typeof onChanged === 'function') { try { await onChanged(); } catch { } }
           await load(false);
         } catch (err) {
@@ -900,6 +1494,8 @@ export async function openDuplicatesModal({ onChanged = null } = {}) {
           paint();
         }
       };
+
+      undoBtn?.addEventListener('click', () => restoreHidden('Restored hidden duplicate clips.'));
 
       const load = async (showSpinner = true) => {
         if (showSpinner) { loading = true; error = ''; paint(); }

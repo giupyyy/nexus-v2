@@ -22,6 +22,13 @@ namespace Nexus.App;
 public partial class MainWindow : Window
 {
     private readonly AppHost _host;
+
+    /// <summary>Shows a Windows tray notice for a finished background job.</summary>
+    public void ShowTrayNotice(string title, string text)
+    {
+        try { _host.ShowNotice(title, text); } catch { }
+    }
+
     private readonly DatabaseService _db;
     private readonly SettingsService _settings;
     private readonly TournamentService _tournaments;

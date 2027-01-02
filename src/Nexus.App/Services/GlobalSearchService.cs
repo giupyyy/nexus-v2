@@ -22,6 +22,8 @@ public sealed class SearchRequest
     public bool LinkedOnly { get; set; }
     public string Tag { get; set; } = string.Empty;
     public int Limit { get; set; } = 25;
+    // Opt-in local search inside clip transcripts and text sidecars.
+    public bool SearchClipText { get; set; }
 }
 
 public sealed class SearchResultItem
@@ -52,6 +54,7 @@ public sealed class SearchCounts
     public int Clips { get; set; }
     public int Tournaments { get; set; }
     public int Notes { get; set; }
+    public int ClipText { get; set; }
     public int Total { get; set; }
 }
 
@@ -74,6 +77,7 @@ public sealed class SearchResults
     public List<SearchResultItem> Clips { get; set; } = new();
     public List<SearchResultItem> Tournaments { get; set; } = new();
     public List<SearchResultItem> Notes { get; set; } = new();
+    public List<ClipTextMatch> ClipTextMatches { get; set; } = new();
 }
 
 /// <summary>Read-only unified search across every NEXUS library, plus saved views.</summary>
@@ -213,7 +217,8 @@ public sealed class GlobalSearchService
                 ClipsOnly = clipsOnly,
                 LinkedOnly = linkedOnly,
                 Tag = tag,
-                Limit = limit
+                Limit = limit,
+                SearchClipText = effective.SearchClipText
             },
             Interpreted = parsed.Interpreted
         };
@@ -354,13 +359,13 @@ public sealed class GlobalSearchService
                         if (resultFilter == "win" && win != true) return false;
                         if (resultFilter == "loss" && (win == null || win == true)) return false;
                     }
-                    return MatchesText(c.FileName, c.FolderGroup, c.Tags, c.Notes, c.MatchLabel, c.TrackedMatchLabel, c.SessionName, c.MatchId);
+                    return MatchesText(c.FileName, c.Title, c.FolderGroup, c.Tags, c.Notes, c.MatchLabel, c.TrackedMatchLabel, c.SessionName, c.MatchId);
                 })
                 .OrderByDescending(c => ParseSort(string.IsNullOrWhiteSpace(c.CreatedAtUtc) ? c.ModifiedAtUtc : c.CreatedAtUtc))
                 .Select(c => new SearchResultItem
                 {
                     Id = c.Id,
-                    Title = c.FileName,
+                    Title = string.IsNullOrWhiteSpace(c.Title) ? c.FileName : c.Title,
                     Subtitle = JoinNonEmpty(" · ", c.FolderGroup,
                         !string.IsNullOrWhiteSpace(c.MatchLabel) ? c.MatchLabel
                             : !string.IsNullOrWhiteSpace(c.TrackedMatchLabel) ? c.TrackedMatchLabel : c.SessionName,
@@ -432,8 +437,30 @@ public sealed class GlobalSearchService
             results.Notes = found.Take(limit).ToList();
         }
 
+        // Optional opt-in text search inside clips (local transcripts/sidecars only).
+        if (effective.SearchClipText)
+        {
+            var transcriptQuery = (effective.Query ?? string.Empty).Trim();
+            if (transcriptQuery.Length > 0)
+            {
+                var clipById = clips
+                    .Where(c => !string.IsNullOrWhiteSpace(c.Id))
+                    .GroupBy(c => c.Id, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+                var textMatches = ClipTextIndexService.SearchText(_db, transcriptQuery, Math.Max(limit, 20))
+                    .Where(m => clipById.TryGetValue(m.ClipId, out var clip)
+                        && MatchesGame(ClipGame(clip))
+                        && InDateRange(string.IsNullOrWhiteSpace(clip.CreatedAtUtc) ? clip.ModifiedAtUtc : clip.CreatedAtUtc)
+                        && MatchesTag(clip.Tags)
+                        && (!favoriteOnly || clip.IsFavorite))
+                    .ToList();
+                results.Counts.ClipText = textMatches.Count;
+                results.ClipTextMatches = textMatches.Take(limit).ToList();
+            }
+        }
+
         results.Counts.Total = results.Counts.Sessions + results.Counts.Matches + results.Counts.Tracked
-            + results.Counts.Clips + results.Counts.Tournaments + results.Counts.Notes;
+            + results.Counts.Clips + results.Counts.Tournaments + results.Counts.Notes + results.Counts.ClipText;
         return results;
     }
 
@@ -669,7 +696,8 @@ public sealed class GlobalSearchService
                 ClipsOnly = clipsOnly,
                 LinkedOnly = linkedOnly,
                 Tag = (request.Tag ?? string.Empty).Trim().ToLowerInvariant(),
-                Limit = request.Limit
+                Limit = request.Limit,
+                SearchClipText = request.SearchClipText
             },
             Interpreted = interpreted
         };

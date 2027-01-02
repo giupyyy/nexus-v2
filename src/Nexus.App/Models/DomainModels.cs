@@ -20,6 +20,12 @@ public sealed class AppSettings
     public Dictionary<string, string> ClipFolderCovers { get; set; } = new();
     public bool ClipsEnabled { get; set; }
     public bool ClipAutoLink { get; set; } = true;
+    // Watch clip folders and index new files automatically.
+    public bool ClipFolderWatchEnabled { get; set; } = true;
+    // Local sound/motion analysis for Auto Highlights. Files never leave this PC.
+    public bool ClipLocalAnalysisEnabled { get; set; } = false;
+    // Search words from clip transcripts and sidecar text files. Local-only and opt-in.
+    public bool ClipTextSearchEnabled { get; set; } = false;
     public int ClipAutoMatchWindowMinutes { get; set; } = 15;
     public bool MinimizeToTray { get; set; }
     public bool CloseToTray { get; set; } = true;
@@ -286,6 +292,15 @@ public sealed class ClipRecord
     public bool IsFavorite { get; set; }
     public string Tags { get; set; } = string.Empty;
     public string Notes { get; set; } = string.Empty;
+    // User title or automatic smart title from the linked match.
+    public string Title { get; set; } = string.Empty;
+    public string SuggestedTitle { get; set; } = string.Empty;
+    public string SuggestedTags { get; set; } = string.Empty;
+    // Local sound/motion highlight analysis (0..100).
+    public double HighlightScore { get; set; }
+    public double? HighlightPeakSeconds { get; set; }
+    public List<string> HighlightReasons { get; set; } = new();
+    public bool HasTranscript { get; set; }
     public string MediaUrl { get; set; } = string.Empty;
 }
 

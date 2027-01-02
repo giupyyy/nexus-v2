@@ -1620,7 +1620,7 @@ a {
 /* Playlist mode */
 .pl-wrap { display: flex; flex-direction: column; gap: 10px; }
 .pl-stage { position: relative; border-radius: 12px; overflow: hidden; background: #000; }
-.pl-video { width: 100%; max-height: 58vh; display: block; border-radius: 12px; background: #000; }
+.pl-video { width: auto; max-width: 100%; max-height: min(52vh, calc(100vh - 360px)); margin: 0 auto; display: block; border-radius: 12px; background: #000; }
 .pl-finished {
   position: absolute;
   inset: 0;

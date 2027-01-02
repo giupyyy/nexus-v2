@@ -127,7 +127,7 @@ scripts/                  Installer build script and UI smoke test
 
 ## Releasing
 
-See [RELEASING.md](RELEASING.md) for the full guide. In short: open **Actions → Publish NEXUS Release → Run workflow**, enter a version such as `0.3.0`, and run it. The workflow runs the tests, publishes the self-contained build, creates the portable ZIP and installer, creates the tag `v<version>` and publishes the GitHub Release with both files attached. The in-app update window reads the latest release from GitHub, downloads the installer (or the portable ZIP), installs it without removing your data, and starts NEXUS again by itself when the update is done.
+See [RELEASING.md](RELEASING.md) for the full guide. Releases use `MAJOR.MINOR.PATCH` starting at `1.0.0`; release titles read `NEXUS 1.0.0`, tags use `v1.0.0`, and the installer is `NEXUS-Setup-1.0.0.exe`. In short: open **Actions → Publish NEXUS Release → Run workflow**, enter a version such as `1.0.0` (no `v`), and run it. The workflow runs the tests, publishes the self-contained build, creates the portable ZIP and installer, creates the tag `v<version>` and publishes the GitHub Release with both files attached. The in-app update window reads the latest release from GitHub, downloads the installer (or the portable ZIP), installs it without removing your data, and starts NEXUS again by itself when the update is done.
 
 ## License
 

@@ -1,10 +1,30 @@
-import { invoke } from '../bridge.js';
+import { invoke, on } from '../bridge.js';
 import { icon } from '../icons.js';
 import { esc, fmtBytes, fmtDateTime, fmtDuration, emptyState, openModal, toast } from '../ui.js';
 import { hydrateClipThumbs } from '../clip-thumbs.js';
 import { openTopPlaysModal } from '../top-plays.js';
 import { openObsSettingsModal } from '../obs-settings.js';
-import { openMontageModal, openTrimModal, openClipShareModal, openHighlightsModal, openDuplicatesModal, openPlaylistModal } from '../clip-studio.js';
+import { openMontageModal, openTrimModal, openClipShareModal, openHighlightsModal, openDuplicatesModal, openPlaylistModal, openExportQueueModal, initExportQueueWatcher } from '../clip-studio.js';
+import { openReviewQueueModal } from '../clip-review.js';
+
+let activeClipsRefresh = null;
+let clipsChangedBound = false;
+let clipsChangedTimer = 0;
+
+function bindClipsChanged() {
+  if (clipsChangedBound) return;
+  clipsChangedBound = true;
+  try {
+    on('clips:changed', () => {
+      clearTimeout(clipsChangedTimer);
+      clipsChangedTimer = setTimeout(() => {
+        if (typeof activeClipsRefresh === 'function') {
+          Promise.resolve(activeClipsRefresh()).catch(() => { });
+        }
+      }, 800);
+    });
+  } catch { }
+}
 
 const scissorsIcon = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.1 8.1 20 20M8.1 15.9 20 4"/></svg>';
 
@@ -62,6 +82,8 @@ const relationText = (c) => {
 };
 
 export async function renderClips(root, ctx, options = {}) {
+  bindClipsChanged();
+  let viewActive = true;
   let [clips, matches, obs, coversLoaded] = await Promise.all([
     invoke('clips:list'),
     invoke('matches:list'),
@@ -80,6 +102,24 @@ export async function renderClips(root, ctx, options = {}) {
   let selectMode = false;
   let bulkTagOpen = false;
   let bulkConfirmRemove = false;
+  let undo = null;
+  let undoTimer = 0;
+
+  const armUndoTimer = () => {
+    clearTimeout(undoTimer);
+    if (!undo) return;
+    const current = undo;
+    undoTimer = setTimeout(() => {
+      if (undo === current) {
+        undo = null;
+        root.querySelector('#cl-undo-bar')?.remove();
+      }
+    }, 15000);
+  };
+  const setUndo = (next) => {
+    undo = next;
+    armUndoTimer();
+  };
 
   const render = () => {
     const searchWasFocused = document.activeElement?.id === 'cl-search';
@@ -121,7 +161,7 @@ export async function renderClips(root, ctx, options = {}) {
       if (reviewOnly && !c.needsReview) return false;
       if (search) {
         const q = search.toLowerCase();
-        if (!`${c.fileName} ${c.folderGroup} ${c.tags} ${linkText(c)}`
+        if (!`${c.fileName} ${c.title || ''} ${c.suggestedTitle || ''} ${c.folderGroup} ${c.tags} ${linkText(c)}`
           .toLowerCase().includes(q)) return false;
       }
       return true;
@@ -136,6 +176,13 @@ export async function renderClips(root, ctx, options = {}) {
 
     root.innerHTML = `
       <div class="stack-16 clips-page ${selectMode && activeFolder ? 'is-selecting' : ''}">
+        ${undo ? `<div id="cl-undo-bar" class="cl-undo-bar" role="status">
+          <span class="cl-undo-text" id="cl-undo-text">${esc(undo.text || 'Action applied.')}</span>
+          <div class="row-wrap" style="gap:6px">
+            <button class="btn btn-xs btn-cyan" id="cl-undo-btn" type="button">Undo</button>
+            <button class="btn btn-xs btn-ghost" id="cl-undo-dismiss" type="button" aria-label="Dismiss undo">${icon('close', 11)}</button>
+          </div>
+        </div>` : ''}
         <div class="clips-overview">
           <div class="clips-summary">
             <span><strong>${summaryCount}</strong> clip${summaryCount === 1 ? '' : 's'}</span>
@@ -168,10 +215,14 @@ export async function renderClips(root, ctx, options = {}) {
               <button class="btn btn-sm" id="cl-highlights" type="button" title="Rank the best clips">${icon('sparkles', 13)}<span>Highlights</span></button>
             </div>` : ''}
             <div class="row-wrap clips-toolbar-actions">
+              <button class="btn btn-sm cl-exports-btn" id="cl-exports-btn" type="button" title="Background exports">${icon('clips', 14)}<span>Exports</span><span class="cl-exports-count" id="cl-exports-count" hidden>0</span></button>
+              <button class="btn btn-sm ${reviewCount > 0 ? 'btn-cyan' : ''}" id="cl-review-queue" type="button" title="Review clips that need a check one by one">${icon('check', 14)}<span>Review Queue${reviewCount > 0 ? ` (${reviewCount})` : ''}</span></button>
               <details class="clip-tools-menu" id="cl-more-menu">
                 <summary class="btn btn-sm" title="More clip tools">${icon('grip', 14)}<span>Tools</span></summary>
                 <div class="clip-tools-pop">
                   <button class="btn btn-sm" id="cl-recheck-links" type="button" title="Check automatic links against exact replay time">${icon('refresh', 14)}<span>Recheck Links</span></button>
+                  <button class="btn btn-sm" id="cl-analyze" type="button" title="Analyze sound and motion locally to find highlight moments">${icon('sparkles', 14)}<span>Analyze Highlights</span></button>
+                  <button class="btn btn-sm" id="cl-refresh-titles" type="button" title="Fill empty clip titles and tags from linked matches">${icon('check', 14)}<span>Refresh Smart Titles</span></button>
                   <button class="btn btn-sm" id="clips-top-plays" type="button">${icon('star', 14)}<span>Top Plays</span></button>
                   <button class="btn btn-sm" id="cl-duplicates" type="button" title="Find and clean duplicate copies in the index">${icon('copy', 14)}<span>Duplicate Cleaner</span></button>
                   <button class="btn btn-sm" id="clips-obs-settings" type="button" title="OBS Studio settings">${icon('settings', 14)}<span>OBS Settings</span></button>
@@ -203,7 +254,7 @@ export async function renderClips(root, ctx, options = {}) {
                       <button class="btn btn-xs" id="cl-bulk-fav" type="button" ${selectedCount === 0 ? 'disabled' : ''}>${icon('star', 12)}<span>Favorite</span></button>
                       <button class="btn btn-xs" id="cl-bulk-tag" type="button" ${selectedCount === 0 ? 'disabled' : ''}>${icon('plus', 12)}<span>Add tag</span></button>
                       <button class="btn btn-xs" id="cl-bulk-montage" type="button" ${selectedCount === 0 ? 'disabled' : ''}>${icon('clips', 12)}<span>Montage</span></button>
-                      <button class="btn btn-xs" id="cl-bulk-trim" type="button" ${selectedCount !== 1 ? 'disabled' : ''}>${scissorsIcon}<span>Trim</span></button>
+                      <button class="btn btn-xs" id="cl-bulk-trim" type="button" title="Trim works on one clip at a time" ${selectedCount === 0 ? 'disabled' : ''}>${scissorsIcon}<span>Trim</span></button>
                       <button class="btn btn-xs btn-ghost clip-bulk-danger" id="cl-bulk-remove" type="button" ${selectedCount === 0 ? 'disabled' : ''}>${icon('trash', 12)}<span>Remove from index</span></button>
                     </div>
                   </div>
@@ -223,14 +274,22 @@ export async function renderClips(root, ctx, options = {}) {
                         const linkSourceText = c.linkSource === 'manual' ? 'Linked by hand' : c.linkSource ? 'Linked automatically' : 'Linked';
                         const isCover = Boolean(activeFolder && String(folderCovers[activeFolder] || '') === String(c.id));
                         const isSelected = selectedIds.has(String(c.id));
+                        const smartTitle = String(c.title || c.suggestedTitle || '').trim();
+                        const primaryName = smartTitle || c.fileName;
+                        const showFileSub = Boolean(smartTitle && smartTitle !== c.fileName);
+                        const score = Number(c.highlightScore) || 0;
+                        const reasons = Array.isArray(c.highlightReasons) ? c.highlightReasons : [];
+                        const scoreTitle = score > 0 ? `Local highlight score ${Math.round(score)}/100${reasons.length ? ` · ${reasons.join(', ')}` : ''}` : '';
+                        const hasHighlight = score >= 60;
                         return `
                         <article class="clip-card ${isSelected ? 'is-selected' : ''}" data-card-id="${esc(c.id)}">
                           <div class="clip-thumb cl-play" data-id="${esc(c.id)}" data-clip-id="${esc(c.id)}" title="${esc(clipWhen(c) ? `Recorded: ${fmtDateTime(clipWhen(c))}${clipLength(c) ? ` · Length ${clipLength(c)}` : ''}` : '')}">
                             <label class="clip-select-box" title="Select clip"><input type="checkbox" data-clip-select="${esc(c.id)}" ${isSelected ? 'checked' : ''} aria-label="Select ${esc(c.fileName)}" /><span class="clip-select-mark">${icon('check', 11)}</span></label>
-                            ${(c.duplicateCount > 0 || c.isFavorite || isCover) ? `<div class="clip-thumb-top">
+                            ${(c.duplicateCount > 0 || c.isFavorite || isCover || hasHighlight) ? `<div class="clip-thumb-top">
                               <div class="row-wrap" style="gap:4px">
                                 ${isCover ? `<span class="badge badge-cover clip-cover-badge" title="Cover frame for this folder">${icon('image', 10)} Cover</span>` : ''}
                                 ${c.duplicateCount > 0 ? `<span class="badge clip-dup-badge" title="${c.duplicateCount} other copy(ies) in other folders; counted once">${c.duplicateCount + 1} copies</span>` : ''}
+                                ${hasHighlight ? `<span class="badge cl-highlight-badge" title="${esc(scoreTitle)}">${icon('sparkles', 10)} ${Math.round(score)}</span>` : ''}
                               </div>
                               ${c.isFavorite ? `<span class="badge badge-volt">${icon('star', 10)}</span>` : ''}
                             </div>` : ''}
@@ -238,7 +297,8 @@ export async function renderClips(root, ctx, options = {}) {
                             <div class="clip-thumb-bottom">${fmtBytes(c.fileSizeBytes)}</div>
                           </div>
                           <div class="clip-body">
-                            <div class="clip-name" title="${esc(c.fileName)}">${esc(c.fileName)}</div>
+                            <div class="clip-name" title="${esc(c.fileName)}">${esc(primaryName)}</div>
+                            ${showFileSub ? `<div class="clip-file-sub" title="${esc(c.fileName)}">${esc(c.fileName)}</div>` : ''}
                             <div class="clip-time-line">
                               <span style="font-size:11px;color:var(--text-muted)">${fmtDateTime(clipWhen(c))}${clipLength(c) ? ` · ${esc(clipLength(c))}` : ''}</span>
                               <span class="clip-time-tag is-${sourceClass}" title="${sourceClass === 'video' ? 'Time read from the video file' : sourceClass === 'manual' ? 'Time set by hand' : 'File time only. The video has no recorded time.'}">${esc(sourceLabel)}</span>
@@ -251,6 +311,7 @@ export async function renderClips(root, ctx, options = {}) {
                                     ? `<button class="btn btn-xs btn-cyan cl-accept-link" data-id="${esc(c.id)}" type="button" title="Link this clip automatically">${icon('link', 11)} Link ${esc(c.suggestedMatchLabel.split(' · ')[0])}</button>`
                                     : `<span class="badge">Unlinked</span>`}
                                 ${c.needsReview ? `<span class="badge badge-warn clip-review-badge" title="${esc(c.reviewReason || 'Check this clip link and time')}">Needs review</span>` : ''}
+                                ${c.hasTranscript ? `<span class="badge cl-transcript-badge" title="Clip text saved for local search">Text</span>` : ''}
                                 ${c.duplicateCount > 0 ? `<span class="badge clip-dup-inline" title="${c.duplicateCount} other copy(ies) in other folders; counted once">${c.duplicateCount} other cop${c.duplicateCount === 1 ? 'y' : 'ies'}</span>` : ''}
                               </div>
                               <div class="row clip-card-tools" style="gap:1px">
@@ -403,6 +464,113 @@ export async function renderClips(root, ctx, options = {}) {
     });
     root.querySelector('#cl-empty-settings')?.addEventListener('click', () => ctx.navigate('settings'));
 
+    // ---------- Export queue button, smart tools, review queue and undo bar ----------
+    root.querySelector('#cl-exports-btn')?.addEventListener('click', () => openExportQueueModal());
+    const paintExportBadge = (count, jobs, info) => {
+      const badge = root.querySelector('#cl-exports-count');
+      const btn = root.querySelector('#cl-exports-btn');
+      if (!badge || !btn) return;
+      const active = Number(info?.active ?? count) || 0;
+      const failed = Number(info?.failed) || 0;
+      const list = Array.isArray(jobs) ? jobs : (Array.isArray(info?.jobs) ? info.jobs : []);
+      const failedKnown = failed || list.filter((j) => j && j.status === 'failed').length;
+      const show = active > 0 || failedKnown > 0;
+      badge.hidden = !show;
+      if (!show) {
+        badge.textContent = '0';
+        badge.classList.remove('is-failed');
+        btn.classList.remove('has-failed');
+        return;
+      }
+      if (active > 0) {
+        badge.textContent = String(active);
+        badge.classList.remove('is-failed');
+        btn.classList.toggle('has-failed', failedKnown > 0 && active === 0);
+      } else {
+        badge.textContent = String(failedKnown);
+        badge.classList.add('is-failed');
+        btn.classList.add('has-failed');
+      }
+    };
+    try { initExportQueueWatcher(paintExportBadge); } catch { }
+
+    root.querySelector('#cl-review-queue')?.addEventListener('click', () => {
+      openReviewQueueModal({
+        clips: clips.filter((c) => c.needsReview),
+        onDone: async () => { if (root.isConnected) await reloadClips(); }
+      });
+    });
+
+    root.querySelector('#cl-analyze')?.addEventListener('click', async () => {
+      const btn = root.querySelector('#cl-analyze');
+      if (btn?.disabled) return;
+      const label = btn?.querySelector('span');
+      if (btn) btn.disabled = true;
+      if (label) label.textContent = 'Analyzing…';
+      try {
+        const r = await invoke('clips:analyzeAll', {});
+        const analyzed = Number(r?.analyzed) || 0;
+        const failed = Number(r?.failed) || 0;
+        const remaining = Number(r?.remaining) || 0;
+        toast(`Analyzed ${analyzed} clip${analyzed === 1 ? '' : 's'}${failed > 0 ? `, ${failed} failed` : ''}${remaining > 0 ? `, ${remaining} left` : ''}.`, failed > 0 ? 'warn' : 'ok');
+        await reloadClips();
+      } catch (err) {
+        toast(err.message || 'Could not analyze clips.', 'error');
+        if (btn) btn.disabled = false;
+        if (label) label.textContent = 'Analyze Highlights';
+      }
+    });
+
+    root.querySelector('#cl-refresh-titles')?.addEventListener('click', async () => {
+      const btn = root.querySelector('#cl-refresh-titles');
+      if (btn?.disabled) return;
+      if (btn) btn.disabled = true;
+      try {
+        const r = await invoke('clips:refreshSmartTitles', {});
+        const updated = Number(r?.updated) || 0;
+        toast(updated > 0 ? `Updated ${updated} smart title${updated === 1 ? '' : 's'}.` : 'Smart titles are already up to date.', 'ok');
+        await reloadClips();
+      } catch (err) {
+        toast(err.message || 'Could not refresh smart titles.', 'error');
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    root.querySelector('#cl-undo-dismiss')?.addEventListener('click', () => {
+      clearTimeout(undoTimer);
+      undo = null;
+      root.querySelector('#cl-undo-bar')?.remove();
+    });
+    root.querySelector('#cl-undo-btn')?.addEventListener('click', async () => {
+      const btn = root.querySelector('#cl-undo-btn');
+      if (!undo || btn?.disabled) return;
+      const action = undo;
+      if (btn) btn.disabled = true;
+      try {
+        if (action.kind === 'fields') {
+          for (const snap of action.snapshots || []) {
+            await invoke('clips:update', {
+              id: snap.id,
+              matchId: snap.matchId || null,
+              unlink: false,
+              isFavorite: Boolean(snap.isFavorite),
+              tags: snap.tags || '',
+              notes: snap.notes || ''
+            });
+          }
+        } else if (action.kind === 'restoreHidden') {
+          await invoke('clips:restoreHidden');
+        }
+        clearTimeout(undoTimer);
+        undo = null;
+        toast('Bulk action undone.', 'ok');
+        await reloadClips();
+      } catch (err) {
+        toast(err.message || 'Could not undo the bulk action.', 'error');
+        if (btn) btn.disabled = false;
+      }
+    });
+
     const openObsSettings = () => openObsSettingsModal(obs, async (saved) => {
       obs = saved || await invoke('obs:status').catch(() => null);
       render();
@@ -516,12 +684,23 @@ export async function renderClips(root, ctx, options = {}) {
       const chosen = clips.filter((c) => selectedIds.has(String(c.id)));
       if (chosen.length === 0) return;
       if (btn) btn.disabled = true;
+      const snapshots = chosen.map((c) => ({ id: c.id, matchId: c.matchId || null, isFavorite: Boolean(c.isFavorite), tags: c.tags || '', notes: c.notes || '' }));
+      const applied = [];
       try {
         for (const c of chosen) {
           await invoke('clips:update', { id: c.id, matchId: c.matchId || null, isFavorite: true, tags: c.tags || '', notes: c.notes || '' });
+          applied.push(c.id);
+        }
+        if (applied.length > 0) {
+          setUndo({
+            kind: 'fields',
+            snapshots: snapshots.filter((s) => applied.includes(s.id)),
+            text: `Marked ${applied.length} clip${applied.length === 1 ? '' : 's'} as favorite.`
+          });
         }
         toast(`Marked ${chosen.length} clip${chosen.length === 1 ? '' : 's'} as favorite.`, 'ok');
         await reloadClips();
+        armUndoTimer();
       } catch (err) {
         toast(err.message || 'Could not update the selected clips.', 'error');
         if (btn) btn.disabled = false;
@@ -541,6 +720,8 @@ export async function renderClips(root, ctx, options = {}) {
       const chosen = clips.filter((c) => selectedIds.has(String(c.id)));
       if (chosen.length === 0) return;
       if (btn) btn.disabled = true;
+      const snapshots = chosen.map((c) => ({ id: c.id, matchId: c.matchId || null, isFavorite: Boolean(c.isFavorite), tags: c.tags || '', notes: c.notes || '' }));
+      const applied = [];
       try {
         for (const c of chosen) {
           const current = String(c.tags || '').split(',').map((t) => t.trim()).filter(Boolean);
@@ -549,10 +730,19 @@ export async function renderClips(root, ctx, options = {}) {
             if (!seen.has(tag.toLowerCase())) { current.push(tag); seen.add(tag.toLowerCase()); }
           }
           await invoke('clips:update', { id: c.id, matchId: c.matchId || null, isFavorite: Boolean(c.isFavorite), tags: current.join(', '), notes: c.notes || '' });
+          applied.push(c.id);
+        }
+        if (applied.length > 0) {
+          setUndo({
+            kind: 'fields',
+            snapshots: snapshots.filter((s) => applied.includes(s.id)),
+            text: `Added tag${incoming.length === 1 ? '' : 's'} to ${applied.length} clip${applied.length === 1 ? '' : 's'}.`
+          });
         }
         toast(`Added tag${incoming.length === 1 ? '' : 's'} to ${chosen.length} clip${chosen.length === 1 ? '' : 's'}.`, 'ok');
         bulkTagOpen = false;
         await reloadClips();
+        armUndoTimer();
       } catch (err) {
         toast(err.message || 'Could not add tags to the selected clips.', 'error');
         if (btn) btn.disabled = false;
@@ -570,7 +760,7 @@ export async function renderClips(root, ctx, options = {}) {
     });
     root.querySelector('#cl-bulk-trim')?.addEventListener('click', () => {
       const chosen = clips.filter((c) => selectedIds.has(String(c.id)));
-      if (chosen.length !== 1) { toast('Select exactly one clip to trim.', 'warn'); return; }
+      if (chosen.length !== 1) { toast('Trim works on one clip at a time. Select one clip to trim.', 'warn'); return; }
       openTrimModal({ clip: chosen[0], onDone: reloadClips });
     });
     root.querySelector('#cl-bulk-remove')?.addEventListener('click', () => {
@@ -585,9 +775,14 @@ export async function renderClips(root, ctx, options = {}) {
       if (btn) btn.disabled = true;
       try {
         for (const c of chosen) await invoke('clips:removeFromIndex', { id: c.id });
+        setUndo({
+          kind: 'restoreHidden',
+          text: `Removed ${chosen.length} clip${chosen.length === 1 ? '' : 's'} from the index. Files stay on disk.`
+        });
         toast(`Removed ${chosen.length} clip${chosen.length === 1 ? '' : 's'} from the NEXUS index. Files stay on disk.`, 'ok');
         selectedIds = new Set(); selectMode = false; bulkConfirmRemove = false; bulkTagOpen = false;
         await reloadClips();
+        armUndoTimer();
       } catch (err) {
         toast(err.message || 'Could not remove the selected clips from the index.', 'error');
         if (btn) btn.disabled = false;
@@ -707,6 +902,7 @@ export async function renderClips(root, ctx, options = {}) {
   };
 
   const reloadClips = async () => {
+    const beforeCount = clips.length;
     try { clips = await invoke('clips:list'); } catch { }
     try {
       const cov = extractCovers(await invoke('clips:folderCovers').catch(() => null));
@@ -721,20 +917,36 @@ export async function renderClips(root, ctx, options = {}) {
       bulkTagOpen = false;
       bulkConfirmRemove = false;
     }
-    render();
+    if (viewActive) render();
+    return clips.length - beforeCount;
   };
 
+  const refreshFromWatch = async () => {
+    if (!viewActive || !root.isConnected || !root.querySelector('.clips-page')) return;
+    if (scanning) return;
+    const added = await reloadClips();
+    if (added > 0) toast('New clips indexed.', 'ok');
+  };
+  activeClipsRefresh = refreshFromWatch;
+
   render();
-  return () => clearTimeout(searchTimer);
+  return () => {
+    viewActive = false;
+    if (activeClipsRefresh === refreshFromWatch) activeClipsRefresh = null;
+    clearTimeout(searchTimer);
+    clearTimeout(undoTimer);
+  };
 }
 
 export function openClipPlayerModal(clip, matches, onUpdated) {
   const timeLabel = timeSourceText(clip);
   const initialTimeValue = toLocalInputValue(clip.recordedAtUtc || clip.modifiedAtUtc || clip.createdAtUtc || '');
+  const modalTitle = String(clip.title || clip.suggestedTitle || '').trim() || clip.fileName;
   const initialMetaParts = [clip.folderGroup, fmtBytes(clip.fileSizeBytes), fmtDateTime(clip.recordedAtUtc || clip.modifiedAtUtc || clip.createdAtUtc || '')];
+  if (modalTitle !== clip.fileName) initialMetaParts.push(clip.fileName);
   if (Number(clip.durationSeconds) > 0) initialMetaParts.push(fmtDuration(clip.durationSeconds));
   openModal({
-    title: clip.fileName,
+    title: modalTitle,
     size: 'video',
     bodyHtml: `
       <video class="video-player" controls preload="metadata" src="${esc(clip.mediaUrl)}"></video>
@@ -747,6 +959,14 @@ export function openClipPlayerModal(clip, matches, onUpdated) {
       </div>
       ${clip.needsReview ? `<div class="notice-bar warn" id="cp-review-note">${icon('info', 15)}<span>${esc(clip.reviewReason || 'Check this clip time and link.')}</span></div>` : ''}
       ${clip.duplicateCount > 0 ? `<div class="notice-bar" id="cp-dup-note">${icon('info', 15)}<span>${clip.duplicateCount} other copy(ies) in other folders; NEXUS counts this clip once.</span></div>` : ''}
+      <div class="field">
+        <label class="field-label" for="cp-title">Title</label>
+        <div class="cp-title-row">
+          <input class="input" id="cp-title" value="${esc(clip.title || '')}" placeholder="${esc(clip.suggestedTitle || 'Optional clip title')}" />
+          ${clip.suggestedTitle ? `<button class="btn btn-sm" id="cp-use-suggested-title" type="button" title="Use: ${esc(clip.suggestedTitle)}">Use suggested</button>` : ''}
+        </div>
+        <div class="field-hint" style="margin-top:5px">${clip.suggestedTitle ? `Suggested from linked match: ${esc(clip.suggestedTitle)}` : 'Titles show on clip cards and are used in export file names.'}</div>
+      </div>
       <div class="form-grid-2">
         <div class="field">
           <label class="field-label">Linked match</label>
@@ -787,6 +1007,15 @@ export function openClipPlayerModal(clip, matches, onUpdated) {
         <label class="field-label">Notes</label>
         <textarea class="textarea" id="cp-notes" style="min-height:54px">${esc(clip.notes || '')}</textarea>
       </div>
+      <div class="field" id="cp-transcript-field">
+        <label class="field-label" for="cp-transcript">Clip text / transcript (local search)</label>
+        <textarea class="textarea" id="cp-transcript" style="min-height:54px" placeholder="Words spoken in this clip, or paste a transcript…"></textarea>
+        <div class="field-hint" style="margin-top:5px">Words typed here, or from a matching .srt/.txt file next to the clip, can be found when 'Search inside clip text' is on.</div>
+        <div class="row-wrap" style="margin-top:6px;gap:8px">
+          <button class="btn btn-sm" id="cp-save-transcript" type="button">${icon('check', 13)}<span>Save Text</span></button>
+          <span class="field-hint" id="cp-transcript-status" style="margin:0"></span>
+        </div>
+      </div>
     `,
     footerHtml: `<button class="btn btn-ghost" id="cp-cancel" type="button">Close</button><button class="btn btn-primary" id="cp-save" type="button">${icon('check', 14)}<span>Save Metadata</span></button>`,
     onMount: (el, close) => {
@@ -799,6 +1028,8 @@ export function openClipPlayerModal(clip, matches, onUpdated) {
         const btn = el.querySelector('#cp-save');
         if (btn.disabled) return;
         btn.disabled = true;
+        const titleInput = el.querySelector('#cp-title');
+        const titleValue = titleInput ? titleInput.value.trim() : '';
         try {
           const chosen = el.querySelector('#cp-match').value || '';
           await invoke('clips:update', {
@@ -809,6 +1040,9 @@ export function openClipPlayerModal(clip, matches, onUpdated) {
             tags: el.querySelector('#cp-tags').value.trim(),
             notes: el.querySelector('#cp-notes').value.trim()
           });
+          if (titleInput && titleValue !== String(clip.title || '')) {
+            await invoke('clips:setTitle', { id: clip.id, title: titleValue });
+          }
         } catch (err) {
           toast(err.message || 'Could not update the clip.', 'error');
           btn.disabled = false;
@@ -817,6 +1051,50 @@ export function openClipPlayerModal(clip, matches, onUpdated) {
         toast('Clip updated.', 'ok');
         close();
         if (onUpdated) onUpdated();
+      });
+
+      el.querySelector('#cp-use-suggested-title')?.addEventListener('click', () => {
+        const input = el.querySelector('#cp-title');
+        if (!input) return;
+        input.value = clip.suggestedTitle || '';
+        input.focus();
+        try { input.setSelectionRange(input.value.length, input.value.length); } catch { }
+      });
+
+      const transcriptEl = el.querySelector('#cp-transcript');
+      const transcriptStatus = el.querySelector('#cp-transcript-status');
+      let transcriptTouched = false;
+      if (transcriptEl) {
+        transcriptEl.addEventListener('input', () => { transcriptTouched = true; });
+        (async () => {
+          try {
+            const res = await invoke('clips:getTranscript', { id: clip.id });
+            if (!el.isConnected || transcriptTouched || !transcriptEl) return;
+            transcriptEl.value = typeof res?.text === 'string' ? res.text : '';
+            if (transcriptStatus) {
+              const sources = Array.isArray(res?.sources)
+                ? res.sources.filter(Boolean).join(', ')
+                : (typeof res?.sources === 'string' ? res.sources : '');
+              transcriptStatus.textContent = sources ? `Sources: ${sources}` : '';
+            }
+          } catch { }
+        })();
+      }
+      el.querySelector('#cp-save-transcript')?.addEventListener('click', async () => {
+        const btn = el.querySelector('#cp-save-transcript');
+        if (!transcriptEl || btn?.disabled) return;
+        if (btn) btn.disabled = true;
+        const text = transcriptEl.value.trim();
+        try {
+          await invoke('clips:setTranscript', { id: clip.id, text });
+          clip.hasTranscript = Boolean(text);
+          if (transcriptStatus) transcriptStatus.textContent = text ? 'Saved for local search.' : 'Cleared.';
+          toast(text ? 'Clip text saved for local search.' : 'Clip text cleared.', 'ok');
+        } catch (err) {
+          toast(err.message || 'Could not save clip text.', 'error');
+        } finally {
+          if (btn) btn.disabled = false;
+        }
       });
 
       el.querySelector('#cp-time-save').addEventListener('click', async () => {

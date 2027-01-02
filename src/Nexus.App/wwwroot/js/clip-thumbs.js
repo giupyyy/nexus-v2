@@ -1,7 +1,14 @@
 // Clip thumbnails: decode one frame per clip in the WebView video engine,
 // cache it in localStorage, and show it on clip cards. No files are changed.
 
-const CACHE_PREFIX = 'nx-clip-thumb-v1:';
+const CACHE_PREFIX = 'nx-clip-thumb-v2:';
+// Drop cached frames from the old cache version (some could be blank).
+try {
+  for (let i = localStorage.length - 1; i >= 0; i--) {
+    const key = localStorage.key(i);
+    if (key && key.startsWith('nx-clip-thumb-v1:')) localStorage.removeItem(key);
+  }
+} catch { /* storage unavailable */ }
 const memory = new Map();
 const queue = [];
 let active = 0;
@@ -45,6 +52,21 @@ function applyThumb(node, dataUrl) {
   node.classList.add('has-thumb');
 }
 
+function frameLooksBlank(canvas) {
+  try {
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let min = 255;
+    let max = 0;
+    for (let i = 0; i < data.length; i += 4 * 97) {
+      const lum = data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
+      if (lum < min) min = lum;
+      if (lum > max) max = lum;
+    }
+    return max < 16 || max - min < 3;
+  } catch { return false; }
+}
+
 function captureFrame(mediaUrl, timeoutMs = 12000) {
   return new Promise((resolve) => {
     const video = document.createElement('video');
@@ -57,12 +79,16 @@ function captureFrame(mediaUrl, timeoutMs = 12000) {
 
     let done = false;
     let drawTimer = 0;
+    let retryTimer = 0;
+    let blankTries = 0;
+    const canvas = document.createElement('canvas');
 
     const finish = (value) => {
       if (done) return;
       done = true;
       clearTimeout(timeout);
       clearTimeout(drawTimer);
+      clearTimeout(retryTimer);
       try {
         video.pause();
         video.removeAttribute('src');
@@ -79,19 +105,35 @@ function captureFrame(mediaUrl, timeoutMs = 12000) {
         if (!vw || !vh) return finish(null);
         const width = 480;
         const height = Math.max(1, Math.round((width * vh) / vw));
-        const canvas = document.createElement('canvas');
         canvas.width = width;
         canvas.height = height;
-        canvas.getContext('2d').drawImage(video, 0, 0, width, height);
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(video, 0, 0, width, height);
+        // A seek can report 'seeked' before WebView2 presents the new frame.
+        // Retry briefly instead of caching a black thumbnail.
+        if (blankTries < 3 && frameLooksBlank(canvas)) {
+          blankTries += 1;
+          retryTimer = setTimeout(draw, 110);
+          return;
+        }
         finish(canvas.toDataURL('image/jpeg', 0.72));
       } catch {
         finish(null);
       }
     };
 
+    // Wait for the decoded frame to be painted before reading pixels.
+    const scheduleDraw = () => {
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => requestAnimationFrame(draw));
+      } else {
+        setTimeout(draw, 50);
+      }
+    };
+
     const timeout = setTimeout(() => finish(null), timeoutMs);
     video.addEventListener('error', () => finish(null), { once: true });
-    video.addEventListener('seeked', draw, { once: true });
+    video.addEventListener('seeked', () => { clearTimeout(drawTimer); scheduleDraw(); }, { once: true });
     video.addEventListener('loadedmetadata', () => {
       const duration = Number.isFinite(video.duration) ? video.duration : 0;
       if (duration > 0.15) {
@@ -99,14 +141,14 @@ function captureFrame(mediaUrl, timeoutMs = 12000) {
         try {
           video.currentTime = target;
         } catch {
-          draw();
+          scheduleDraw();
         }
         // If the seek never produces a frame, draw the first available frame.
         drawTimer = setTimeout(() => {
-          if (video.readyState >= 2) draw();
+          if (video.readyState >= 2) scheduleDraw();
         }, 3500);
       } else {
-        video.addEventListener('loadeddata', draw, { once: true });
+        video.addEventListener('loadeddata', scheduleDraw, { once: true });
       }
     });
 

@@ -14,6 +14,8 @@ export async function renderData(root, ctx, options = {}) {
   let timing = null;
   let repairResult = null;
   let offPcResult = null;
+  let storageReport = null;
+  let storageReportError = '';
   let offPcFolder = '';
   let pendingFocus = options?.focus || '';
   try { offPcFolder = localStorage.getItem('nexus-offpc-folder') || ''; } catch { }
@@ -52,6 +54,22 @@ export async function renderData(root, ctx, options = {}) {
     return true;
   };
 
+  const refreshStorageReport = async () => {
+    try {
+      const res = await invoke('studio:storageReport');
+      if (res && res.ok !== false) {
+        storageReport = res;
+        storageReportError = '';
+      } else {
+        storageReport = null;
+        storageReportError = res?.message || 'Storage report unavailable.';
+      }
+    } catch (err) {
+      storageReport = null;
+      storageReportError = err?.message || 'Storage report unavailable.';
+    }
+  };
+
   const load = async () => {
     try {
       const [diag, scan, store, full, timingRes] = await Promise.all([
@@ -59,7 +77,8 @@ export async function renderData(root, ctx, options = {}) {
         invoke('archive:health').catch(() => null),
         invoke('storage:overview').catch(() => null),
         invoke('health:check').catch(() => null),
-        invoke('replayTiming:check').catch(() => null)
+        invoke('replayTiming:check').catch(() => null),
+        refreshStorageReport()
       ]);
       data = diag;
       health = scan;
@@ -135,6 +154,10 @@ export async function renderData(root, ctx, options = {}) {
     const autoCount = backups.filter((b) => b.kind === 'auto').length;
     const hc = fullHealth;
     const hcChecks = hc?.checks || [];
+    const sr = storageReport;
+    const srSafe = sr ? Number(sr.reclaimableBytes ?? sr.staleTempBytes ?? 0) : 0;
+    const srTempBytes = sr ? Number(sr.tempBytes ?? 0) : 0;
+    const srTempDirs = sr ? Number(sr.staleTempDirs ?? sr.tempDirs ?? 0) : 0;
 
     root.innerHTML = `
       <div class="stack-16 data-page">
@@ -306,6 +329,53 @@ export async function renderData(root, ctx, options = {}) {
               `}
               <div class="row-wrap">
                 <button class="btn btn-sm" id="storage-move-btn" type="button" ${storage ? '' : 'disabled'}>${icon('folder', 14)}<span>Move Selected…</span></button>
+              </div>
+            </section>
+
+            <!-- Reclaimable space: temp exports, backups, old exports -->
+            <section class="card stack-12 storage-cleanup-card" id="storage-cleanup-card">
+              <div class="card-header" style="margin-bottom:4px">
+                <div>
+                  <div class="card-title">${icon('trash', 15)}<span>Reclaimable space</span></div>
+                  <div class="card-sub">Clean only NEXUS temporary work folders. Your clips, replays and exports are never deleted here.</div>
+                </div>
+                <span class="badge ${sr && srSafe > 0 ? 'badge-warn' : sr ? 'badge-ok' : ''}">${sr ? fmtBytes(srSafe) : '—'}</span>
+              </div>
+              ${!sr
+                ? `<div class="mini-empty">${icon('info', 15)}<span>${esc(storageReportError || 'Storage report unavailable.')}</span></div>`
+                : `
+                <div class="storage-cleanup-list">
+                  <div class="storage-cleanup-row" data-cleanup="temp">
+                    <div class="storage-cleanup-main">
+                      <div class="data-row-title">Temporary export files <span class="badge ${srSafe > 0 ? 'badge-warn' : 'badge-ok'}">${fmtBytes(srSafe)}</span></div>
+                      <div class="data-row-sub">${srTempDirs} old work folder${srTempDirs === 1 ? '' : 's'} · failed or closed exports are cleaned here. Temp total: ${fmtBytes(srTempBytes)}.</div>
+                      <div class="mono storage-cleanup-path" title="${esc(sr.tempPath || '')}">${esc(sr.tempPath || '')}</div>
+                    </div>
+                    <button class="btn btn-sm" id="storage-clean-temp" type="button" ${srSafe > 0 ? '' : 'disabled'}>${icon('trash', 13)}<span>Clean temporary export files</span></button>
+                  </div>
+                  <div class="storage-cleanup-row" data-cleanup="backups">
+                    <div class="storage-cleanup-main">
+                      <div class="data-row-title">Backups <span class="badge">${sr.backupCount ?? 0} file${(sr.backupCount ?? 0) === 1 ? '' : 's'}</span></div>
+                      <div class="data-row-sub">${fmtBytes(sr.backupBytes ?? 0)} in the backup folder. Old backups are kept by rotation.</div>
+                      <div class="mono storage-cleanup-path" title="${esc(sr.backupPath || '')}">${esc(sr.backupPath || '')}</div>
+                    </div>
+                    <button class="btn btn-sm" id="storage-open-backups" type="button">${icon('folder', 13)}<span>Open backup folder</span></button>
+                  </div>
+                  <div class="storage-cleanup-row" data-cleanup="exports">
+                    <div class="storage-cleanup-main">
+                      <div class="data-row-title">Exports folder <span class="badge">${sr.exportCount ?? 0} video${(sr.exportCount ?? 0) === 1 ? '' : 's'}</span></div>
+                      <div class="data-row-sub">${fmtBytes(sr.exportBytes ?? 0)} · ${sr.staleExportCount ?? 0} older than 30 days (${fmtBytes(sr.staleExportBytes ?? 0)}). Old exports are not deleted automatically.</div>
+                      <div class="mono storage-cleanup-path" title="${esc(sr.exportPath || '')}">${esc(sr.exportPath || '')}</div>
+                    </div>
+                    <button class="btn btn-sm" id="storage-open-exports" type="button">${icon('folder', 13)}<span>Open exports folder</span></button>
+                  </div>
+                </div>
+                <div class="storage-cleanup-note">
+                  <strong>Safe to clean now: ${fmtBytes(srSafe)}.</strong>
+                  Only NEXUS temporary work folders are removed. Your clips, replays and exports are never deleted here.
+                </div>`}
+              <div class="row-wrap">
+                <button class="btn btn-sm btn-ghost" id="storage-refresh-report" type="button">${icon('refresh', 13)}<span>Refresh report</span></button>
               </div>
             </section>
 
@@ -616,6 +686,46 @@ export async function renderData(root, ctx, options = {}) {
       try { await invoke('data:openFolder', { which: 'backups' }); } catch (err) { toast(err.message || 'Could not open the backup folder.', 'error'); }
     });
     root.querySelector('#data-backup-settings')?.addEventListener('click', () => ctx.navigate('settings'));
+
+    root.querySelector('#storage-clean-temp')?.addEventListener('click', async () => {
+      const btn = root.querySelector('#storage-clean-temp');
+      if (!btn || btn.disabled) return;
+      btn.disabled = true;
+      try {
+        const res = await invoke('studio:cleanTemp');
+        if (res && res.ok === false) throw new Error(res.message || 'Could not clean temporary export files.');
+        toast(res?.message || `Freed ${fmtBytes(res?.removedBytes ?? 0)} of temporary export files.`, 'ok');
+        await refreshStorageReport();
+        render();
+      } catch (err) {
+        toast(err.message || 'Could not clean temporary export files.', 'error');
+        btn.disabled = false;
+      }
+    });
+
+    root.querySelector('#storage-open-backups')?.addEventListener('click', async () => {
+      try { await invoke('studio:openFolder', { target: 'backup' }); }
+      catch (err) { toast(err.message || 'Could not open the backup folder.', 'error'); }
+    });
+
+    root.querySelector('#storage-open-exports')?.addEventListener('click', async () => {
+      try { await invoke('studio:openFolder', { target: 'exports' }); }
+      catch (err) { toast(err.message || 'Could not open the exports folder.', 'error'); }
+    });
+
+    root.querySelector('#storage-refresh-report')?.addEventListener('click', async () => {
+      const btn = root.querySelector('#storage-refresh-report');
+      if (!btn || btn.disabled) return;
+      btn.disabled = true;
+      try {
+        await refreshStorageReport();
+        render();
+        if (!storageReport) toast(storageReportError || 'Storage report unavailable.', 'warn');
+      } catch (err) {
+        toast(err.message || 'Could not refresh the storage report.', 'error');
+        if (btn.isConnected) btn.disabled = false;
+      }
+    });
 
     root.querySelector('#storage-move-btn')?.addEventListener('click', async () => {
       const ids = Array.from(root.querySelectorAll('.storage-session-cb:checked')).map((cb) => cb.dataset.id).filter(Boolean);

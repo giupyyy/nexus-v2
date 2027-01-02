@@ -1,6 +1,22 @@
 # Changelog
 
-Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
+Notable changes to NEXUS are listed here. Releases use `MAJOR.MINOR.PATCH` (starting at `1.0.0`), tags use `vX.Y.Z`, and release titles use `NEXUS X.Y.Z` without the `v`.
+
+## [1.0.0] - 2027-01-02
+
+### Added
+
+- **Smart recaps.** Build a weekly or session recap from the dashboard or session page. NEXUS picks the best clips, adds short best-moment cuts, a title card and export lines, and makes one video in the background.
+- **Background export queue.** Montage, trim and recap exports now run in a queue with progress, cancel, retry and remove. Finished jobs show the output path and can open the exports folder. NEXUS validates the output video and audio streams and cleans temporary work folders.
+- **Share-ready videos and privacy.** Montage and trim exports can use landscape (16:9), square (1:1) or vertical (9:16) video, 720p or 1080p, a target file size, burned-in titles and stripped metadata. Share cards let you hide the file name, date, size and folder.
+- **Watch clip folders automatically.** NEXUS watches clip folders, waits for OBS or recorder files to finish, indexes new clips without Rescan, and refreshes covers and the digest.
+- **Local highlight detection.** Optional local sound and motion analysis scores clips for Auto Highlights and picks the best 15 seconds for smart cuts. Nothing leaves the PC.
+- **Search inside clips.** Optional local text search covers manual transcripts, matching `.srt`/`.vtt`/`.txt` sidecar files and local Whisper output when Whisper is installed. On-screen text is searchable when supplied as a sidecar or transcript.
+- **Safe disk cleanup.** The Duplicate Cleaner compares copies side by side and can move extras to the Windows Recycle Bin. Data & Repair shows temporary export files, backups, exports and reclaimable space, and can clean only NEXUS temporary work folders.
+- **Review queue and bulk undo.** Review suggested clips in a queue, link the suggested replay or apply high-confidence links in a batch. Bulk favorite, tag and remove actions can be undone.
+- **Move NEXUS to a new PC.** The Settings wizard exports a bundle, imports it on the new PC and checks clip folders, with buttons to pick a new location for missing folders.
+- **Smart titles and tags.** Clips linked to matches get automatic titles and tags such as `Fortnite · Win · 14 elims`. They appear in clip cards, search and export file names.
+- **Release naming.** Releases now use a clear `MAJOR.MINOR.PATCH` scheme with release titles shown as `NEXUS 1.0.0` (tags stay `v1.0.0`).
 
 ## [0.22.0] - 2027-01-02
 

@@ -79,6 +79,53 @@
 .search-result:hover .search-result-go { color: var(--accent); }
 .search-group-empty, .search-group-more { font-size: 11.5px; color: var(--text-muted); padding-top: 6px; }
 
+/* ---------- Search inside clip text ---------- */
+.search-clip-text-toggle {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 9px;
+  max-width: 100%;
+  margin-top: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  background: var(--bg-surface-2);
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s;
+}
+.search-clip-text-toggle:hover {
+  border-color: var(--border-default, var(--border-strong));
+}
+.search-clip-text-toggle input {
+  accent-color: var(--accent-cyan, var(--accent));
+  width: 15px;
+  height: 15px;
+  margin-top: 1px;
+  flex: 0 0 auto;
+}
+.search-clip-text-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.search-clip-text-text strong { font-size: 12.5px; font-weight: 650; color: var(--text-primary); }
+.search-clip-text-text span { font-size: 11px; line-height: 1.4; color: var(--text-muted); }
+.search-text-group .card-title svg { color: var(--accent-cyan, var(--accent)); }
+.search-text-result { align-items: flex-start; }
+.search-source-badge {
+  margin-left: 4px;
+  font-size: 9.5px;
+  vertical-align: middle;
+  border-color: var(--accent-cyan-border, var(--border-subtle));
+  background: var(--accent-cyan-dim, transparent);
+  color: var(--accent-cyan, var(--accent));
+}
+.search-text-snippet { line-height: 1.55; white-space: pre-wrap; }
+.search-mark {
+  padding: 0 2px;
+  border-radius: 3px;
+  background: var(--accent-dim);
+  color: var(--text-primary);
+  font-weight: 650;
+}
+.search-text-empty { line-height: 1.5; max-width: 560px; }
+
 /* ---------- Tracking Health card (tracker view) ---------- */
 .health-list { display: flex; flex-direction: column; gap: 6px; }
 .health-game-row {

@@ -42,6 +42,13 @@ export async function renderSearch(root, ctx, options = {}) {
           <span class="search-hint">Try:</span>
           ${['Fortnite wins with clips this week', 'Valorant losses last week', 'Clips this month', 'Clips linked favorite'].map((q) => `<button class="search-example" type="button" data-query="${esc(q)}">${esc(q)}</button>`).join('')}
         </div>
+        <label class="search-clip-text-toggle" for="search-clip-text">
+          <input type="checkbox" id="search-clip-text" />
+          <span class="search-clip-text-text">
+            <strong>Search inside clip text</strong>
+            <span>Uses local transcripts and sidecar .srt/.txt files only.</span>
+          </span>
+        </label>
         <div class="search-saved" id="search-saved-list"></div>
       </section>
 
@@ -87,6 +94,27 @@ export async function renderSearch(root, ctx, options = {}) {
   `;
 
   const el = (sel) => root.querySelector(sel);
+  const clipTextSearchOn = () => Boolean(el('#search-clip-text')?.checked);
+  const highlightSnippet = (text, query) => {
+    const safe = esc(String(text || ''));
+    const tokens = String(query || '').trim().split(/\s+/)
+      .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+      .filter((t) => t.length >= 2)
+      .slice(0, 8);
+    if (!tokens.length) return safe;
+    try {
+      return safe.replace(new RegExp(`(${tokens.join('|')})`, 'gi'), '<mark class="search-mark">$1</mark>');
+    } catch {
+      return safe;
+    }
+  };
+  const textSourceLabel = (source) => {
+    const key = String(source || '').toLowerCase();
+    if (key === 'sidecar') return 'Sidecar file';
+    if (key === 'whisper') return 'Local transcript';
+    if (key === 'transcript' || key === 'manual') return 'Transcript';
+    return key ? key : 'Clip text';
+  };
   const dateInputValue = (iso) => {
     if (!iso) return '';
     const d = new Date(iso);
@@ -113,6 +141,7 @@ export async function renderSearch(root, ctx, options = {}) {
       result: el('#search-result')?.value || '',
       tag: (el('#search-tag')?.value || '').trim(),
       favorite: Boolean(el('#search-favorite')?.checked),
+      searchClipText: clipTextSearchOn(),
       fromUtc,
       toUtc
     };
@@ -125,6 +154,7 @@ export async function renderSearch(root, ctx, options = {}) {
     if (el('#search-favorite')) el('#search-favorite').checked = Boolean(p.favorite);
     if (el('#search-from')) el('#search-from').value = dateInputValue(p.fromUtc);
     if (el('#search-to')) el('#search-to').value = dateInputValue(p.toUtc);
+    if (el('#search-clip-text') && typeof p.searchClipText === 'boolean') el('#search-clip-text').checked = p.searchClipText;
   };
 
   const openResult = (kind, item) => {
@@ -132,7 +162,7 @@ export async function renderSearch(root, ctx, options = {}) {
     if (kind === 'sessions') ctx.navigate('sessions', { selectedId: item.id });
     else if (kind === 'matches') ctx.navigate('matches', { search: String(item.title || '').split(' · ')[0] });
     else if (kind === 'tracked') ctx.navigate('tracker', { pane: 'stats', matchId: item.id, game: item.game || 'all' });
-    else if (kind === 'clips') ctx.navigate('clips', { search: item.fileName || item.title });
+    else if (kind === 'clips' || kind === 'clipText') ctx.navigate('clips', { search: item.fileName || item.title });
     else if (kind === 'tournaments') ctx.navigate('tournaments', { selectedId: item.id });
     else if (kind === 'notes') ctx.navigate('sessions', { selectedId: item.sessionId });
   };
@@ -142,17 +172,23 @@ export async function renderSearch(root, ctx, options = {}) {
     const summary = el('#search-summary');
     if (!holder || !results) return;
     const counts = results.counts || {};
-    if (!counts.total) {
+    const textMatches = Array.isArray(results.clipTextMatches) ? results.clipTextMatches : [];
+    const textCount = Math.max(Number(counts.clipText) || 0, textMatches.length);
+    const groupCountSum = GROUPS.reduce((sum, [key]) => sum + (Number(counts[key]) || 0), 0);
+    const total = Math.max(Number(counts.total) || 0, groupCountSum + textCount);
+    const showTextSection = clipTextSearchOn() || textMatches.length > 0;
+    if (!total && !showTextSection) {
       summary.innerHTML = '';
       holder.innerHTML = `<div class="card mini-empty">${icon('search', 16)}<span>No matching records. Try a shorter word or clear a filter.</span></div>`;
       return;
     }
     const chips = GROUPS.filter(([key]) => (counts[key] || 0) > 0)
-      .map(([key, label]) => `<span class="stat-chip">${esc(label)} <strong>${counts[key]}</strong></span>`).join('');
+      .map(([key, label]) => `<span class="stat-chip">${esc(label)} <strong>${counts[key]}</strong></span>`).join('')
+      + (textCount > 0 ? `<span class="stat-chip">Inside clip text <strong>${textCount}</strong></span>` : '');
     const interpreted = (Array.isArray(results.interpreted) ? results.interpreted : [])
       .map((x) => `<span class="search-interpreted-chip">${esc(x)}</span>`).join('');
-    summary.innerHTML = `<div class="row-between" style="flex-wrap:wrap;gap:8px"><div class="row-wrap">${interpreted ? `<span class="search-hint">Searched as</span>${interpreted}` : ''}${chips}</div><span class="search-total">${counts.total} result${counts.total === 1 ? '' : 's'}</span></div>`;
-    holder.innerHTML = GROUPS.map(([key, label, iconName]) => {
+    summary.innerHTML = `<div class="row-between" style="flex-wrap:wrap;gap:8px"><div class="row-wrap">${interpreted ? `<span class="search-hint">Searched as</span>${interpreted}` : ''}${chips}</div><span class="search-total">${total} result${total === 1 ? '' : 's'}</span></div>`;
+    const groupsHtml = GROUPS.map(([key, label, iconName]) => {
       const items = Array.isArray(results[key]) ? results[key] : [];
       const count = counts[key] || 0;
       if (count === 0) return '';
@@ -177,11 +213,45 @@ export async function renderSearch(root, ctx, options = {}) {
           ${list}${more}
         </section>`;
     }).join('');
-    holder.querySelectorAll('.search-result').forEach((btn) => {
+    let textHtml = '';
+    if (showTextSection) {
+      const query = (el('#search-input')?.value || '').trim();
+      const rows = textMatches.length
+        ? `<div class="search-result-list">${textMatches.map((m, idx) => `
+            <button class="search-result search-text-result" type="button" data-text-idx="${idx}">
+              <div class="search-result-main">
+                <div class="search-result-title">${esc(m.fileName || 'Clip')} <span class="badge search-source-badge">${esc(textSourceLabel(m.source))}</span></div>
+                <div class="search-result-sub">${esc(m.folderGroup || 'Clips')}</div>
+                <div class="search-result-meta search-text-snippet">${highlightSnippet(m.snippet || '', query) || 'Clip text match'}</div>
+              </div>
+              <span class="search-result-go">${icon('arrowRight', 14)}</span>
+            </button>`).join('')}</div>`
+        : `<div class="search-group-empty search-text-empty">No words found in clip text. Add a transcript in a clip’s Manage window, or place a matching .srt/.txt file next to the clip.</div>`;
+      textHtml = `
+        <section class="card search-group search-text-group" data-group="clipText">
+          <div class="card-header" style="margin-bottom:2px">
+            <div class="card-title">${icon('search', 15)}<span>Inside clip text</span></div>
+            <span class="badge">${textMatches.length}</span>
+          </div>
+          ${rows}
+          ${textMatches.length ? `<div class="search-group-more">Clip text is indexed locally. Open a clip’s Manage window to edit its transcript.</div>` : ''}
+        </section>`;
+    }
+    const noMatchHtml = total === 0 && textMatches.length === 0
+      ? `<div class="card mini-empty">${icon('search', 16)}<span>No matching records. Try a shorter word or clear a filter.</span></div>`
+      : '';
+    holder.innerHTML = `${noMatchHtml}${groupsHtml}${textHtml}`;
+    holder.querySelectorAll('.search-result[data-kind]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const kind = btn.dataset.kind;
         const item = (results[kind] || [])[Number(btn.dataset.idx)];
         openResult(kind, item);
+      });
+    });
+    holder.querySelectorAll('.search-text-result').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const item = textMatches[Number(btn.dataset.textIdx)];
+        openResult('clipText', item);
       });
     });
   };
@@ -258,6 +328,24 @@ export async function renderSearch(root, ctx, options = {}) {
     if (!disposed) paintSavedViews();
   };
 
+  const loadClipTextSetting = async () => {
+    try {
+      const cfg = await invoke('settings:get');
+      const cb = el('#search-clip-text');
+      if (!disposed && cb) cb.checked = Boolean(cfg?.settings?.clipTextSearchEnabled);
+    } catch { }
+  };
+
+  const persistClipTextSetting = async (enabled) => {
+    try {
+      const cfg = await invoke('settings:get');
+      if (!cfg?.settings) throw new Error('Settings are unavailable.');
+      await invoke('settings:save', { ...cfg.settings, clipTextSearchEnabled: enabled });
+    } catch {
+      if (!disposed) toast('Search inside clip text is on for this search, but the setting could not be saved.', 'warn');
+    }
+  };
+
   const openSaveViewModal = () => {
     openModal({
       title: 'Save Search View',
@@ -308,6 +396,12 @@ export async function renderSearch(root, ctx, options = {}) {
     node.addEventListener('change', () => { clearTimeout(timer); run(); });
     if (sel === '#search-tag') node.addEventListener('input', schedule);
   });
+  el('#search-clip-text')?.addEventListener('change', () => {
+    const enabled = clipTextSearchOn();
+    clearTimeout(timer);
+    run();
+    persistClipTextSetting(enabled);
+  });
   el('#search-save-view')?.addEventListener('click', openSaveViewModal);
   root.querySelectorAll('.search-example').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -322,7 +416,7 @@ export async function renderSearch(root, ctx, options = {}) {
   if (options?.query || options?.game || options?.result || options?.tag || options?.favorite) {
     applyParams(options);
   }
-  await loadSavedViews();
+  await Promise.all([loadSavedViews(), loadClipTextSetting()]);
   if (disposed) return;
   run();
 

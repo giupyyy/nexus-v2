@@ -103,7 +103,7 @@ export function showUpdateModal(info) {
           <div class="upd-sub">You have v${esc(info.currentVersion || '')} · ${esc(modeLabel)}</div>
         </div>
       </div>
-      <div class="notice-bar">${icon('shield', 15)}<span><strong>This update is optional.</strong> Choose <strong>Update now</strong> to download and install it. You can also choose <strong>Later</strong> or close this window; nothing is installed unless you press Update now. Your settings and data stay safe; a backup is saved first.</span></div>
+      <div class="notice-bar">${icon('shield', 15)}<span><strong>This update is optional.</strong> Press <strong>Update now</strong> to download and install it, or use <strong>Later</strong>, <strong>Skip this version</strong> or close this window. Your settings and data stay safe; a backup is saved first.</span></div>
       <div class="upd-notes">${renderNotes(info.notes)}</div>
       <div id="upd-progress-wrap" class="upd-progress-wrap" style="display:none">
         <div class="upd-progress"><span id="upd-progress-bar"></span></div>

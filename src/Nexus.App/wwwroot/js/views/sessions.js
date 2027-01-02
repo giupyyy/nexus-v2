@@ -5,6 +5,7 @@ import { openSessionShareModal } from '../share.js';
 import { openAddNoteModal } from '../session-notes.js';
 import { openClipPlayerModal } from './clips.js';
 import { hydrateClipThumbs } from '../clip-thumbs.js';
+import { openSmartRecapModal } from '../clip-studio.js';
 
 const GAME_ORDER = ['fortnite', 'valorant', 'cs2', 'lol', 'dota2', 'pubg', 'rocketleague', 'general'];
 const GAME_META = {
@@ -373,6 +374,7 @@ export async function renderSessions(root, ctx, options = {}) {
                   <button class="btn btn-sm" id="ses-bundle-export-btn" type="button" title="Export this session as a portable review bundle">${icon('download', 14)}<span>Export Bundle</span></button>
                   <button class="btn btn-sm" id="ses-share-btn" type="button">${icon('share', 14)}<span>Share Image</span></button>
                   <button class="btn btn-sm" id="ses-recap-video-btn" type="button" title="Build a video with the session title, stats and linked clips">${icon('clips', 14)}<span>Recap Video</span></button>
+                  ${clips.length > 0 ? `<button class="btn btn-sm" id="ses-smart-recap-btn" type="button" title="Pick the best clips and best 15 seconds from this session">${icon('sparkles', 14)}<span>Highlight Recap</span></button>` : ''}
                   <button class="btn btn-sm" id="ses-open-archive" type="button" title="Copy archive folder path">${icon('copy', 14)}<span>Copy Path</span></button>
                   <button class="btn btn-sm" id="ses-edit-btn" type="button">${icon('edit', 14)}<span>Edit</span></button>
                   <button class="btn btn-sm btn-danger" id="ses-delete-btn" type="button" title="Delete session" aria-label="Delete session">${icon('trash', 14)}</button>
@@ -869,18 +871,40 @@ export async function renderSessions(root, ctx, options = {}) {
       const label = btn.querySelector('span');
       const old = label?.textContent || 'Recap Video';
       btn.disabled = true;
-      if (label) label.textContent = 'Building…';
+      if (label) label.textContent = 'Queuing…';
       try {
-        const res = await invoke('clips:exportRecap', { sessionId: detail.session.id });
-        if (res?.cancelled || /cancelled/i.test(res?.message || '')) return;
-        if (res?.ok) toast(res.path ? `Recap video saved to ${res.path}` : (res.message || 'Recap video saved.'), 'ok');
-        else toast(res?.message || 'Could not build the recap video.', 'error');
+        const lines = [
+          `${fmtDateTime(detail.session.startedAtUtc)} · ${detail.session.mode || gameMetaOf(gameIdOf(detail.session)).name}`,
+          `${totalGames} match${totalGames === 1 ? '' : 'es'} · ${totalWins} win${totalWins === 1 ? '' : 's'}`,
+          clips.length > 0 ? `${clips.length} linked clip${clips.length === 1 ? '' : 's'}` : 'No linked clips'
+        ];
+        const res = await invoke('clips:queueExport', {
+          type: 'recap',
+          title: detail.session.name || 'Session Recap',
+          lines,
+          clipIds: clips.map((c) => c.id)
+        });
+        if (res && res.ok === false) throw new Error(res.message || 'Could not add the recap video to the export queue.');
+        toast('Recap added to the export queue.', 'ok');
       } catch (err) {
-        toast(err.message || 'Could not build the recap video.', 'error');
+        toast(err.message || 'Could not add the recap video to the export queue.', 'error');
       } finally {
         btn.disabled = false;
         if (label) label.textContent = old;
       }
+    });
+    root.querySelector('#ses-smart-recap-btn')?.addEventListener('click', () => {
+      if (clips.length === 0) { toast('No linked clips in this session yet.', 'warn'); return; }
+      openSmartRecapModal({
+        title: `${detail.session.name || 'Session'} · Highlights`,
+        clips,
+        lines: [
+          fmtDateTime(detail.session.startedAtUtc),
+          `${totalGames} match${totalGames === 1 ? '' : 'es'}${totalWins ? ` · ${totalWins} win${totalWins === 1 ? '' : 's'}` : ''}`,
+          `${clips.length} clip${clips.length === 1 ? '' : 's'}`
+        ],
+        folderName: detail.session.name || 'Session'
+      });
     });
 
     root.querySelector('#ses-open-archive')?.addEventListener('click', async () => {
