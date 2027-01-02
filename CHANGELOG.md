@@ -2,6 +2,13 @@
 
 Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 
+## [0.21.0] - 2027-01-02
+
+### Changed
+
+- **Clip folders open like albums.** The Clips page now starts with a folder library. Each folder shows a cover frame from its newest clip, the folder name, clip count and linked count. Open a folder to enter its large clip gallery, with search, Favorites, Needs review and the Tools menu. Use **All folders** to go back.
+- **Tour text.** The guided tour now explains the folder library and the folder gallery.
+
 ## [0.20.0] - 2027-01-02
 
 ### Added

@@ -531,10 +531,27 @@ async function main() {
     return true;
   })()`);
   await nav('clips');
-  await waitFor(`document.querySelectorAll('.clip-card').length >= 1`, 8000);
-  const clipListState = await evaluate(`({ cards: document.querySelectorAll('.clip-card').length, name: document.querySelector('.clip-name')?.textContent?.trim() || '', folder: document.querySelector('.clip-folder-name')?.textContent?.trim() || '', folders: document.querySelectorAll('.clip-folder').length, noFolderSelect: !document.getElementById('cl-folder'), timeTag: !!document.querySelector('.clip-time-tag'), reviewBtn: !!document.getElementById('cl-review'), recheckBtn: !!document.getElementById('cl-recheck-links'), progress: !!document.getElementById('cl-scan-progress') })`);
-  check('Clips folder is indexed and listed', clipListState.cards === 1 && clipListState.name === 'smoke-clip.mp4' && clipListState.folder === 'Smoke Game', JSON.stringify(clipListState));
-  check('Clips view shows time source, needs-review, recheck and scan-progress controls', clipListState.timeTag && clipListState.reviewBtn && clipListState.recheckBtn && clipListState.progress, JSON.stringify(clipListState));
+  await waitFor(`document.querySelectorAll('.clip-folder-card').length >= 1`, 8000);
+  const folderLibrary = await evaluate(`(() => {
+    const card = document.querySelector('.clip-folder-card');
+    return {
+      folders: document.querySelectorAll('.clip-folder-card').length,
+      name: card?.querySelector('.clip-folder-name')?.textContent?.trim() || '',
+      count: card?.querySelector('.clip-folder-count')?.textContent?.trim() || '',
+      cover: !!card?.querySelector('.clip-folder-cover.clip-thumb[data-clip-id]'),
+      cards: document.querySelectorAll('.clip-card').length,
+      noFolderSelect: !document.getElementById('cl-folder'),
+      noSearch: !document.getElementById('cl-search')
+    };
+  })()`);
+  check('Clips opens as a folder library with cover cards', folderLibrary.folders === 1 && folderLibrary.name === 'Smoke Game' && folderLibrary.count === '1' && folderLibrary.cover && folderLibrary.cards === 0 && folderLibrary.noFolderSelect && folderLibrary.noSearch, JSON.stringify(folderLibrary));
+  const folderCoverOk = await waitFor(`(() => { const img = document.querySelector('.clip-folder-cover .clip-thumb-img'); return !!(img && img.complete && img.naturalWidth > 0); })()`, 22000, 250);
+  check('Clip folder cards show a cover frame', folderCoverOk, JSON.stringify({ folderCoverOk }));
+  await click('[data-clip-folder-open="Smoke Game"]');
+  const galleryReady = await waitFor(`document.querySelectorAll('.clip-card').length >= 1`, 5000);
+  const clipListState = await evaluate(`({ cards: document.querySelectorAll('.clip-card').length, name: document.querySelector('.clip-name')?.textContent?.trim() || '', folder: document.querySelector('.clip-gallery-title')?.textContent?.trim() || '', gallery: !!document.querySelector('.clip-folder-gallery[data-active-folder="Smoke Game"]'), backBtn: !!document.getElementById('cl-back-folders'), folderCards: document.querySelectorAll('.clip-folder-card').length, noFolderSelect: !document.getElementById('cl-folder'), timeTag: !!document.querySelector('.clip-time-tag'), reviewBtn: !!document.getElementById('cl-review'), recheckBtn: !!document.getElementById('cl-recheck-links'), progress: !!document.getElementById('cl-scan-progress') })`);
+  check('Clips folder opens a full gallery with its clips', galleryReady && clipListState.cards === 1 && clipListState.name === 'smoke-clip.mp4' && clipListState.folder === 'Smoke Game' && clipListState.gallery && clipListState.backBtn && clipListState.folderCards === 0 && clipListState.noFolderSelect, JSON.stringify(clipListState));
+  check('Clips gallery shows time source, needs-review, recheck and scan-progress controls', clipListState.timeTag && clipListState.reviewBtn && clipListState.recheckBtn && clipListState.progress, JSON.stringify(clipListState));
   const toolsClosed = await evaluate(`(() => { const m = document.getElementById('cl-more-menu'); const p = m?.querySelector('.clip-tools-pop'); return !!m && !!p && getComputedStyle(p).display === 'none'; })()`);
   await click('#cl-more-menu summary');
   await sleep(180);
@@ -543,12 +560,11 @@ async function main() {
   await sleep(120);
   const toolsClosedAgain = await evaluate(`(() => { const p = document.querySelector('#cl-more-menu .clip-tools-pop'); return !!p && getComputedStyle(p).display === 'none'; })()`);
   check('Clips Tools menu stays compact until opened', toolsClosed && toolsOpen && toolsClosedAgain, JSON.stringify({ toolsClosed, toolsOpen, toolsClosedAgain }));
-  await click('[data-clip-folder-toggle="Smoke Game"]');
-  await sleep(250);
-  const folderCollapsed = await evaluate(`({ cards: document.querySelectorAll('.clip-card').length, expanded: [...document.querySelectorAll('.clip-folder-head')].find(b => b.dataset.clipFolderToggle === 'Smoke Game')?.getAttribute('aria-expanded') || '', heading: document.querySelector('.clip-folder-name')?.textContent?.trim() || '' })`);
-  await click('[data-clip-folder-toggle="Smoke Game"]');
-  const folderReopened = await waitFor(`document.querySelectorAll('.clip-card').length === 1`, 3000);
-  check('Clips are grouped into collapsible folders by folder name', clipListState.folders === 1 && clipListState.noFolderSelect && clipListState.folder === 'Smoke Game' && folderCollapsed.cards === 0 && folderCollapsed.expanded === 'false' && folderReopened, JSON.stringify({ clipListState, folderCollapsed, folderReopened }));
+  await click('#cl-back-folders');
+  const backOk = await waitFor(`document.querySelectorAll('.clip-folder-card').length === 1 && document.querySelectorAll('.clip-card').length === 0`, 3000);
+  await click('[data-clip-folder-open="Smoke Game"]');
+  const reopenOk = await waitFor(`document.querySelectorAll('.clip-card').length === 1 && !!document.querySelector('.clip-folder-gallery')`, 3000);
+  check('Clips back button returns to the folder library and reopens the gallery', backOk && reopenOk, JSON.stringify({ backOk, reopenOk }));
 
   const thumbOk = await waitFor(`(() => { const img = document.querySelector('.clip-thumb-img'); return !!(img && img.complete && img.naturalWidth > 0); })()`, 22000, 250);
   const thumbInfo = await evaluate(`(() => { const img = document.querySelector('.clip-thumb-img'); return img ? { w: img.naturalWidth, h: img.naturalHeight, hasClass: img.closest('.clip-thumb')?.classList.contains('has-thumb') } : null; })()`);

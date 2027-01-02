@@ -26,7 +26,7 @@ const STEPS = [
     target: '.nav-item[data-nav="clips"]',
     icon: 'clips',
     title: 'Clips',
-    text: 'A read-only library of your clip folders, grouped into folders such as Fortnite and Roblox. Clips play in the built-in player and link to matching replays.'
+    text: 'A read-only clip library. Start with your folders, such as Fortnite and Roblox, then open one to enter its full gallery. Clips play in the built-in player and link to matching replays.'
   },
   {
     target: '.nav-item[data-nav="replays"]',

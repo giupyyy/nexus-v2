@@ -44,7 +44,7 @@ export async function renderClips(root, ctx, options = {}) {
   let reviewOnly = false;
   let scanning = false;
   let searchTimer = 0;
-  const collapsedFolders = new Set();
+  let activeFolder = null;
 
   const render = () => {
     const searchWasFocused = document.activeElement?.id === 'cl-search';
@@ -54,7 +54,23 @@ export async function renderClips(root, ctx, options = {}) {
     const isLinked = (c) => Boolean(c.matchId || c.trackedMatchId || c.sessionId);
     const linkText = (c) => c.matchLabel || c.trackedMatchLabel || (c.sessionName ? `Session · ${c.sessionName}` : '');
     const isSuggested = (c) => !isLinked(c) && Boolean(c.suggestedMatchId || c.suggestedTrackedMatchId || c.suggestedSessionId);
-    const filtered = clips.filter((c) => {
+    const allFolderMap = new Map();
+    for (const c of clips) {
+      const key = String(c.folderGroup || '').trim() || 'Ungrouped';
+      if (!allFolderMap.has(key)) allFolderMap.set(key, []);
+      allFolderMap.get(key).push(c);
+    }
+    if (activeFolder && !allFolderMap.has(activeFolder)) activeFolder = null;
+    const folderEntries = [...allFolderMap.entries()]
+      .map(([folder, list]) => ({
+        folder,
+        clips: [...list].sort((a, b) => String(clipWhen(b)).localeCompare(String(clipWhen(a)))),
+        linked: list.filter(isLinked).length,
+        review: list.filter((c) => c.needsReview).length
+      }))
+      .sort((a, b) => a.folder.localeCompare(b.folder, undefined, { sensitivity: 'base' }));
+    const folderClips = activeFolder ? (allFolderMap.get(activeFolder) || []) : [];
+    const filtered = folderClips.filter((c) => {
       if (favOnly && !c.isFavorite) return false;
       if (reviewOnly && !c.needsReview) return false;
       if (search) {
@@ -66,31 +82,39 @@ export async function renderClips(root, ctx, options = {}) {
     });
     const suggestedCount = clips.filter(isSuggested).length;
     const reviewCount = clips.filter((c) => c.needsReview).length;
-    const folderMap = new Map();
-    for (const c of filtered) {
-      const key = String(c.folderGroup || '').trim() || 'Ungrouped';
-      if (!folderMap.has(key)) folderMap.set(key, []);
-      folderMap.get(key).push(c);
-    }
-    const folderSections = [...folderMap.entries()]
-      .sort((a, b) => a[0].localeCompare(b[0], undefined, { sensitivity: 'base' }));
+    const activeFolderInfo = folderEntries.find((entry) => entry.folder === activeFolder) || null;
+    const summaryCount = activeFolder ? folderClips.length : clips.length;
+    const summaryLinked = activeFolder ? (activeFolderInfo?.linked || 0) : clips.filter(isLinked).length;
 
     root.innerHTML = `
       <div class="stack-16 clips-page">
         <div class="clips-overview">
           <div class="clips-summary">
-            <span><strong>${clips.length}</strong> clip${clips.length === 1 ? '' : 's'}</span>
-            <span><strong>${clips.filter(isLinked).length}</strong> linked</span>
+            <span><strong>${summaryCount}</strong> clip${summaryCount === 1 ? '' : 's'}</span>
+            ${activeFolder ? '' : `<span><strong>${folderEntries.length}</strong> folder${folderEntries.length === 1 ? '' : 's'}</span>`}
+            <span><strong>${summaryLinked}</strong> linked</span>
             ${obs?.enabled ? '<span class="clips-summary-ok">OBS on</span>' : ''}
             ${suggestedCount > 0 ? `<span class="clips-summary-accent">${suggestedCount} suggested link${suggestedCount === 1 ? '' : 's'}</span>` : ''}
             ${reviewCount > 0 ? `<span class="clips-summary-warn">${reviewCount} need${reviewCount === 1 ? 's' : ''} review</span>` : ''}
           </div>
+          ${activeFolder ? `<div class="clip-gallery-head">
+            <div class="row-wrap clip-gallery-title-row">
+              <button class="btn btn-sm clips-back" id="cl-back-folders" type="button">${icon('arrowRight', 13)}<span>All folders</span></button>
+              <span class="clip-gallery-divider" aria-hidden="true"></span>
+              <span class="clip-folder-icon">${icon('folder', 17)}</span>
+              <h2 class="clip-gallery-title">${esc(activeFolder)}</h2>
+              <span class="clip-folder-count">${folderClips.length}</span>
+            </div>
+            <span class="clip-folder-linked">${activeFolderInfo?.linked || 0} linked</span>
+          </div>` : ''}
           <div class="clips-toolbar">
-            <input class="input clips-search" id="cl-search" value="${esc(search)}" placeholder="Search clip filename, tag, or match…" />
-            <div class="row-wrap clips-toolbar-actions">
+            ${activeFolder ? `<input class="input clips-search" id="cl-search" value="${esc(search)}" placeholder="Search ${esc(activeFolder)} clips…" />
+            <div class="row-wrap clips-filter-actions">
               <button class="btn btn-sm ${favOnly ? 'btn-cyan' : ''}" id="cl-fav" type="button" aria-pressed="${favOnly}">${icon('star', 13)}<span>Favorites</span></button>
-              <button class="btn btn-sm ${reviewOnly ? 'btn-cyan' : ''}" id="cl-review" type="button" aria-pressed="${reviewOnly}" title="Clips with weak file time or old automatic links that need a check">${icon('info', 13)}<span>Needs review (${reviewCount})</span></button>
+              <button class="btn btn-sm ${reviewOnly ? 'btn-cyan' : ''}" id="cl-review" type="button" aria-pressed="${reviewOnly}" title="Clips with weak file time or old automatic links that need a check">${icon('info', 13)}<span>Needs review (${activeFolderInfo?.review || 0})</span></button>
               ${suggestedCount > 0 ? `<button class="btn btn-sm btn-cyan" id="cl-autolink" type="button">${icon('link', 14)}<span>Auto-Link (${suggestedCount})</span></button>` : ''}
+            </div>` : ''}
+            <div class="row-wrap clips-toolbar-actions">
               <details class="clip-tools-menu" id="cl-more-menu">
                 <summary class="btn btn-sm" title="More clip tools">${icon('grip', 14)}<span>Tools</span></summary>
                 <div class="clip-tools-pop">
@@ -106,69 +130,85 @@ export async function renderClips(root, ctx, options = {}) {
         </div>
         <div class="clip-scan-progress" id="cl-scan-progress" style="display:none"></div>
 
-        ${filtered.length === 0
+        ${clips.length === 0
           ? emptyState({
               iconName: 'clips',
-              title: clips.length === 0 ? 'No video clips indexed yet' : 'No clips match your filters',
+              title: 'No video clips indexed yet',
               desc: 'Choose a clips folder in Settings, then rescan to index .mp4/.mkv/.mov files. Clips link to replays when their times overlap.',
               actionHtml: `<button class="btn btn-primary btn-sm" id="cl-empty-scan" type="button" ${scanning ? 'disabled' : ''}>${icon('refresh', 14)}<span>${scanning ? 'Scanning...' : 'Rescan Folders'}</span></button><button class="btn btn-sm" id="cl-empty-settings" type="button">${icon('settings', 14)}<span>Clips Settings</span></button>`
             })
-          : `<div class="clip-folders">
-              ${folderSections.map(([folder, folderClips]) => {
-                const collapsed = collapsedFolders.has(folder);
-                return `
-                <section class="clip-folder" data-clip-folder="${esc(folder)}">
-                  <button class="clip-folder-head" type="button" data-clip-folder-toggle="${esc(folder)}" aria-expanded="${collapsed ? 'false' : 'true'}">
-                    <span class="clip-folder-chevron">${icon(collapsed ? 'arrowRight' : 'arrowDown', 14)}</span>
-                    <span class="clip-folder-icon">${icon('folder', 15)}</span>
-                    <span class="clip-folder-name">${esc(folder)}</span>
-                    <span class="clip-folder-count">${folderClips.length}</span>
-                    <span class="clip-folder-linked">${folderClips.filter(isLinked).length} linked</span>
-                  </button>
-                  ${collapsed ? '' : `<div class="clips-grid">
-                    ${folderClips.map((c) => {
-                      const sourceLabel = timeSourceText(c);
-                      const sourceClass = timeSourceClass(c);
-                      const linkSourceText = c.linkSource === 'manual' ? 'Linked by hand' : c.linkSource ? 'Linked automatically' : 'Linked';
-                      return `
-                      <article class="clip-card">
-                        <div class="clip-thumb cl-play" data-id="${esc(c.id)}" data-clip-id="${esc(c.id)}" title="${esc(clipWhen(c) ? `Recorded: ${fmtDateTime(clipWhen(c))}${clipLength(c) ? ` · Length ${clipLength(c)}` : ''}` : '')}">
-                          ${(c.duplicateCount > 0 || c.isFavorite) ? `<div class="clip-thumb-top">
-                            ${c.duplicateCount > 0 ? `<span class="badge clip-dup-badge" title="${c.duplicateCount} other copy(ies) in other folders; counted once">${c.duplicateCount + 1} copies</span>` : ''}
-                            ${c.isFavorite ? `<span class="badge badge-volt">${icon('star', 10)}</span>` : ''}
-                          </div>` : ''}
-                          <div class="clip-play-btn">${icon('play', 18)}</div>
-                          <div class="clip-thumb-bottom">${fmtBytes(c.fileSizeBytes)}</div>
-                        </div>
-                        <div class="clip-body">
-                          <div class="clip-name" title="${esc(c.fileName)}">${esc(c.fileName)}</div>
-                          <div class="clip-time-line">
-                            <span style="font-size:11px;color:var(--text-muted)">${fmtDateTime(clipWhen(c))}${clipLength(c) ? ` · ${esc(clipLength(c))}` : ''}</span>
-                            <span class="clip-time-tag is-${sourceClass}" title="${sourceClass === 'video' ? 'Time read from the video file' : sourceClass === 'manual' ? 'Time set by hand' : 'File time only. The video has no recorded time.'}">${esc(sourceLabel)}</span>
+          : activeFolder
+            ? `<section class="clip-folder-gallery" data-active-folder="${esc(activeFolder)}">
+                ${filtered.length === 0
+                  ? emptyState({
+                      iconName: 'clips',
+                      title: 'No clips match your filters',
+                      desc: 'Clear the search, Favorites or Needs review filter to see every clip in this folder.'
+                    })
+                  : `<div class="clips-grid">
+                      ${filtered.map((c) => {
+                        const sourceLabel = timeSourceText(c);
+                        const sourceClass = timeSourceClass(c);
+                        const linkSourceText = c.linkSource === 'manual' ? 'Linked by hand' : c.linkSource ? 'Linked automatically' : 'Linked';
+                        return `
+                        <article class="clip-card">
+                          <div class="clip-thumb cl-play" data-id="${esc(c.id)}" data-clip-id="${esc(c.id)}" title="${esc(clipWhen(c) ? `Recorded: ${fmtDateTime(clipWhen(c))}${clipLength(c) ? ` · Length ${clipLength(c)}` : ''}` : '')}">
+                            ${(c.duplicateCount > 0 || c.isFavorite) ? `<div class="clip-thumb-top">
+                              ${c.duplicateCount > 0 ? `<span class="badge clip-dup-badge" title="${c.duplicateCount} other copy(ies) in other folders; counted once">${c.duplicateCount + 1} copies</span>` : ''}
+                              ${c.isFavorite ? `<span class="badge badge-volt">${icon('star', 10)}</span>` : ''}
+                            </div>` : ''}
+                            <div class="clip-play-btn">${icon('play', 18)}</div>
+                            <div class="clip-thumb-bottom">${fmtBytes(c.fileSizeBytes)}</div>
                           </div>
-                          <div class="row-between" style="margin-top:2px;flex-wrap:wrap;gap:4px">
-                            <div class="row-wrap" style="gap:4px">
-                              ${linkText(c)
-                                ? `<span class="badge badge-cyan" title="${esc(linkSourceText)}">${icon('link', 10)} ${esc(linkText(c))}</span>`
-                                : c.suggestedMatchLabel
-                                  ? `<button class="btn btn-xs btn-cyan cl-accept-link" data-id="${esc(c.id)}" type="button" title="Link this clip automatically">${icon('link', 11)} Link ${esc(c.suggestedMatchLabel.split(' · ')[0])}</button>`
-                                  : `<span class="badge">Unlinked</span>`}
-                              ${c.needsReview ? `<span class="badge badge-warn clip-review-badge" title="${esc(c.reviewReason || 'Check this clip link and time')}">Needs review</span>` : ''}
-                              ${c.duplicateCount > 0 ? `<span class="badge clip-dup-inline" title="${c.duplicateCount} other copy(ies) in other folders; counted once">${c.duplicateCount} other cop${c.duplicateCount === 1 ? 'y' : 'ies'}</span>` : ''}
+                          <div class="clip-body">
+                            <div class="clip-name" title="${esc(c.fileName)}">${esc(c.fileName)}</div>
+                            <div class="clip-time-line">
+                              <span style="font-size:11px;color:var(--text-muted)">${fmtDateTime(clipWhen(c))}${clipLength(c) ? ` · ${esc(clipLength(c))}` : ''}</span>
+                              <span class="clip-time-tag is-${sourceClass}" title="${sourceClass === 'video' ? 'Time read from the video file' : sourceClass === 'manual' ? 'Time set by hand' : 'File time only. The video has no recorded time.'}">${esc(sourceLabel)}</span>
                             </div>
-                            <div class="row" style="gap:2px">
-                              <button class="icon-btn cl-reveal" data-path="${esc(c.filePath)}" title="Copy clip path" style="width:26px;height:26px">${icon('copy', 13)}</button>
-                              <button class="icon-btn cl-manage" data-id="${esc(c.id)}" title="Link match, time & edit details" style="width:26px;height:26px">${icon('edit', 13)}</button>
+                            <div class="row-between" style="margin-top:2px;flex-wrap:wrap;gap:4px">
+                              <div class="row-wrap" style="gap:4px">
+                                ${linkText(c)
+                                  ? `<span class="badge badge-cyan" title="${esc(linkSourceText)}">${icon('link', 10)} ${esc(linkText(c))}</span>`
+                                  : c.suggestedMatchLabel
+                                    ? `<button class="btn btn-xs btn-cyan cl-accept-link" data-id="${esc(c.id)}" type="button" title="Link this clip automatically">${icon('link', 11)} Link ${esc(c.suggestedMatchLabel.split(' · ')[0])}</button>`
+                                    : `<span class="badge">Unlinked</span>`}
+                                ${c.needsReview ? `<span class="badge badge-warn clip-review-badge" title="${esc(c.reviewReason || 'Check this clip link and time')}">Needs review</span>` : ''}
+                                ${c.duplicateCount > 0 ? `<span class="badge clip-dup-inline" title="${c.duplicateCount} other copy(ies) in other folders; counted once">${c.duplicateCount} other cop${c.duplicateCount === 1 ? 'y' : 'ies'}</span>` : ''}
+                              </div>
+                              <div class="row" style="gap:2px">
+                                <button class="icon-btn cl-reveal" data-path="${esc(c.filePath)}" title="Copy clip path" style="width:26px;height:26px">${icon('copy', 13)}</button>
+                                <button class="icon-btn cl-manage" data-id="${esc(c.id)}" title="Link match, time & edit details" style="width:26px;height:26px">${icon('edit', 13)}</button>
+                              </div>
                             </div>
                           </div>
+                        </article>
+                        `;
+                      }).join('')}
+                    </div>`}
+              </section>`
+            : `<div class="clip-folder-grid">
+                ${folderEntries.map((entry) => {
+                  const cover = entry.clips[0];
+                  return `
+                    <button class="clip-folder-card" type="button" data-clip-folder-open="${esc(entry.folder)}" title="Open ${esc(entry.folder)}">
+                      <div class="clip-folder-cover clip-thumb" data-clip-id="${esc(cover.id)}">
+                        <span class="clip-folder-cover-icon">${icon('folder', 19)}</span>
+                        <span class="clip-folder-open-chip"><span>Open gallery</span>${icon('arrowRight', 12)}</span>
+                      </div>
+                      <div class="clip-folder-card-body">
+                        <div class="clip-folder-card-top">
+                          <span class="clip-folder-name">${esc(entry.folder)}</span>
+                          <span class="clip-folder-count">${entry.clips.length}</span>
                         </div>
-                      </article>
-                      `;
-                    }).join('')}
-                  </div>`}
-                </section>`;
-              }).join('')}
-            </div>`}
+                        <div class="clip-folder-meta">
+                          <span>${entry.linked} linked</span>
+                          ${entry.review > 0 ? `<span class="clip-folder-review">${entry.review} need${entry.review === 1 ? 's' : ''} review</span>` : '<span>Folder</span>'}
+                        </div>
+                      </div>
+                    </button>`;
+                }).join('')}
+              </div>`}
       </div>
     `;
 
@@ -190,13 +230,23 @@ export async function renderClips(root, ctx, options = {}) {
     });
     root.querySelector('#cl-fav')?.addEventListener('click', () => { favOnly = !favOnly; render(); });
     root.querySelector('#cl-review')?.addEventListener('click', () => { reviewOnly = !reviewOnly; render(); });
-    root.querySelectorAll('[data-clip-folder-toggle]').forEach((btn) => {
+    root.querySelectorAll('[data-clip-folder-open]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const name = btn.dataset.clipFolderToggle || '';
-        if (collapsedFolders.has(name)) collapsedFolders.delete(name);
-        else collapsedFolders.add(name);
+        activeFolder = btn.dataset.clipFolderOpen || null;
+        search = '';
+        favOnly = false;
+        reviewOnly = false;
         render();
+        requestAnimationFrame(() => root.scrollIntoView({ block: 'start' }));
       });
+    });
+    root.querySelector('#cl-back-folders')?.addEventListener('click', () => {
+      activeFolder = null;
+      search = '';
+      favOnly = false;
+      reviewOnly = false;
+      render();
+      requestAnimationFrame(() => root.scrollIntoView({ block: 'start' }));
     });
 
     const setScanUi = (text) => {
@@ -351,7 +401,7 @@ export async function renderClips(root, ctx, options = {}) {
       });
     });
 
-    hydrateClipThumbs(root, filtered);
+    hydrateClipThumbs(root, activeFolder ? filtered : clips);
   };
 
   render();
