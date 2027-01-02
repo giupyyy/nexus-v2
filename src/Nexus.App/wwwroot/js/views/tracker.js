@@ -61,7 +61,7 @@ function detailText(m) {
 export async function renderTracker(root, ctx, options = {}) {
   let overview = null;
   let bundle = null;
-  let activeTab = 'all';
+  let activeTab = options?.game || 'all';
   let disposed = false;
   let renderTimer = null;
   let activePane = options?.pane === 'stats' ? 'stats' : 'games';
@@ -959,6 +959,8 @@ export async function renderTracker(root, ctx, options = {}) {
 
   await loadAll();
   if (disposed) return;
+  // A game tile opens that game's stats. Fall back to All games if it has no tab yet.
+  if (activeTab !== 'all' && !bundle?.byGame?.[activeTab]) activeTab = 'all';
   paintLive();
   paintStats();
   applyPane();

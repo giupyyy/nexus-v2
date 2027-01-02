@@ -192,7 +192,17 @@ export async function renderTournaments(root, ctx, options = {}) {
       onMount: (el, close) => {
         el.querySelector('#td-no').addEventListener('click', close);
         el.querySelector('#td-yes').addEventListener('click', async () => {
-          const res = await invoke('tournaments:delete', { id: selected.id });
+          const btn = el.querySelector('#td-yes');
+          if (btn.disabled) return;
+          btn.disabled = true;
+          let res;
+          try {
+            res = await invoke('tournaments:delete', { id: selected.id });
+          } catch (err) {
+            toast(err.message || 'Could not delete the tournament.', 'error');
+            btn.disabled = false;
+            return;
+          }
           close();
           toast('Tournament deleted.', 'ok', res?.undoId ? {
             label: 'Undo',
@@ -317,6 +327,7 @@ function openTournamentModal(existing, onSaved) {
           formatSelect.value = p.format;
           formatSelect.dispatchEvent(new Event('change', { bubbles: true }));
           el.querySelector('#tm-elim-pts').value = p.pointsPerElimination;
+          el.querySelector('#tm-elim-cap').value = p.maxEliminationPoints ?? '';
           el.querySelector('#tm-max-games').value = p.maxGames;
           rules = JSON.parse(JSON.stringify(p.placementThresholds));
           renderRules();

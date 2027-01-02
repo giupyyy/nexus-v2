@@ -106,11 +106,13 @@ export function toast(message, level = 'info', action = null) {
 }
 
 let modalLocked = false;
+let lastModalFocus = null;
 
 export function isModalLocked() { return modalLocked; }
 
 export function openModal({ title, bodyHtml, footerHtml = '', size = '', onMount, dismissible = true }) {
   closeSelectMenu();
+  try { if (document.activeElement instanceof HTMLElement) lastModalFocus = document.activeElement; } catch { lastModalFocus = null; }
   modalLocked = !dismissible;
   const backdrop = document.getElementById('modal-backdrop');
   const container = document.getElementById('modal-container');
@@ -124,12 +126,20 @@ export function openModal({ title, bodyHtml, footerHtml = '', size = '', onMount
     ${footerHtml ? `<div class="modal-footer">${footerHtml}</div>` : ''}
   `;
   backdrop.classList.remove('hidden');
+  container.setAttribute('tabindex', '-1');
 
   const close = () => { if (dismissible) closeModal(); };
   container.querySelector('#modal-close-x')?.addEventListener('click', close);
   backdrop.onclick = dismissible ? (e) => { if (e.target === backdrop) close(); } : null;
 
   if (typeof onMount === 'function') onMount(container, close);
+  // Put keyboard focus inside the dialog: first text field, or the dialog itself.
+  setTimeout(() => {
+    if (!container.isConnected || document.getElementById('modal-backdrop')?.classList.contains('hidden')) return;
+    const field = container.querySelector('.modal-body input:not([type="hidden"]):not([disabled]), .modal-body select:not([disabled]), .modal-body textarea:not([disabled])');
+    if (field instanceof HTMLElement) { try { field.focus({ preventScroll: true }); } catch { } }
+    else { try { container.focus({ preventScroll: true }); } catch { } }
+  }, 30);
   return { container, close };
 }
 
@@ -143,6 +153,10 @@ export function closeModal(force = false) {
   container.querySelectorAll('video').forEach((v) => { v.pause(); v.src = ''; });
   backdrop.classList.add('hidden');
   container.innerHTML = '';
+  try {
+    if (lastModalFocus && lastModalFocus.isConnected) lastModalFocus.focus({ preventScroll: true });
+  } catch { }
+  lastModalFocus = null;
 }
 
 // ---------- Custom dropdown for every <select> ----------
@@ -213,6 +227,15 @@ function openSelectMenu(select, btn) {
       btn.focus();
     });
   });
+  menu.addEventListener('keydown', (e) => {
+    const options = Array.from(menu.querySelectorAll('.nx-option:not([disabled])'));
+    const idx = options.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); options[(idx + 1) % options.length]?.focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); options[(idx - 1 + options.length) % options.length]?.focus(); }
+    else if (e.key === 'Home') { e.preventDefault(); e.stopPropagation(); options[0]?.focus(); }
+    else if (e.key === 'End') { e.preventDefault(); e.stopPropagation(); options[options.length - 1]?.focus(); }
+    else if (e.key === 'Tab') { e.preventDefault(); closeSelectMenu(); btn.focus(); }
+  });
   const selected = menu.querySelector('.nx-option.is-selected') || menu.querySelector('.nx-option');
   if (selected) selected.focus({ preventScroll: true });
 }
@@ -274,7 +297,26 @@ function startSelectObserver() {
     if (selectMenuEl && e.target instanceof Node && selectMenuEl.contains(e.target)) return;
     closeSelectMenu();
   }, true);
-  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSelectMenu(); }, true);
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (selectMenuEl) { closeSelectMenu(); e.preventDefault(); e.stopPropagation(); }
+      return;
+    }
+    if (e.key === 'Tab') {
+      // Keep keyboard focus inside an open modal.
+      const backdrop = document.getElementById('modal-backdrop');
+      const container = document.getElementById('modal-container');
+      if (!backdrop || backdrop.classList.contains('hidden') || !container || selectMenuEl) return;
+      const items = Array.from(container.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+        .filter((el) => el.offsetParent !== null);
+      if (items.length === 0) { e.preventDefault(); container.focus(); return; }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey && (active === first || !container.contains(active))) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (active === last || !container.contains(active))) { e.preventDefault(); first.focus(); }
+    }
+  }, true);
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startSelectObserver);

@@ -17,6 +17,7 @@ export async function renderSettings(root, ctx) {
   };
   let dirty = false;
   let lastSavedAt = null;
+  let settingsTimer = null;
   let profileTimer = null;
   let profileSaving = false;
   let profileQueued = false;
@@ -109,6 +110,23 @@ export async function renderSettings(root, ctx) {
     return res;
   };
 
+  // Settings save by themselves shortly after a change, so navigating away never loses edits.
+  const markDirty = () => {
+    dirty = true;
+    paintStatus();
+    clearTimeout(settingsTimer);
+    settingsTimer = setTimeout(async () => {
+      settingsTimer = null;
+      if (!dirty) return;
+      try {
+        await persist(false);
+        paintStatus();
+      } catch (err) {
+        toast(err.message || 'Could not save settings.', 'error');
+      }
+    }, 700);
+  };
+
   const toggleRow = ({ id, title, desc = '', checked }) => `
     <label class="set-row set-row-toggle">
       <span class="set-row-text">
@@ -124,7 +142,7 @@ export async function renderSettings(root, ctx) {
         <div class="set-topbar">
           <div class="set-topbar-text">
             <strong>Settings</strong>
-            <span>Preferences for NEXUS on this PC.</span>
+            <span>Preferences for NEXUS on this PC. Changes save automatically.</span>
           </div>
           <div class="row" style="gap:10px">
             <span class="save-status" id="set-status" data-state="ok"></span>
@@ -257,7 +275,7 @@ export async function renderSettings(root, ctx) {
               </div>
               <div class="set-update-row">
                 <div>
-                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.8.0')}</div>
+                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.9.0')}</div>
                   <div class="set-hint">NEXUS checks for updates on every start. Updates install by themselves and restart NEXUS.</div>
                 </div>
                 <button class="btn btn-sm" id="btn-check-updates" type="button">${icon('refresh', 14)}<span>Check for Updates</span></button>
@@ -270,8 +288,8 @@ export async function renderSettings(root, ctx) {
     `;
 
     root.querySelectorAll('#set-demos, #set-archive, #set-mode, #set-window, #set-confirm, #set-tray, #set-close-prompt, #set-close-tray, #set-startup, #set-notify').forEach((el) => {
-      el.addEventListener('input', () => { dirty = true; paintStatus(); });
-      el.addEventListener('change', () => { dirty = true; paintStatus(); });
+      el.addEventListener('input', markDirty);
+      el.addEventListener('change', markDirty);
     });
 
     // ---- Profile (auto-save) ----
@@ -313,18 +331,18 @@ export async function renderSettings(root, ctx) {
 
     root.querySelector('#pick-demos').addEventListener('click', async () => {
       const p = await invoke('dialog:pickFolder', { title: 'Select Fortnite Demos folder' });
-      if (p) { root.querySelector('#set-demos').value = p; dirty = true; paintStatus(); }
+      if (p) { root.querySelector('#set-demos').value = p; markDirty(); }
     });
     root.querySelector('#pick-archive').addEventListener('click', async () => {
       const p = await invoke('dialog:pickFolder', { title: 'Select NEXUS archive destination folder' });
-      if (p) { root.querySelector('#set-archive').value = p; dirty = true; paintStatus(); }
+      if (p) { root.querySelector('#set-archive').value = p; markDirty(); }
     });
     root.querySelector('#add-clip-folder').addEventListener('click', async () => {
       const p = await invoke('dialog:pickFolder', { title: 'Choose a folder containing your clips' });
       if (p && !clipFolders.includes(p)) {
         syncFormToState();
         clipFolders.push(p);
-        dirty = true;
+        markDirty();
         render();
       }
     });
@@ -332,17 +350,25 @@ export async function renderSettings(root, ctx) {
       btn.addEventListener('click', () => {
         syncFormToState();
         clipFolders.splice(Number(btn.dataset.i), 1);
-        dirty = true;
+        markDirty();
         render();
       });
     });
     root.querySelector('#btn-backup').addEventListener('click', async () => {
-      const r = await invoke('settings:backupDb');
-      if (r.ok) toast(`Backup saved to ${r.path}`, 'ok');
+      try {
+        const r = await invoke('settings:backupDb');
+        if (r.ok) toast(`Backup saved to ${r.path}`, 'ok');
+      } catch (err) {
+        toast(err.message || 'Could not create a backup.', 'error');
+      }
     });
     root.querySelector('#btn-copy-data').addEventListener('click', async () => {
-      await invoke('clipboard:copy', { text: cfg.dataDirectory });
-      toast('Data folder path copied to clipboard.', 'ok');
+      try {
+        await invoke('clipboard:copy', { text: cfg.dataDirectory });
+        toast('Data folder path copied to clipboard.', 'ok');
+      } catch (err) {
+        toast(err.message || 'Could not copy the path.', 'error');
+      }
     });
     root.querySelector('#btn-data-repair').addEventListener('click', () => ctx.navigate('data'));
     root.querySelector('#btn-customize').addEventListener('click', () => ctx.navigate('customization'));
@@ -371,6 +397,8 @@ export async function renderSettings(root, ctx) {
     });
 
     root.querySelector('#save-settings').addEventListener('click', async () => {
+      clearTimeout(settingsTimer);
+      settingsTimer = null;
       try {
         await persist(true);
         paintStatus();
@@ -385,6 +413,12 @@ export async function renderSettings(root, ctx) {
   render();
 
   return () => {
+    clearTimeout(settingsTimer);
+    settingsTimer = null;
+    if (dirty) {
+      // Flush pending edits when leaving Settings.
+      try { persist(false).catch(() => { }); } catch { }
+    }
     if (profileTimer) {
       clearTimeout(profileTimer);
       profileTimer = null;

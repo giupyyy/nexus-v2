@@ -146,6 +146,9 @@ async function main() {
   // 1. First-run tour is shown automatically and can be completed.
   const tourShown = await waitFor(`!!document.getElementById('tour-layer')`, 5000);
   check('First-run tour appears automatically', tourShown);
+  await sleep(300);
+  const tourMeta = await evaluate(`({ counter: document.querySelector('.tour-step')?.textContent.trim() || '', focused: document.activeElement?.id || '', skip: !!document.getElementById('tour-skip') })`);
+  check('Tour shows an accurate step counter, a focused Next button and no Skip on the first run', /^1 \/ \d+$/.test(tourMeta.counter) && Number(tourMeta.counter.split('/')[1]) >= 10 && tourMeta.focused === 'tour-next' && !tourMeta.skip, JSON.stringify(tourMeta));
   let steps = 0;
   while ((await evaluate(`!!document.getElementById('tour-next')`)) && steps < 15) {
     await click('#tour-next');
@@ -1172,17 +1175,33 @@ async function main() {
   await sleep(600);
   const paletteNav = await evaluate(`document.getElementById('page-title')?.textContent === 'Info' && document.querySelector('.nav-item.active')?.dataset.nav === 'info'`);
   check('Command palette finds and opens Info', paletteHits === 1 && paletteNav, JSON.stringify({ paletteHits, paletteNav }));
+  const darkBefore = await evaluate(`({ accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(), radius: getComputedStyle(document.documentElement).getPropertyValue('--corner-radius').trim(), pattern: document.documentElement.dataset.pattern || '' })`);
   await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }))`);
   await sleep(600);
   const lightOnL = await evaluate(`document.documentElement.dataset.themeLight === '1'`);
   await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }))`);
   await sleep(600);
   const lightOffL = await evaluate(`document.documentElement.dataset.themeLight === '0'`);
+  const darkAfter = await evaluate(`({ accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(), radius: getComputedStyle(document.documentElement).getPropertyValue('--corner-radius').trim(), pattern: document.documentElement.dataset.pattern || '' })`);
   check('L shortcut toggles light and dark theme', lightOnL && lightOffL, `on=${lightOnL} off=${lightOffL}`);
+  check('Light/dark toggle restores the full dark customization', darkBefore.accent === '#00FF88' && darkAfter.accent === darkBefore.accent && darkAfter.radius === darkBefore.radius && darkAfter.pattern === darkBefore.pattern, JSON.stringify({ darkBefore, darkAfter }));
+
+  // 14i. Settings save automatically after a change, even when leaving the page before the Save button.
+  await nav('settings');
+  await sleep(600);
+  const autoBefore = await evaluate(`document.getElementById('set-notify')?.checked`);
+  await evaluate(`(() => { const el = document.getElementById('set-notify'); if (!el) return false; el.checked = !el.checked; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  await nav('info');
+  await sleep(1400);
+  await nav('settings');
+  await sleep(700);
+  const autoAfter = await evaluate(`document.getElementById('set-notify')?.checked`);
+  check('Settings auto-save changes when you leave the page', typeof autoBefore === 'boolean' && autoAfter === !autoBefore, `before=${autoBefore} after=${autoAfter}`);
+  await evaluate(`(() => { const el = document.getElementById('set-notify'); if (!el) return false; el.checked = ${autoBefore}; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  await sleep(900);
 
   // 15. The X button hides the window on the first click (prompt off, close to tray).
-  await nav('settings');
-  await sleep(500);
+  await sleep(300);
   const closeSetup = await evaluate(`(() => {
     const el = document.querySelector('#set-close-prompt');
     if (!el) return false;

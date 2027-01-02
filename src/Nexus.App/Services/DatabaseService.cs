@@ -689,24 +689,29 @@ public sealed class DatabaseService
                 undoId = InsertDeletedRow("session", session.Name, payload);
             }
             using var conn = OpenConnection();
+            using var tx = conn.BeginTransaction();
             using (var delMatches = conn.CreateCommand())
             {
+                delMatches.Transaction = tx;
                 delMatches.CommandText = "DELETE FROM matches WHERE session_id = $id";
                 delMatches.Parameters.AddWithValue("$id", id);
                 delMatches.ExecuteNonQuery();
             }
             using (var delTracked = conn.CreateCommand())
             {
+                delTracked.Transaction = tx;
                 delTracked.CommandText = "DELETE FROM tracked_matches WHERE session_id = $id";
                 delTracked.Parameters.AddWithValue("$id", id);
                 delTracked.ExecuteNonQuery();
             }
             using (var cmd = conn.CreateCommand())
             {
+                cmd.Transaction = tx;
                 cmd.CommandText = "DELETE FROM sessions WHERE id = $id";
                 cmd.Parameters.AddWithValue("$id", id);
                 cmd.ExecuteNonQuery();
             }
+            tx.Commit();
             return undoId;
         }
     }
@@ -1625,20 +1630,25 @@ public sealed class DatabaseService
         }
     }
 
-    public void RemoveMissingClips(HashSet<string> existingPaths)
+    public void RemoveMissingClips(HashSet<string> configuredRoots, HashSet<string> scannedRoots, HashSet<string> existingPaths)
     {
         lock (_lock)
         {
             using var conn = OpenConnection();
             using var select = conn.CreateCommand();
-            select.CommandText = "SELECT id, file_path FROM clips";
+            select.CommandText = "SELECT id, file_path, source_root FROM clips";
             var toDelete = new List<string>();
             using (var r = select.ExecuteReader())
             {
                 while (r.Read())
                 {
-                    if (!existingPaths.Contains(r.GetString(1)))
-                        toDelete.Add(r.GetString(0));
+                    var filePath = r.GetString(1);
+                    if (existingPaths.Contains(filePath)) continue;
+                    var root = r.IsDBNull(2) ? string.Empty : r.GetString(2);
+                    // A configured folder that could not be scanned (offline drive, busy network share,
+                    // missing folder) keeps its clip rows so favorites, tags, notes and links survive.
+                    if (configuredRoots.Contains(root) && !scannedRoots.Contains(root)) continue;
+                    toDelete.Add(r.GetString(0));
                 }
             }
             foreach (var id in toDelete)

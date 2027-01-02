@@ -3,6 +3,7 @@ using System.IO;
 using System.Management;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
+using Microsoft.Win32;
 using Nexus.App.Models;
 
 namespace Nexus.App.Services;
@@ -416,16 +417,56 @@ public sealed class SystemMonitorService : IDisposable
                 var name = obj["Name"]?.ToString()?.Trim();
                 if (string.IsNullOrWhiteSpace(name)) continue;
                 info.GpuName = name;
-                if (obj["AdapterRAM"] != null)
+                long vram = LookupGpuVramFromRegistry(name);
+                if (vram <= 0 && obj["AdapterRAM"] != null)
                 {
-                    info.GpuVramBytes = Convert.ToInt64(obj["AdapterRAM"]);
+                    // AdapterRAM is a 32-bit value and wraps at 4 GB; use it only as a fallback.
+                    vram = Convert.ToInt64(obj["AdapterRAM"]);
                 }
+                if (vram > 0) info.GpuVramBytes = vram;
                 break;
             }
         }
         catch { }
 
         return info;
+    }
+
+    private static long LookupGpuVramFromRegistry(string gpuName)
+    {
+        try
+        {
+            long firstFound = 0;
+            using var baseKey = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}");
+            if (baseKey == null) return 0;
+            foreach (var subName in baseKey.GetSubKeyNames())
+            {
+                if (subName.Length != 4 || !subName.All(char.IsDigit)) continue;
+                using var sub = baseKey.OpenSubKey(subName);
+                if (sub == null) continue;
+                var vram = ReadRegistrySize(sub.GetValue("HardwareInformation.qwMemorySize"));
+                if (vram <= 0) continue;
+                if (firstFound == 0) firstFound = vram;
+                var desc = sub.GetValue("DriverDesc")?.ToString();
+                if (!string.IsNullOrWhiteSpace(desc) && desc.Trim().Equals(gpuName, StringComparison.OrdinalIgnoreCase))
+                    return vram;
+            }
+            return firstFound;
+        }
+        catch { return 0; }
+    }
+
+    private static long ReadRegistrySize(object? value)
+    {
+        try
+        {
+            if (value is long l) return l;
+            if (value is int i) return i;
+            if (value is uint u) return u;
+            if (value is byte[] bytes && bytes.Length >= 8) return BitConverter.ToInt64(bytes, 0);
+            return value == null ? 0 : Convert.ToInt64(value);
+        }
+        catch { return 0; }
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]

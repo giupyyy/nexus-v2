@@ -370,6 +370,9 @@ public partial class MainWindow : Window
             await WebView.EnsureCoreWebView2Async(env);
 
             var core = WebView.CoreWebView2;
+            // App files are local and change with every update. Disable the WebView cache
+            // so an update never shows the previous interface from cache.
+            try { await core.CallDevToolsProtocolMethodAsync("Network.setCacheDisabled", "{\"cacheDisabled\":true}"); } catch { }
             core.Settings.AreDefaultContextMenusEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.IsZoomControlEnabled = false;

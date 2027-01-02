@@ -142,17 +142,23 @@ export async function renderClips(root, ctx) {
     root.querySelectorAll('.cl-accept-link').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const c = clips.find((x) => x.id === btn.dataset.id);
-        if (!c || !c.suggestedMatchId) return;
-        await invoke('clips:update', {
-          id: c.id,
-          matchId: c.suggestedMatchId,
-          isFavorite: c.isFavorite,
-          tags: c.tags,
-          notes: c.notes
-        });
-        toast(`Linked clip to ${c.suggestedMatchLabel}.`, 'ok');
-        clips = await invoke('clips:list');
-        render();
+        if (!c || !c.suggestedMatchId || btn.disabled) return;
+        btn.disabled = true;
+        try {
+          await invoke('clips:update', {
+            id: c.id,
+            matchId: c.suggestedMatchId,
+            isFavorite: c.isFavorite,
+            tags: c.tags,
+            notes: c.notes
+          });
+          toast(`Linked clip to ${c.suggestedMatchLabel}.`, 'ok');
+          clips = await invoke('clips:list');
+          render();
+        } catch (err) {
+          toast(err.message || 'Could not link the clip.', 'error');
+          btn.disabled = false;
+        }
       });
     });
 

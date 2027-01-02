@@ -243,8 +243,12 @@ export async function renderMatches(root, ctx, options = {}) {
     root.querySelector('#m-import')?.addEventListener('click', () => ctx.navigate('sessions', { openImport: true }));
     root.querySelector('#m-empty-import')?.addEventListener('click', () => ctx.navigate('sessions', { openImport: true }));
     root.querySelector('#m-export')?.addEventListener('click', async () => {
-      const r = await invoke('matches:exportCsv');
-      if (r.ok) toast(`Exported ${r.count} matches to CSV.`, 'ok');
+      try {
+        const r = await invoke('matches:exportCsv');
+        if (r.ok) toast(`Exported ${r.count} matches to CSV.`, 'ok');
+      } catch (err) {
+        toast(err.message || 'Could not export matches.', 'error');
+      }
     });
 
     root.querySelectorAll('.m-edit').forEach((btn) => {
@@ -272,7 +276,17 @@ export async function renderMatches(root, ctx, options = {}) {
           onMount: (el, close) => {
             el.querySelector('#md-no').addEventListener('click', close);
             el.querySelector('#md-yes').addEventListener('click', async () => {
-              const res = await invoke('matches:delete', { id: m.id });
+              const dbtn = el.querySelector('#md-yes');
+              if (dbtn.disabled) return;
+              dbtn.disabled = true;
+              let res;
+              try {
+                res = await invoke('matches:delete', { id: m.id });
+              } catch (err) {
+                toast(err.message || 'Could not delete the match.', 'error');
+                dbtn.disabled = false;
+                return;
+              }
               close();
               toast('Match entry removed.', 'ok', res?.undoId ? {
                 label: 'Undo',
@@ -284,7 +298,7 @@ export async function renderMatches(root, ctx, options = {}) {
                 }
               } : null);
               await ctx.refreshShellStatus();
-              ctx.navigate('matches', { tab: activeTab, tournamentId: filterTourney });
+              ctx.navigate('matches', { tab: activeTab, tournamentId: filterTourney, search, sort: sortBy });
             });
           }
         });

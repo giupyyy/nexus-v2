@@ -1,13 +1,13 @@
 # Releasing NEXUS
 
-This guide is for publishing a new NEXUS version to GitHub Releases so users can download it and the in-app **Check for Updates** can find it.
+This guide is for publishing a new NEXUS version to GitHub Releases so users can download it and the in-app update check (on startup, in Settings, and in the command palette) can find it.
 
 ## Before you publish
 
 1. Make sure the changes are merged into the default branch (`main`) and the **Build NEXUS (Windows x64)** workflow passes on it.
 2. Check that the repository allows release writes: **Settings → Actions → General → Workflow permissions** must allow **Read and write permissions** for the workflow token. Without this, the release step is denied.
 3. Update `CHANGELOG.md` with a new section for the version.
-4. Optional: update `<Version>` in `src/Nexus.App/Nexus.App.csproj` and the fallback version in `installer/NEXUS.iss` and `scripts/build-installer.ps1`. The release workflow overrides the app and installer version with the number you enter, so this is not strictly required.
+4. Optional: update `<Version>` in `src/Nexus.App/Nexus.App.csproj` and the fallback version in `installer/NEXUS.iss`, `scripts/build-installer.ps1`, `src/Nexus.App/app.manifest` and the version fallback in `src/Nexus.App/wwwroot/js/views/settings.js`. The release workflow overrides the app and installer version with the number you enter, so this is not strictly required.
 
 ## Option A — One-click release from GitHub (recommended)
 
@@ -33,13 +33,13 @@ When it finishes, open the **Releases** page to check the assets and notes. User
 
 ### Pre-releases
 
-If you turn on **Mark as a pre-release**, GitHub marks the release as a pre-release. The release page works, but the in-app **Check for Updates** ignores it because `/releases/latest` skips pre-releases.
+If you turn on **Mark as a pre-release**, GitHub marks the release as a pre-release. The release page works, but the in-app update check ignores it because `/releases/latest` skips pre-releases.
 
 ## Option B — Publish from a version tag
 
 If you prefer git tags:
 
-1. Update `<Version>` in `src/Nexus.App/Nexus.App.csproj` (and the fallback version in `installer/NEXUS.iss` and `scripts/build-installer.ps1`) to the new version.
+1. Update `<Version>` in `src/Nexus.App/Nexus.App.csproj` (and the fallback version in `installer/NEXUS.iss`, `scripts/build-installer.ps1`, `src/Nexus.App/app.manifest` and `src/Nexus.App/wwwroot/js/views/settings.js`) to the new version.
 2. Commit and push the change.
 3. Create and push the matching tag:
 
@@ -67,7 +67,7 @@ dotnet publish src/Nexus.App/Nexus.App.csproj -c Release -r win-x64 --self-conta
 bun scripts/ui-smoke.mjs publish/NEXUS/NEXUS.exe
 ```
 
-The smoke test prints `<passed>/<total> checks passed` (54/54 at the time of the 0.3.0 release). All checks must pass.
+The smoke test prints `<passed>/<total> checks passed` (the count grows as checks are added). All checks must pass.
 
 ## Troubleshooting
 

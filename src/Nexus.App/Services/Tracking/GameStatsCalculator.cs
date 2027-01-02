@@ -99,12 +99,15 @@ public static class GameStatsCalculator
             }
         }
 
-        // Trend: last N matches (chronological). Kills when available, else damage, else score.
+        // Trend: last N matches (chronological). Use one metric for the whole line so values
+        // are comparable: kills when available, else damage, else score.
         var trendSource = list.TakeLast(Math.Max(1, trendPoints)).ToList();
-        var useDamage = !trendSource.Any(m => m.Kills.HasValue) && trendSource.Any(m => m.Damage.HasValue);
+        var trendMetric = trendSource.Any(m => m.Kills.HasValue) ? "kills"
+            : trendSource.Any(m => m.Damage.HasValue) ? "damage"
+            : "score";
         foreach (var m in trendSource)
         {
-            double? val = useDamage ? m.Damage : (m.Kills ?? (m.Damage ?? (m.Score.HasValue ? m.Score : null)));
+            double? val = trendMetric == "kills" ? m.Kills : trendMetric == "damage" ? m.Damage : m.Score;
             summary.Trend.Add(new TrendPoint
             {
                 AtUtc = m.StartedAtUtc,

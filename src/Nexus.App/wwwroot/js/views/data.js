@@ -237,8 +237,12 @@ export async function renderData(root, ctx) {
     });
 
     root.querySelector('#data-recheck')?.addEventListener('click', () => { repairResult = null; load(); });
-    root.querySelector('#data-open-folder')?.addEventListener('click', () => invoke('data:openFolder', { which: 'data' }));
-    root.querySelector('#data-open-logs')?.addEventListener('click', () => invoke('data:openFolder', { which: 'logs' }));
+    root.querySelector('#data-open-folder')?.addEventListener('click', async () => {
+      try { await invoke('data:openFolder', { which: 'data' }); } catch (err) { toast(err.message || 'Could not open the folder.', 'error'); }
+    });
+    root.querySelector('#data-open-logs')?.addEventListener('click', async () => {
+      try { await invoke('data:openFolder', { which: 'logs' }); } catch (err) { toast(err.message || 'Could not open the folder.', 'error'); }
+    });
     root.querySelector('#data-clear-crash')?.addEventListener('click', async () => {
       try {
         await invoke('data:clearCrashLog');

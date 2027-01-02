@@ -35,6 +35,13 @@ function linkify(escaped) {
   return escaped.replace(/(https?:\/\/[^\s<)]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
 }
 
+function cleanInlineMarkdown(text) {
+  return String(text || '')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '$1')
+    .replace(/\*\*/g, '');
+}
+
 function renderNotes(notes) {
   const lines = String(notes || '')
     .split(/\r?\n/)
@@ -43,11 +50,11 @@ function renderNotes(notes) {
       // Skip the release download table and links: the update window already has the Update now button.
       && !/^\|/.test(l) && !/^#{1,3}\s*Downloads\s*$/i.test(l));
   if (!lines.length) return '<div class="upd-hint">This release has no written notes. Open the release page for details.</div>';
-  const shown = lines.slice(0, 16);
+  const shown = lines.slice(0, 60);
   const html = shown.map((line) => {
-    if (/^#{1,3}\s+/.test(line)) return `<div class="upd-note-head">${linkify(esc(line.replace(/^#{1,3}\s+/, '')))}</div>`;
-    if (/^[-*]\s+/.test(line)) return `<div class="upd-note-item"><span class="upd-dot"></span><span>${linkify(esc(line.replace(/^[-*]\s+/, '').replace(/\*\*/g, '')))}</span></div>`;
-    return `<div class="upd-note-line">${linkify(esc(line.replace(/\*\*/g, '')))}</div>`;
+    if (/^#{1,3}\s+/.test(line)) return `<div class="upd-note-head">${linkify(esc(cleanInlineMarkdown(line.replace(/^#{1,3}\s+/, ''))))}</div>`;
+    if (/^[-*]\s+/.test(line)) return `<div class="upd-note-item"><span class="upd-dot"></span><span>${linkify(esc(cleanInlineMarkdown(line.replace(/^[-*]\s+/, ''))))}</span></div>`;
+    return `<div class="upd-note-line">${linkify(esc(cleanInlineMarkdown(line)))}</div>`;
   }).join('');
   const more = lines.length > shown.length ? `<div class="upd-hint">…and ${lines.length - shown.length} more lines on the release page.</div>` : '';
   return html + more;

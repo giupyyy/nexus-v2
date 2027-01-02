@@ -504,7 +504,10 @@ export async function renderDashboard(root, ctx) {
   root.querySelector('#dash-games-setup')?.addEventListener('click', () => ctx.navigate('tracker'));
   root.querySelector('#dash-recent-setup')?.addEventListener('click', () => ctx.navigate('tracker'));
   root.querySelector('#dash-manage-tracking')?.addEventListener('click', () => ctx.navigate('tracker'));
-  root.querySelectorAll('[data-game-tile], [data-game-status]').forEach((el) => {
+  root.querySelectorAll('[data-game-tile]').forEach((el) => {
+    el.addEventListener('click', () => ctx.navigate('tracker', { pane: 'stats', game: el.dataset.gameTile }));
+  });
+  root.querySelectorAll('[data-game-status]').forEach((el) => {
     el.addEventListener('click', () => ctx.navigate('tracker'));
   });
   root.querySelector('#dash-stop-session')?.addEventListener('click', () => {
@@ -520,6 +523,11 @@ export async function renderDashboard(root, ctx) {
   root.querySelector('#dash-all-tournaments')?.addEventListener('click', () => ctx.navigate('tournaments'));
   root.querySelector('#dash-create-tourney')?.addEventListener('click', () => ctx.navigate('tournaments', { openNew: true }));
   root.querySelector('#dash-scan-clips')?.addEventListener('click', async (e) => {
+    if (!ctx.appState?.clipsEnabled) {
+      toast('Choose a clips folder in Settings first.', 'warn');
+      ctx.navigate('settings');
+      return;
+    }
     const btn = e.currentTarget;
     if (btn.disabled) return;
     btn.disabled = true;

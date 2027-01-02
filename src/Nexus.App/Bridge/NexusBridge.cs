@@ -136,7 +136,9 @@ public sealed class NexusBridge : IDisposable
                 var installResult = await UpdateInstaller.PrepareAndLaunchAsync(
                     installCheck,
                     progress => Emit("update:progress", progress),
-                    () => _dataSafety.CreateBackup("pre-update")).ConfigureAwait(false);
+                    () => _dataSafety.CreateBackup("pre-update"),
+                    logDirectory: Path.Combine(_db.DataDirectory, "logs"),
+                    webViewDataDirectory: Path.Combine(_db.DataDirectory, "WebView2")).ConfigureAwait(false);
                 if (installResult.Ok && installResult.Started && _requestQuit != null)
                 {
                     _ = Task.Run(async () =>
@@ -1244,6 +1246,7 @@ public sealed class NexusBridge : IDisposable
         }
         var result = _dataSafety.RestoreFromFile(path);
         try { _settings.Reload(); } catch { }
+        try { _watcher.Reconfigure(); } catch { }
         try
         {
             foreach (var def in GameCatalog.All)

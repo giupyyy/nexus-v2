@@ -15,7 +15,7 @@ import { renderCustomization } from './views/customization.js';
 import { renderSettings } from './views/settings.js';
 import { renderData } from './views/data.js';
 import { renderInfo } from './views/info.js';
-import { checkUpdatesOnStartup } from './update.js';
+import { checkUpdatesOnStartup, showUpdateModal } from './update.js';
 
 export const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', subtitle: 'Your overview, live session and system status' },
@@ -48,6 +48,8 @@ export const appState = {
 
 let saveTimer = null;
 let saveSeq = 0;
+let navSeq = 0;
+let lastSessionChrome = null;
 
 export function isNavVisible() {
   return true;
@@ -163,11 +165,19 @@ export function navigate(route, options = {}) {
     appState.cleanupFn = null;
   }
 
-  const root = document.getElementById('view-root');
+  // A fresh root element for every navigation. A slow view from an earlier click can
+  // only write into its old, detached root and never replace the current page.
+  const oldRoot = document.getElementById('view-root');
+  const root = oldRoot ? oldRoot.cloneNode(false) : document.createElement('div');
+  root.id = 'view-root';
+  if (oldRoot) oldRoot.replaceWith(root);
+  else document.body.appendChild(root);
+  root.innerHTML = '';
   root.classList.remove('view-enter');
   void root.offsetWidth;
   root.classList.add('view-enter');
   root.scrollTop = 0;
+  const navId = ++navSeq;
 
   const ctx = {
     navigate,
@@ -204,11 +214,14 @@ export function navigate(route, options = {}) {
 
   const fn = rendererMap[page.id] || renderDashboard;
   Promise.resolve(fn(root, ctx, options)).then((cleanup) => {
-    if (appState.route === page.id && typeof cleanup === 'function') {
+    if (navId === navSeq && typeof cleanup === 'function') {
+      try {
+        if (typeof appState.cleanupFn === 'function') appState.cleanupFn();
+      } catch { }
       appState.cleanupFn = cleanup;
     }
   }).catch((err) => {
-    root.innerHTML = `<div class="notice-bar warn">${icon('info', 16)}<span>Failed to load view: ${esc(err.message)}</span></div>`;
+    if (navId === navSeq) root.innerHTML = `<div class="notice-bar warn">${icon('info', 16)}<span>Failed to load view: ${esc(err.message)}</span></div>`;
   });
 }
 
@@ -295,8 +308,12 @@ function updateNavBadges(dash) {
 function updateSessionChrome() {
   const btn = document.getElementById('topbar-session-btn');
   if (!btn) return;
+  const active = Boolean(appState.activeSession);
+  // Only rewrite the button when its state changes, so keyboard focus is never lost.
+  if (btn.dataset.sessionState === String(active)) return;
+  btn.dataset.sessionState = String(active);
 
-  if (appState.activeSession) {
+  if (active) {
     btn.className = 'btn btn-danger btn-sm';
     btn.innerHTML = `${icon('stop', 13)}<span>Stop Session</span>`;
   } else {
@@ -333,21 +350,38 @@ function startTourWithDone({ force = false } = {}) {
 function toggleLightTheme() {
   const c = appState.customization;
   const isLight = document.documentElement.dataset.themeLight === '1';
+  const darkKeys = ['obsidian', 'arctic', 'crimson', 'violet', 'emerald', 'amber'];
   let next;
   if (isLight) {
-    const darkKeys = ['obsidian', 'arctic', 'crimson', 'violet', 'emerald', 'amber'];
-    let last = 'obsidian';
-    try { last = localStorage.getItem('nexus.lastDarkPreset') || 'obsidian'; } catch { }
-    if (!darkKeys.includes(last) || !PRESETS[last]) last = 'obsidian';
-    const p = PRESETS[last];
-    next = {
-      ...c, preset: last, accentColor: p.accent, accent2Color: p.accent2 || c.accent2Color,
-      backgroundColor: p.background, cardColor: p.card, cornerRadius: p.radius, density: p.density,
-      transparency: p.transparency, backgroundPattern: p.pattern || 'aurora', fontPairing: p.font || 'modern', glow: Boolean(p.glow)
-    };
+    // Restore the exact dark look that was active before switching to light.
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem('nexus.darkThemeSnapshot') || 'null'); } catch { saved = null; }
+    if (saved && typeof saved === 'object' && saved.backgroundColor && saved.accentColor) {
+      next = {
+        ...c,
+        preset: saved.preset || 'obsidian', accentColor: saved.accentColor, accent2Color: saved.accent2Color || c.accent2Color,
+        backgroundColor: saved.backgroundColor, cardColor: saved.cardColor || c.cardColor,
+        cornerRadius: saved.cornerRadius ?? c.cornerRadius, density: saved.density || c.density,
+        transparency: saved.transparency ?? c.transparency, backgroundPattern: saved.backgroundPattern || 'aurora',
+        fontPairing: saved.fontPairing || 'modern', glow: Boolean(saved.glow),
+        adaptiveBackground: saved.adaptiveBackground !== false
+      };
+    } else {
+      let last = 'obsidian';
+      try { last = localStorage.getItem('nexus.lastDarkPreset') || 'obsidian'; } catch { }
+      if (!darkKeys.includes(last) || !PRESETS[last]) last = 'obsidian';
+      const p = PRESETS[last];
+      next = {
+        ...c, preset: last, accentColor: p.accent, accent2Color: p.accent2 || c.accent2Color,
+        backgroundColor: p.background, cardColor: p.card, cornerRadius: p.radius, density: p.density,
+        transparency: p.transparency, backgroundPattern: p.pattern || 'aurora', fontPairing: p.font || 'modern', glow: Boolean(p.glow)
+      };
+    }
   } else {
-    const darkKeys = ['obsidian', 'arctic', 'crimson', 'violet', 'emerald', 'amber'];
-    try { localStorage.setItem('nexus.lastDarkPreset', darkKeys.includes(c.preset) ? c.preset : 'obsidian'); } catch { }
+    try {
+      localStorage.setItem('nexus.darkThemeSnapshot', JSON.stringify(c));
+      localStorage.setItem('nexus.lastDarkPreset', darkKeys.includes(c.preset) ? c.preset : 'obsidian');
+    } catch { }
     const p = PRESETS.daylight;
     next = {
       ...c, preset: 'daylight', accentColor: p.accent, accent2Color: p.accent2, backgroundColor: p.background,
@@ -481,7 +515,7 @@ function isTypingTarget(target) {
 function openShortcutsModal() {
   const rows = [
     ['Ctrl + K', 'Open the command palette'],
-    ['Alt + 1…9', 'Jump to a sidebar view'],
+    ['Alt + 1…9', 'Jump to one of the first nine sidebar views'],
     ['N', 'Start or stop a session'],
     ['L', 'Toggle light / dark theme'],
     ['/', 'Focus the search box on Matches or Clips'],
@@ -526,17 +560,33 @@ function openCommandPalette() {
       icon: appState.activeSession ? 'stop' : 'play',
       run: () => appState.activeSession ? stopActiveSessionWithFeedback() : openStartSessionModal()
     },
-    { label: 'Customize Appearance', hint: 'Personalize', icon: 'palette', run: () => navigate('customization') },
     { label: 'Toggle Light / Dark Theme', hint: 'Appearance', icon: 'palette', run: toggleLightTheme },
+    {
+      label: 'Check for Updates', hint: 'Updates', icon: 'refresh',
+      run: async () => {
+        try {
+          const r = await invoke('update:check');
+          if (r?.hasUpdate) showUpdateModal(r);
+          else if (r?.ok) toast(r.message || 'You are up to date.', 'ok');
+          else toast(r?.message || 'Update check failed.', 'warn');
+        } catch (err) {
+          toast(err.message || 'Update check failed.', 'error');
+        }
+      }
+    },
     { label: 'Take the Tour', hint: 'Help', icon: 'sparkles', run: () => startTourWithDone({ force: false }) },
     { label: 'Keyboard Shortcuts', hint: 'Help', icon: 'keyboard', run: openShortcutsModal },
     ...(appState.clipsEnabled ? [{
       label: 'Rescan Clips', hint: 'Clips', icon: 'refresh',
       run: async () => {
-        await invoke('clips:scan');
-        toast('Clips refreshed.', 'ok');
-        await refreshShellStatus();
-        if (appState.route === 'clips' || appState.route === 'dashboard') navigate(appState.route);
+        try {
+          await invoke('clips:scan');
+          toast('Clips refreshed.', 'ok');
+          await refreshShellStatus();
+          if (appState.route === 'clips' || appState.route === 'dashboard') navigate(appState.route);
+        } catch (err) {
+          toast(err.message || 'Could not scan clips.', 'error');
+        }
       }
     }] : [])
   ];
@@ -762,11 +812,12 @@ async function init() {
     const typing = isTypingTarget(e.target);
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
-      if (!isModalLocked()) openCommandPalette();
+      const anyModalOpen = !document.getElementById('modal-backdrop')?.classList.contains('hidden');
+      if (!isModalLocked() && !isTourOpen() && !anyModalOpen) openCommandPalette();
       return;
     }
     if (e.key === 'Escape') {
-      closeModal();
+      if (!isTourOpen()) closeModal();
       return;
     }
     if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -797,6 +848,7 @@ async function init() {
 
   window.addEventListener('keydown', (e) => {
     if (!e.altKey || e.ctrlKey || e.metaKey) return;
+    if (isTourOpen()) return;
     if (!document.getElementById('modal-backdrop')?.classList.contains('hidden')) return;
     const digit = Number(e.key);
     if (!Number.isInteger(digit) || digit < 1 || digit > 9) return;

@@ -36,7 +36,7 @@ public sealed class SettingsService
     {
         var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var defaultDemos = Path.Combine(localAppData, "FortniteGame", "Saved", "Demos");
-        var defaultArchive = Path.Combine(localAppData, "NEXUS", "Replays");
+        var defaultArchive = Path.Combine(_db.DataDirectory, "Replays");
 
         Directory.CreateDirectory(defaultArchive);
 

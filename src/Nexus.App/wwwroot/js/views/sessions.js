@@ -363,7 +363,17 @@ export async function renderSessions(root, ctx, options = {}) {
         onMount: (el, close) => {
           el.querySelector('#ds-cancel').addEventListener('click', close);
           el.querySelector('#ds-confirm').addEventListener('click', async () => {
-            const res = await invoke('sessions:delete', { id: detail.session.id });
+            const btn = el.querySelector('#ds-confirm');
+            if (btn.disabled) return;
+            btn.disabled = true;
+            let res;
+            try {
+              res = await invoke('sessions:delete', { id: detail.session.id });
+            } catch (err) {
+              toast(err.message || 'Could not delete the session.', 'error');
+              btn.disabled = false;
+              return;
+            }
             close();
             toast('Session removed from library.', 'ok', res?.undoId ? {
               label: 'Undo',
@@ -419,6 +429,9 @@ async function openImportReplaysModal(sessions, defaultSessionId, onDone) {
     return;
   }
 
+  const fortniteSessions = sessions.filter((s) => !s.game || String(s.game).toLowerCase() === 'fortnite');
+  const preselect = fortniteSessions.some((s) => s.id === defaultSessionId) ? defaultSessionId : '';
+
   openModal({
     title: 'Scan & Import Existing Replays (Read-Only Copy)',
     size: 'wide',
@@ -431,7 +444,7 @@ async function openImportReplaysModal(sessions, defaultSessionId, onDone) {
         <label class="field-label" for="imp-session">Target Session</label>
         <select class="select" id="imp-session">
           <option value="">Create new imported session automatically</option>
-          ${sessions.map((s) => `<option value="${esc(s.id)}" ${s.id === defaultSessionId ? 'selected' : ''}>${esc(s.name)} (${s.matchCount} games)</option>`).join('')}
+          ${fortniteSessions.map((s) => `<option value="${esc(s.id)}" ${s.id === preselect ? 'selected' : ''}>${esc(s.name)} (${s.matchCount} games)</option>`).join('')}
         </select>
       </div>
       ${candidates.length === 0
@@ -471,6 +484,8 @@ async function openImportReplaysModal(sessions, defaultSessionId, onDone) {
         el.querySelectorAll('.imp-cb:not(:disabled)').forEach((cb) => { cb.checked = true; });
       });
       el.querySelector('#imp-submit').addEventListener('click', async () => {
+        const btn = el.querySelector('#imp-submit');
+        if (btn.disabled) return;
         const picked = Array.from(el.querySelectorAll('.imp-cb:checked'))
           .map((cb) => candidates[Number(cb.dataset.idx)]?.filePath)
           .filter(Boolean);
@@ -478,6 +493,7 @@ async function openImportReplaysModal(sessions, defaultSessionId, onDone) {
           toast('Select at least one replay to import.', 'warn');
           return;
         }
+        btn.disabled = true;
         const sessionId = el.querySelector('#imp-session').value || null;
         try {
           const res = await invoke('sessions:importReplays', { filePaths: picked, sessionId });
@@ -489,7 +505,8 @@ async function openImportReplaysModal(sessions, defaultSessionId, onDone) {
           }
           if (onDone) onDone();
         } catch (err) {
-          toast(err.message, 'error');
+          toast(err.message || 'Could not import the selected replays.', 'error');
+          btn.disabled = false;
         }
       });
     }

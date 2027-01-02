@@ -19,6 +19,9 @@ public sealed class ReplayWatcherService : IDisposable
     private Timer? _pollTimer;
     private SessionRecord? _activeSession;
     private readonly Dictionary<string, (long Size, DateTime LastSeenUtc)> _pendingFiles = new(StringComparer.OrdinalIgnoreCase);
+    // Source replays already handled in the current session (archived or duplicate).
+    // The safety catch-up scan skips them so the same file is not re-hashed every few seconds.
+    private readonly HashSet<string> _settledSourcePaths = new(StringComparer.OrdinalIgnoreCase);
     private string? _lastArchivedLabel;
     private string? _lastArchivedAtUtc;
     private string? _lastError;
@@ -100,7 +103,7 @@ public sealed class ReplayWatcherService : IDisposable
 
             _db.InsertSession(session);
             _activeSession = _db.GetSessionById(session.Id) ?? session;
-            _pendingFiles.Clear();
+            _pendingFiles.Clear(); _settledSourcePaths.Clear();
             _lastError = null;
             StartWatchingInternal();
         }
@@ -134,7 +137,7 @@ public sealed class ReplayWatcherService : IDisposable
             _db.UpdateSession(_activeSession);
             stopped = _db.GetSessionById(_activeSession.Id);
             _activeSession = null;
-            _pendingFiles.Clear();
+            _pendingFiles.Clear(); _settledSourcePaths.Clear();
         }
 
         NotifyStatus();
@@ -205,7 +208,7 @@ public sealed class ReplayWatcherService : IDisposable
 
                 _db.InsertSession(session);
                 _activeSession = _db.GetSessionById(session.Id) ?? session;
-                _pendingFiles.Clear();
+                _pendingFiles.Clear(); _settledSourcePaths.Clear();
                 _lastError = null;
                 if (watchReplays)
                 {
@@ -231,7 +234,7 @@ public sealed class ReplayWatcherService : IDisposable
             _db.UpdateSession(_activeSession);
             stopped = _db.GetSessionById(_activeSession.Id);
             _activeSession = null;
-            _pendingFiles.Clear();
+            _pendingFiles.Clear(); _settledSourcePaths.Clear();
         }
 
         NotifyStatus();
@@ -335,7 +338,7 @@ public sealed class ReplayWatcherService : IDisposable
                     foreach (var path in Directory.EnumerateFiles(source, "*.replay", SearchOption.TopDirectoryOnly))
                     {
                         var fi = new FileInfo(path);
-                        if (fi.LastWriteTimeUtc >= sessionStartUtc.AddSeconds(-5) && !_pendingFiles.ContainsKey(path))
+                        if (fi.LastWriteTimeUtc >= sessionStartUtc.AddSeconds(-5) && !_pendingFiles.ContainsKey(path) && !_settledSourcePaths.Contains(path))
                         {
                             _pendingFiles[path] = (fi.Length, DateTime.UtcNow);
                         }
@@ -350,6 +353,7 @@ public sealed class ReplayWatcherService : IDisposable
                 if (!File.Exists(path))
                 {
                     _pendingFiles.Remove(path);
+                    _settledSourcePaths.Remove(path);
                     continue;
                 }
 
@@ -387,7 +391,11 @@ public sealed class ReplayWatcherService : IDisposable
                 }
 
                 var archived = ArchiveReplayFile(path, session, out bool wasDuplicate);
-                lock (_sync) { _pendingFiles.Remove(path); }
+                lock (_sync)
+                {
+                    _pendingFiles.Remove(path);
+                    if (archived != null || wasDuplicate) _settledSourcePaths.Add(path);
+                }
 
                 if (archived != null && !wasDuplicate)
                 {
@@ -432,10 +440,11 @@ public sealed class ReplayWatcherService : IDisposable
 
         foreach (var fi in files)
         {
-            var header = ReplayHeaderParser.Parse(fi.FullName);
+            ReplayHeaderInfo header;
             string hash;
             try
             {
+                header = ReplayHeaderParser.Parse(fi.FullName);
                 hash = ComputeSha256(fi.FullName);
             }
             catch
@@ -469,11 +478,35 @@ public sealed class ReplayWatcherService : IDisposable
         duplicateNames = new List<string>();
         SessionRecord? session = !string.IsNullOrWhiteSpace(targetSessionId)
             ? _db.GetSessionById(targetSessionId)
-            : _activeSession;
+            : null;
+        if (session != null && !string.IsNullOrEmpty(session.Game) &&
+            !string.Equals(session.Game, "fortnite", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Choose a Fortnite session for Fortnite replays, or create a new imported session.");
+        }
 
         if (session == null)
         {
-            session = StartSession($"Imported {DateTime.Now:MMM dd · HH:mm}", _settings.Current.DefaultGameMode, null, "Imported from Fortnite Demos folder (read-only copy).");
+            // Make a finished imported session directly. The running session (if any) stays active.
+            var importedName = $"Imported {DateTime.Now:MMM dd · HH:mm}";
+            var archiveDir = BuildArchiveDir("fortnite", SanitizeFolderName(importedName));
+            Directory.CreateDirectory(archiveDir);
+            var nowIso = DateTime.UtcNow.ToString("O");
+            var created = new SessionRecord
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Name = importedName,
+                Mode = _settings.Current.DefaultGameMode,
+                StartedAtUtc = nowIso,
+                EndedAtUtc = nowIso,
+                Status = "completed",
+                ArchivePath = archiveDir,
+                Notes = "Imported from Fortnite Demos folder (read-only copy).",
+                Game = "fortnite",
+                Source = "import"
+            };
+            _db.InsertSession(created);
+            session = _db.GetSessionById(created.Id) ?? created;
         }
 
         var imported = new List<MatchRecord>();

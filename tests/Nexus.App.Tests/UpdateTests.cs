@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Text;
 using Nexus.App.Services;
 using Xunit;
 
@@ -97,6 +99,78 @@ public class UpdateTests
         Assert.Null(r.Installer);
         Assert.NotNull(r.Portable);
         Assert.Equal(string.Empty, r.Portable!.Sha256);
+    }
+
+    [Fact]
+    public void Helper_Script_Installer_Mode_Waits_Installs_With_Log_And_Relaunches()
+    {
+        var script = UpdateInstaller.BuildHelperScript(
+            "installer", @"C:\Temp\NEXUS-Update\0.9.0", @"C:\Temp\NEXUS-Update\0.9.0\NEXUS-Setup-0.9.0.exe",
+            @"C:\Users\O'Brien\AppData\Local\Programs\NEXUS", @"C:\Users\O'Brien\AppData\Local\Programs\NEXUS\NEXUS.exe",
+            null, @"C:\Users\O'Brien\AppData\Local\NEXUS\logs", @"C:\Users\O'Brien\AppData\Local\NEXUS\WebView2", 4242);
+
+        Assert.Contains("$waitPid = 4242", script);
+        Assert.Contains("'C:\\Users\\O''Brien\\AppData\\Local\\Programs\\NEXUS'", script);
+        Assert.Contains("/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS /LOG=", script);
+        Assert.Contains("Start-Process -FilePath $setup", script);
+        Assert.Contains("$code -eq 0", script);
+        Assert.Contains("msedgewebview2.exe", script);
+        Assert.Contains("Start-Process -FilePath $exePath", script);
+        Assert.Contains("update.log", script);
+        Assert.DoesNotContain("robocopy", script);
+    }
+
+    [Fact]
+    public void Helper_Script_Portable_Mode_Copies_With_Robocopy_And_Relaunches()
+    {
+        var script = UpdateInstaller.BuildHelperScript(
+            "portable", @"C:\Temp\work", @"C:\Temp\work\update.zip", @"D:\Apps\NEXUS", @"D:\Apps\NEXUS\NEXUS.exe",
+            @"C:\Temp\work\extracted", null, null, 0);
+
+        Assert.Contains("$waitPid = 0", script);
+        Assert.Contains("-le 5", script);
+        Assert.Contains("& robocopy $sourceDir $appDir", script);
+        Assert.Contains("$code -lt 8", script);
+        Assert.Contains("Start-Process -FilePath $exePath", script);
+        Assert.DoesNotContain("/VERYSILENT", script);
+    }
+
+    [Fact]
+    public void Helper_Scripts_Have_Valid_PowerShell_Syntax()
+    {
+        foreach (var mode in new[] { "installer", "portable" })
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "nexus-helper-syntax-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                var script = UpdateInstaller.BuildHelperScript(
+                    mode, dir, Path.Combine(dir, "NEXUS-Setup-1.0.0.exe"), @"C:\Apps\NEXUS",
+                    @"C:\Apps\NEXUS\NEXUS.exe", mode == "portable" ? Path.Combine(dir, "extracted") : null,
+                    @"C:\Users\Test\AppData\Local\NEXUS\logs", @"C:\Users\Test\AppData\Local\NEXUS\WebView2", 1234);
+                var path = Path.Combine(dir, "apply-update.ps1");
+                File.WriteAllText(path, script, new UTF8Encoding(true));
+
+                var ps = "$t=$null;$e=$null;[System.Management.Automation.Language.Parser]::ParseFile('" + path.Replace("'", "''")
+                    + "',[ref]$t,[ref]$e) | Out-Null; if ($e.Count -gt 0) { $e | ForEach-Object { Write-Output $_.Message }; exit 1 } else { exit 0 }";
+                var psi = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -Command \"" + ps + "\"")
+                {
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                using var p = Process.Start(psi)!;
+                var stdout = p.StandardOutput.ReadToEnd();
+                var stderr = p.StandardError.ReadToEnd();
+                Assert.True(p.WaitForExit(15000), "PowerShell parser timed out.");
+                Assert.True(p.ExitCode == 0, $"{mode}: {stdout} {stderr}");
+            }
+            finally
+            {
+                try { Directory.Delete(dir, recursive: true); } catch { }
+            }
+        }
     }
 
     [Fact]

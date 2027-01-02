@@ -2,6 +2,36 @@
 
 Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 
+## [0.9.0] - 2027-01-02
+
+### Fixed
+
+- **Updates now reopen NEXUS by itself.** The update helper waits for NEXUS and its WebView2 processes to close, runs the installer with a log file, retries if needed, and starts NEXUS again when the update is done. The installer also closes a running NEXUS before copying files, so a partial update can no longer leave old interface files behind (the cause of the "previous wallpaper" bug).
+- **Wallpaper selection now always shows the selected image.** The interface cache is disabled at startup so updated screens are loaded fresh, and the theme toggle keeps your full dark theme (preset, colors, pattern, glow, adaptive background) when you switch to light and back.
+- Slow pages can no longer replace the page you clicked last (each view gets a fresh root and stale views are ignored).
+- Clip scan keeps clips from a configured folder that is offline or unreadable, instead of deleting them from the library.
+- The safety backup keeps the newest 5 files instead of growing forever.
+- Importing replays as a new session no longer adds them to the running session; imported sessions are standalone and completed. The import target list shows only Fortnite sessions.
+- Auto Tracking no longer re-checks already imported replays during catch-up scans.
+- GPU VRAM now shows values above 4 GB correctly (read from the Windows registry).
+- The stats trend line uses one metric for the whole line (kills, else damage, else score).
+- Deleting a session removes its matches, tracked matches and session in one database transaction.
+- The default replay archive folder is now inside the NEXUS data folder.
+- Restoring a backup reconfigures Auto Tracking folders immediately.
+- Keyboard: Ctrl+K no longer opens the palette behind a modal or the tour; Escape closes an open dropdown without also closing the modal; Alt+1…9 only works when no modal or tour is open; dialogs trap focus, focus the first field, and return focus when closed; dropdowns support arrow keys, Home, End and Tab.
+- The top bar session button is only rebuilt when its state changes, so it no longer steals keyboard focus every second.
+
+### Improved
+
+- **New tour:** 12 short steps with icons, an accurate step counter, one dim layer, the primary button focused, arrow-key and Tab support, and Skip on restarted tours.
+- Settings now save automatically shortly after a change (and when you leave the page), so edits are no longer lost.
+- Dashboard game tiles open that game's History & stats tab directly. **Scan Clips** without a clips folder opens Settings with a clear message.
+- Command palette: removed the duplicate **Customize Appearance** entry, added **Check for Updates**, and **Rescan Clips** now shows an error if it fails.
+- Update notes show more lines and strip markdown code and link syntax.
+- Deleting sessions, matches and tournaments, exporting CSV, linking clips and opening folders now show an error message if something fails, and buttons are disabled while the action runs.
+- Tournament preset chips also reset **Max elim points**.
+- Matches delete keeps your search and sort.
+
 ## [0.8.0] - 2027-01-02
 
 ### Fixed

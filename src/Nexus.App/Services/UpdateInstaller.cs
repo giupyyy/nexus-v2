@@ -29,14 +29,13 @@ public sealed class UpdateInstallResult
 
 /// <summary>
 /// Downloads a newer NEXUS build, verifies its SHA-256 when GitHub provides one,
-/// makes a database backup, and starts a small helper script that replaces only
-/// the app files after NEXUS quits, then starts NEXUS again. User data in
+/// makes a database backup, and starts a hidden PowerShell helper that waits for
+/// NEXUS to close, replaces the app files, and starts NEXUS again. User data in
 /// %LOCALAPPDATA%\NEXUS (database, settings, backups, replays) is never touched.
 /// </summary>
 public static class UpdateInstaller
 {
     private const string InstalledMarker = "unins000.exe";
-    private const string InstallerArgs = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS";
 
     private static HttpClient? _downloadHttp;
 
@@ -61,7 +60,10 @@ public static class UpdateInstaller
         Action<UpdateProgress>? report = null,
         Func<BackupInfo>? createBackup = null,
         string? appDirectory = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? logDirectory = null,
+        string? webViewDataDirectory = null,
+        int? waitForProcessId = null)
     {
         if (!info.Ok) return Fail(info.Message, info.InstallMode);
         if (!info.HasUpdate) return Fail("NEXUS is already up to date.", info.InstallMode);
@@ -184,30 +186,15 @@ public static class UpdateInstaller
         }
 
         var exePath = Path.Combine(appDir, "NEXUS.exe");
-        var scriptPath = Path.Combine(workDir, "apply-update.cmd");
+        var scriptPath = Path.Combine(workDir, "apply-update.ps1");
+        var currentPid = waitForProcessId ?? Environment.ProcessId;
         try
         {
-            var script = new StringBuilder();
-            script.AppendLine("@echo off");
-            // Give NEXUS time to close and release its files.
-            script.AppendLine("timeout /t 3 /nobreak >nul");
-            if (mode == "installer")
-            {
-                // Make sure the old NEXUS process is gone before the files are replaced.
-                script.AppendLine("taskkill /IM NEXUS.exe /F >nul 2>&1");
-                // Silent per-user setup: updates the same install folder and never removes the data folder.
-                // skipifsilent in the installer means the setup does not start NEXUS itself; the helper does.
-                script.AppendLine($"\"{downloadPath}\" {InstallerArgs}");
-            }
-            else
-            {
-                // Replace app files only. Extra user files in the folder are left alone.
-                script.AppendLine($"robocopy \"{sourceDir}\" \"{appDir}\" /E /R:10 /W:1 /NFL /NDL /NJH /NJS /NP >nul");
-            }
-            // Start the updated NEXUS again. /d waits 1 second in case a file is still being released.
-            script.AppendLine("timeout /t 1 /nobreak >nul");
-            script.AppendLine($"start \"\" \"{exePath}\"");
-            await File.WriteAllTextAsync(scriptPath, script.ToString(), Encoding.ASCII, ct).ConfigureAwait(false);
+            var script = BuildHelperScript(
+                mode, workDir, downloadPath, appDir, exePath, sourceDir,
+                logDirectory, webViewDataDirectory, currentPid);
+            // UTF-8 with BOM: Windows PowerShell 5 reads non-ASCII paths correctly.
+            await File.WriteAllTextAsync(scriptPath, script, new UTF8Encoding(true), ct).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -217,7 +204,8 @@ public static class UpdateInstaller
         report?.Invoke(new UpdateProgress { Phase = "launching", Percent = 100, Message = "NEXUS will restart to finish the update…" });
         try
         {
-            var psi = new ProcessStartInfo("cmd.exe", $"/c \"\"{scriptPath}\"\"")
+            var psi = new ProcessStartInfo("powershell.exe",
+                $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\"")
             {
                 CreateNoWindow = true,
                 UseShellExecute = false,
@@ -238,10 +226,124 @@ public static class UpdateInstaller
             Mode = mode,
             BackupPath = backupPath,
             Message = mode == "installer"
-                ? "NEXUS is installing the update and will restart by itself."
-                : "NEXUS is replacing its app files and will restart by itself."
+                ? "NEXUS is installing the update and will start again by itself."
+                : "NEXUS is replacing its app files and will start again by itself."
         };
     }
+
+    /// <summary>Builds the hidden helper script. Pure string building so it can be tested.</summary>
+    public static string BuildHelperScript(
+        string mode,
+        string workDir,
+        string downloadPath,
+        string appDir,
+        string exePath,
+        string? sourceDir,
+        string? logDirectory,
+        string? webViewDataDirectory,
+        int waitForProcessId)
+    {
+        var logFile = Path.Combine(workDir, "update.log");
+        var appLog = string.IsNullOrWhiteSpace(logDirectory) ? string.Empty : Path.Combine(logDirectory, "update.log");
+        var setupLog = Path.Combine(workDir, "setup.log");
+        var sb = new StringBuilder();
+
+        sb.AppendLine("$ErrorActionPreference = 'SilentlyContinue'");
+        sb.AppendLine($"$logFile = {PsQuote(logFile)}");
+        sb.AppendLine($"$appLog = {PsQuote(appLog)}");
+        sb.AppendLine("function Log([string]$msg) {");
+        sb.AppendLine("  $line = ('[{0}] {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $msg)");
+        sb.AppendLine("  try { Add-Content -LiteralPath $logFile -Value $line -Encoding UTF8 } catch { }");
+        sb.AppendLine("  if ($appLog) { try { Add-Content -LiteralPath $appLog -Value $line -Encoding UTF8 } catch { } }");
+        sb.AppendLine("}");
+        sb.AppendLine("try { if (Test-Path -LiteralPath $logFile) { Remove-Item -LiteralPath $logFile -Force } } catch { }");
+        sb.AppendLine("Log 'Update helper started.'");
+        sb.AppendLine($"$appDir = {PsQuote(appDir)}");
+        sb.AppendLine($"$exePath = {PsQuote(exePath)}");
+        sb.AppendLine($"$waitPid = {Math.Max(0, waitForProcessId)}");
+        sb.AppendLine($"$webViewDir = {PsQuote(webViewDataDirectory ?? string.Empty)}");
+        sb.AppendLine();
+        sb.AppendLine("# 1. Let the running NEXUS close by itself (it quits right after starting this helper).");
+        sb.AppendLine("if ($waitPid -gt 0) {");
+        sb.AppendLine("  $deadline = (Get-Date).AddSeconds(12)");
+        sb.AppendLine("  while ((Get-Process -Id $waitPid -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 200 }");
+        sb.AppendLine("}");
+        sb.AppendLine();
+        sb.AppendLine("# 2. Stop any NEXUS process that runs from this app folder.");
+        sb.AppendLine("for ($i = 0; $i -lt 20; $i++) {");
+        sb.AppendLine("  $procs = @(Get-Process -Name 'NEXUS' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exePath })");
+        sb.AppendLine("  if ($procs.Count -eq 0) { break }");
+        sb.AppendLine("  foreach ($p in $procs) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }");
+        sb.AppendLine("  Start-Sleep -Milliseconds 250");
+        sb.AppendLine("}");
+        sb.AppendLine();
+        sb.AppendLine("# 3. Wait for NEXUS WebView2 processes to exit, so interface files unlock before the copy.");
+        sb.AppendLine("if ($webViewDir) {");
+        sb.AppendLine("  $deadline = (Get-Date).AddSeconds(12)");
+        sb.AppendLine("  $wv = @()");
+        sb.AppendLine("  do {");
+        sb.AppendLine("    $wv = @(Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and ($_.CommandLine -like \"*$webViewDir*\" -or $_.CommandLine -like '*--webview-exe-name=NEXUS.exe*') })");
+        sb.AppendLine("    if ($wv.Count -eq 0) { break }");
+        sb.AppendLine("    Start-Sleep -Milliseconds 300");
+        sb.AppendLine("  } while ((Get-Date) -lt $deadline)");
+        sb.AppendLine("  foreach ($p in $wv) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }");
+        sb.AppendLine("}");
+        sb.AppendLine("Start-Sleep -Milliseconds 1200");
+        sb.AppendLine("Log 'Old processes closed.'");
+        sb.AppendLine();
+
+        if (mode == "installer")
+        {
+            sb.AppendLine($"$setup = {PsQuote(downloadPath)}");
+            sb.AppendLine($"$setupLog = {PsQuote(setupLog)}");
+            sb.AppendLine("$setupArgs = \"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS /LOG=`\"$setupLog`\"\"");
+            sb.AppendLine("for ($attempt = 1; $attempt -le 2; $attempt++) {");
+            sb.AppendLine("  Log \"Starting installer (attempt $attempt).\"");
+            sb.AppendLine("  $p = Start-Process -FilePath $setup -ArgumentList $setupArgs -PassThru -Wait");
+            sb.AppendLine("  $code = if ($p) { $p.ExitCode } else { -1 }");
+            sb.AppendLine("  Log \"Installer exit code: $code\"");
+            sb.AppendLine("  if ($code -eq 0) { break }");
+            sb.AppendLine("  Start-Sleep -Seconds 2");
+            sb.AppendLine("}");
+        }
+        else
+        {
+            sb.AppendLine($"$sourceDir = {PsQuote(sourceDir ?? string.Empty)}");
+            sb.AppendLine("for ($attempt = 1; $attempt -le 5; $attempt++) {");
+            sb.AppendLine("  Log \"Copying app files (attempt $attempt).\"");
+            sb.AppendLine("  & robocopy $sourceDir $appDir /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null");
+            sb.AppendLine("  $code = $LASTEXITCODE");
+            sb.AppendLine("  Log \"robocopy exit code: $code\"");
+            sb.AppendLine("  if ($code -lt 8) { break }");
+            sb.AppendLine("  Start-Sleep -Seconds 2");
+            sb.AppendLine("}");
+        }
+
+        sb.AppendLine();
+        sb.AppendLine("# Always start NEXUS again when the update finishes (even when a step failed), unless setup already did.");
+        sb.AppendLine("Start-Sleep -Milliseconds 1500");
+        sb.AppendLine("$running = @(Get-Process -Name 'NEXUS' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exePath })");
+        sb.AppendLine("if ($running.Count -gt 0) {");
+        sb.AppendLine("  Log 'NEXUS is already running after the update.'");
+        sb.AppendLine("} elseif (Test-Path -LiteralPath $exePath) {");
+        sb.AppendLine("  for ($attempt = 1; $attempt -le 3; $attempt++) {");
+        sb.AppendLine("    try {");
+        sb.AppendLine("      $started = Start-Process -FilePath $exePath -WorkingDirectory $appDir -PassThru");
+        sb.AppendLine("      Log (\"Started NEXUS (PID \" + $started.Id + \").\")");
+        sb.AppendLine("      break");
+        sb.AppendLine("    } catch {");
+        sb.AppendLine("      Log (\"Could not start NEXUS (attempt $attempt): \" + $_.Exception.Message)");
+        sb.AppendLine("      Start-Sleep -Seconds 2");
+        sb.AppendLine("    }");
+        sb.AppendLine("  }");
+        sb.AppendLine("} else {");
+        sb.AppendLine("  Log 'NEXUS.exe was not found after the update.'");
+        sb.AppendLine("}");
+        sb.AppendLine("Log 'Update helper finished.'");
+        return sb.ToString();
+    }
+
+    private static string PsQuote(string value) => "'" + (value ?? string.Empty).Replace("'", "''") + "'";
 
     private static UpdateInstallResult Fail(string message, string mode) =>
         new() { Ok = false, Started = false, Mode = mode, Message = message };

@@ -23,11 +23,13 @@ public sealed class ClipLibraryService
 
     public List<ClipRecord> ScanAndRefresh()
     {
-        var folders = _settings.Current.ClipFolders
-            .Where(f => !string.IsNullOrWhiteSpace(f) && Directory.Exists(f))
+        var configuredRoots = _settings.Current.ClipFolders
+            .Where(f => !string.IsNullOrWhiteSpace(f))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
-
+        var folders = configuredRoots.Where(Directory.Exists).ToList();
+        var configuredSet = new HashSet<string>(configuredRoots, StringComparer.OrdinalIgnoreCase);
+        var scannedRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var existingPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var root in folders)
@@ -46,6 +48,7 @@ public sealed class ClipLibraryService
                 files = Directory.EnumerateFiles(root, "*.*", enumOptions)
                     .Where(p => SupportedExtensions.Contains(Path.GetExtension(p)))
                     .ToList();
+                scannedRoots.Add(root);
             }
             catch
             {
@@ -85,7 +88,7 @@ public sealed class ClipLibraryService
             }
         }
 
-        _db.RemoveMissingClips(existingPaths);
+        _db.RemoveMissingClips(configuredSet, scannedRoots, existingPaths);
         return GetAllWithSuggestions();
     }
 

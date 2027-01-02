@@ -4,7 +4,7 @@
 ; User data in %LOCALAPPDATA%\NEXUS is never removed by the uninstaller.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.8.0"
+  #define MyAppVersion "0.9.0"
 #endif
 
 #define MyAppName "NEXUS"
@@ -35,6 +35,7 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+AppMutex=NEXUS.SingleInstance
 CloseApplications=yes
 RestartApplications=no
 VersionInfoProductName={#MyAppName}
@@ -49,6 +50,7 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 
 [Files]
 Source: "..\publish\NEXUS\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "close-nexus.ps1"; Flags: dontcopy
 
 [Icons]
 Name: "{group}\NEXUS"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: startmenu
@@ -56,4 +58,27 @@ Name: "{group}\Uninstall NEXUS"; Filename: "{uninstallexe}"; Tasks: startmenu
 Name: "{autodesktop}\NEXUS"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "Launch NEXUS"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "Launch NEXUS"; Flags: nowait
+
+[Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+  HelperPath: String;
+begin
+  Result := '';
+  NeedsRestart := False;
+  try
+    ExtractTemporaryFile('close-nexus.ps1');
+    HelperPath := ExpandConstant('{tmp}\close-nexus.ps1');
+    Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + HelperPath + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  except
+  end;
+  Sleep(600);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'NEXUS');
+end;

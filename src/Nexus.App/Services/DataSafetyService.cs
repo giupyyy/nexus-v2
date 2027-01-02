@@ -179,8 +179,25 @@ public sealed class DataSafetyService
             while (File.Exists(path))
                 path = Path.Combine(_backupDir, $"nexus-{safePrefix}-{stamp}-{n++}.db");
             _db.BackupDatabase(path);
+            if (safePrefix == "safety") PruneBackups("nexus-safety-*.db", 5);
             return DescribeFile(path);
         }
+    }
+
+    private void PruneBackups(string pattern, int keep)
+    {
+        try
+        {
+            var files = Directory.GetFiles(_backupDir, pattern)
+                .OrderByDescending(File.GetLastWriteTimeUtc)
+                .ThenByDescending(f => Path.GetFileName(f), StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            foreach (var old in files.Skip(keep))
+            {
+                try { File.Delete(old); } catch { }
+            }
+        }
+        catch { }
     }
 
     public List<BackupInfo> ListBackups()
