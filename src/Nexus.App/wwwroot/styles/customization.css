@@ -767,4 +767,9 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .career-ach-bar > span { display: block; height: 100%; border-radius: 999px; background: color-mix(in srgb, var(--accent) 62%, var(--text-muted)); }
 .career-ach-check { color: var(--accent); flex: 0 0 auto; display: flex; margin-top: 2px; }
 .dash-fav-star { display: inline-flex; vertical-align: -2px; color: var(--accent-volt, var(--accent)); fill: currentColor; }
+.dash-fav-btn { display: inline-flex; align-items: center; vertical-align: -2px; padding: 2px; border: 0; border-radius: 5px; background: transparent; color: var(--text-muted); opacity: 0.55; cursor: pointer; transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease; }
+.dash-fav-btn:hover { opacity: 1; color: var(--text-primary); background: var(--bg-surface-2); }
+.dash-fav-btn.is-fav { opacity: 1; color: var(--accent-volt, var(--accent)); }
+.dash-fav-btn.is-fav svg { fill: currentColor; }
+.dash-fav-btn:disabled { cursor: default; opacity: 0.4; }
 

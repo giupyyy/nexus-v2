@@ -161,7 +161,7 @@ public sealed class NexusBridge : IDisposable
                 "tracking:stats" => _tracking.GetStats(GetStringOrNull(p, "game")),
                 "tracking:updateMatch" => UpdateTrackedMatch(p),
                 "tracking:deleteMatch" => DeleteTrackedMatch(GetString(p, "id")),
-                "tracking:exportCsv" => ExportTrackedCsv(),
+                "tracking:exportCsv" => ExportTrackedCsv(p),
                 "tracking:cfg" => TrackingCfgAction(p),
                 "stats:career" => _career.GetCareer(),
                 // Window chrome
@@ -192,6 +192,7 @@ public sealed class NexusBridge : IDisposable
                 "sessions:start" => StartSession(p),
                 "sessions:stop" => StopSession(),
                 "sessions:update" => UpdateSession(p),
+                "sessions:organizeArchive" => OrganizeSessionArchive(),
                 "sessions:delete" => DeleteSession(GetString(p, "id")),
                 "sessions:scanCandidates" => _watcher.ScanExistingReplays(GetInt(p, "limit") ?? 60),
                 "sessions:importReplays" => ImportReplays(p),
@@ -200,7 +201,7 @@ public sealed class NexusBridge : IDisposable
                 "matches:list" => GetMatches(GetStringOrNull(p, "sessionId"), GetStringOrNull(p, "tournamentId")),
                 "matches:update" => UpdateMatch(p),
                 "matches:delete" => DeleteMatch(GetString(p, "id")),
-                "matches:exportCsv" => ExportMatchesCsv(),
+                "matches:exportCsv" => ExportMatchesCsv(p),
 
                 // Tournaments
                 "tournaments:list" => _tournaments.GetAllWithStats(),
@@ -617,8 +618,10 @@ public sealed class NexusBridge : IDisposable
         return _tracking.Store.GetTrackedMatchById(id);
     }
 
-    private object ExportTrackedCsv()
+    private object ExportTrackedCsv(JsonObject? p = null)
     {
+        var explicitPath = GetStringOrNull(p, "path");
+        if (!string.IsNullOrWhiteSpace(explicitPath)) return WriteTrackedCsv(explicitPath);
         return InvokeUi(() =>
         {
             var sfd = new SaveFileDialog
@@ -628,34 +631,38 @@ public sealed class NexusBridge : IDisposable
                 FileName = $"NEXUS-tracked-matches-{DateTime.Now:yyyy-MM-dd}.csv"
             };
             if (sfd.ShowDialog(_window) != true) return (object)new { ok = false, cancelled = true };
-
-            var tracked = _tracking.Store.GetTrackedMatches(null, 5000);
-            var sessionNames = _db.GetSessions().ToDictionary(s => s.Id, s => s.Name, StringComparer.OrdinalIgnoreCase);
-            var sb = new StringBuilder();
-            sb.AppendLine("DateUTC,Game,Session,Mode,Map,Agent,Result,Kills,Deaths,Assists,KD,Damage,Placement,Score,DurationSec,Favorite,Notes");
-            foreach (var m in tracked)
-            {
-                string kd = m.Kills.HasValue && m.Deaths.HasValue
-                    ? (m.Deaths.Value == 0
-                        ? m.Kills.Value.ToString("0.##", CultureInfo.InvariantCulture)
-                        : (m.Kills.Value / (double)m.Deaths.Value).ToString("0.00", CultureInfo.InvariantCulture))
-                    : string.Empty;
-                string result = m.Win == true ? "Win" : m.Win == false ? "Loss" : m.Placement.HasValue ? "#" + m.Placement.Value.ToString(CultureInfo.InvariantCulture) : string.Empty;
-                string session = m.SessionId != null && sessionNames.TryGetValue(m.SessionId, out var sn) ? sn : string.Empty;
-                sb.AppendLine(string.Join(",",
-                    Csv(m.StartedAtUtc), Csv(m.Game), Csv(session), Csv(m.Mode), Csv(m.Map), Csv(m.Agent), Csv(result),
-                    m.Kills?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
-                    m.Deaths?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
-                    m.Assists?.ToString(CultureInfo.InvariantCulture) ?? string.Empty, kd,
-                    m.Damage?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
-                    m.Placement?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
-                    m.Score?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
-                    m.DurationSeconds?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
-                    m.IsFavorite ? "Yes" : "No", Csv(m.Notes)));
-            }
-            File.WriteAllText(sfd.FileName, sb.ToString(), Encoding.UTF8);
-            return new { ok = true, path = sfd.FileName, count = tracked.Count };
+            return WriteTrackedCsv(sfd.FileName);
         });
+    }
+
+    private object WriteTrackedCsv(string filePath)
+    {
+        var tracked = _tracking.Store.GetTrackedMatches(null, 5000);
+        var sessionNames = _db.GetSessions().ToDictionary(s => s.Id, s => s.Name, StringComparer.OrdinalIgnoreCase);
+        var sb = new StringBuilder();
+        sb.AppendLine("DateUTC,Game,Session,Mode,Map,Agent,Result,Kills,Deaths,Assists,KD,Damage,Placement,Score,DurationSec,Favorite,Notes");
+        foreach (var m in tracked)
+        {
+            string kd = m.Kills.HasValue && m.Deaths.HasValue
+                ? (m.Deaths.Value == 0
+                    ? m.Kills.Value.ToString("0.##", CultureInfo.InvariantCulture)
+                    : (m.Kills.Value / (double)m.Deaths.Value).ToString("0.00", CultureInfo.InvariantCulture))
+                : string.Empty;
+            string result = m.Win == true ? "Win" : m.Win == false ? "Loss" : m.Placement.HasValue ? "#" + m.Placement.Value.ToString(CultureInfo.InvariantCulture) : string.Empty;
+            string session = m.SessionId != null && sessionNames.TryGetValue(m.SessionId, out var sn) ? sn : string.Empty;
+            sb.AppendLine(string.Join(",",
+                Csv(m.StartedAtUtc), Csv(m.Game), Csv(session), Csv(m.Mode), Csv(m.Map), Csv(m.Agent), Csv(result),
+                m.Kills?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+                m.Deaths?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+                m.Assists?.ToString(CultureInfo.InvariantCulture) ?? string.Empty, kd,
+                m.Damage?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+                m.Placement?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+                m.Score?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+                m.DurationSeconds?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+                m.IsFavorite ? "Yes" : "No", Csv(m.Notes)));
+        }
+        File.WriteAllText(filePath, sb.ToString(), Encoding.UTF8);
+        return new { ok = true, path = filePath, count = tracked.Count };
     }
 
     private object DeleteTrackedMatch(string id)
@@ -1091,6 +1098,13 @@ public sealed class NexusBridge : IDisposable
         return new { ok = true, undoId };
     }
 
+    private object OrganizeSessionArchive()
+    {
+        var result = _watcher.ReorganizeAllSessionArchives();
+        _tracking.RefreshOverview();
+        return new { ok = true, sessions = result.Sessions, files = result.Files };
+    }
+
     private object ImportReplays(JsonObject? p)
     {
         var paths = new List<string>();
@@ -1155,8 +1169,10 @@ public sealed class NexusBridge : IDisposable
         return new { ok = true, undoId };
     }
 
-    private object ExportMatchesCsv()
+    private object ExportMatchesCsv(JsonObject? p = null)
     {
+        var explicitPath = GetStringOrNull(p, "path");
+        if (!string.IsNullOrWhiteSpace(explicitPath)) return WriteMatchesCsv(explicitPath);
         return InvokeUi(() =>
         {
             var sfd = new SaveFileDialog
@@ -1166,22 +1182,26 @@ public sealed class NexusBridge : IDisposable
                 FileName = $"NEXUS-matches-{DateTime.Now:yyyy-MM-dd}.csv"
             };
             if (sfd.ShowDialog(_window) != true) return (object)new { ok = false, cancelled = true };
-
-            var matches = GetMatches(null, null);
-            var sb = new StringBuilder();
-            sb.AppendLine("Label,Session,Tournament,RecordedAtUTC,Mode,Placement,Eliminations,Deaths,Assists,DamageDealt,DamageTaken,DurationSec,Points,DropSpot,Tags,Notes,OriginalFile");
-            foreach (var m in matches)
-            {
-                sb.AppendLine(string.Join(",",
-                    Csv(m.Label), Csv(m.SessionName), Csv(m.TournamentName), Csv(m.RecordedAtUtc),
-                    Csv(m.Mode), m.Placement?.ToString() ?? "", m.Eliminations?.ToString() ?? "",
-                    m.Deaths?.ToString() ?? "", m.Assists?.ToString() ?? "", m.DamageDealt?.ToString() ?? "", m.DamageTaken?.ToString() ?? "",
-                    m.DurationSeconds?.ToString() ?? "", m.ComputedPoints.ToString("0.##"),
-                    Csv(m.DropSpot), Csv(m.Tags), Csv(m.Notes), Csv(m.OriginalFileName)));
-            }
-            File.WriteAllText(sfd.FileName, sb.ToString(), Encoding.UTF8);
-            return new { ok = true, path = sfd.FileName, count = matches.Count };
+            return WriteMatchesCsv(sfd.FileName);
         });
+    }
+
+    private object WriteMatchesCsv(string filePath)
+    {
+        var matches = GetMatches(null, null);
+        var sb = new StringBuilder();
+        sb.AppendLine("Label,Session,Tournament,RecordedAtUTC,Mode,Placement,Eliminations,Deaths,Assists,DamageDealt,DamageTaken,DurationSec,Points,DropSpot,Tags,Notes,OriginalFile");
+        foreach (var m in matches)
+        {
+            sb.AppendLine(string.Join(",",
+                Csv(m.Label), Csv(m.SessionName), Csv(m.TournamentName), Csv(m.RecordedAtUtc),
+                Csv(m.Mode), m.Placement?.ToString() ?? "", m.Eliminations?.ToString() ?? "",
+                m.Deaths?.ToString() ?? "", m.Assists?.ToString() ?? "", m.DamageDealt?.ToString() ?? "", m.DamageTaken?.ToString() ?? "",
+                m.DurationSeconds?.ToString() ?? "", m.ComputedPoints.ToString("0.##"),
+                Csv(m.DropSpot), Csv(m.Tags), Csv(m.Notes), Csv(m.OriginalFileName)));
+        }
+        File.WriteAllText(filePath, sb.ToString(), Encoding.UTF8);
+        return new { ok = true, path = filePath, count = matches.Count };
     }
 
     private TournamentRecord SaveTournament(JsonObject? p)

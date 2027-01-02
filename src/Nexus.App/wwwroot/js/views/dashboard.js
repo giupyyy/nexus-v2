@@ -395,7 +395,7 @@ export async function renderDashboard(root, ctx) {
                     return `
                       <tr>
                         <td><span class="tracker-game-tag">${esc(meta.short)}</span> <span style="font-weight:600">${esc(meta.name)}</span></td>
-                        <td style="color:var(--text-secondary)">${esc(detailOf(m))}${m.isFavorite ? ` <span class="dash-fav-star" title="Favorite">${icon('star', 11)}</span>` : ''}</td>
+                        <td style="color:var(--text-secondary)">${esc(detailOf(m))} <button class="dash-fav-btn ${m.isFavorite ? 'is-fav' : ''}" type="button" data-dash-fav="${esc(m.id)}" data-fav-next="${m.isFavorite ? '0' : '1'}" title="${m.isFavorite ? 'Remove from favorites' : 'Add to favorites'}" aria-label="${m.isFavorite ? 'Remove from favorites' : 'Add to favorites'}">${icon('star', 11)}</button></td>
                         <td class="${tone === 'win' ? 'tr-result win' : tone === 'loss' ? 'tr-result loss' : ''}">${esc(resultOf(m))}</td>
                         <td class="mono">${esc(nOrNa(m.kills))} / ${esc(nOrNa(m.deaths))} / ${esc(nOrNa(m.assists))}</td>
                         <td class="mono">${kd === null ? 'N/A' : kd.toFixed(2)}</td>
@@ -687,6 +687,20 @@ export async function renderDashboard(root, ctx) {
   root.querySelector('#dash-view-sessions')?.addEventListener('click', () => ctx.navigate('sessions'));
   root.querySelector('#dash-sessions-link')?.addEventListener('click', () => ctx.navigate('sessions'));
   root.querySelector('#dash-all-matches')?.addEventListener('click', () => ctx.navigate('tracker', { pane: 'stats' }));
+  root.querySelectorAll('[data-dash-fav]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (btn.disabled) return;
+      btn.disabled = true;
+      try {
+        await invoke('tracking:updateMatch', { id: btn.dataset.dashFav, isFavorite: btn.dataset.favNext === '1' });
+        ctx.navigate('dashboard');
+      } catch (err) {
+        toast(err.message || 'Could not update the favorite.', 'error');
+        btn.disabled = false;
+      }
+    });
+  });
   root.querySelector('#dash-all-clips')?.addEventListener('click', () => ctx.navigate('clips'));
   root.querySelector('#dash-all-tournaments')?.addEventListener('click', () => ctx.navigate('tournaments'));
   root.querySelector('#dash-create-tourney')?.addEventListener('click', () => ctx.navigate('tournaments', { openNew: true }));

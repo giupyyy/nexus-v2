@@ -26,7 +26,7 @@ const STEPS = [
     target: '.nav-item[data-nav="sessions"]',
     icon: 'sessions',
     title: 'Sessions',
-    text: 'Each session stores your replays as read-only copies (Game 1, Game 2…). Open a session to share it as a PNG, import existing replays, or edit match stats.'
+    text: 'Each session stores your replays as read-only copies named after the session (Game 01, Game 02…). Open a session to share it as a PNG, import existing replays, edit match stats, or organize old replay file names.'
   },
   {
     target: '.nav-item[data-nav="compare"]',

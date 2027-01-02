@@ -84,6 +84,7 @@ export async function renderSessions(root, ctx, options = {}) {
             ${watcher.lastError ? `<div style="font-size:12px;color:var(--warn)">${esc(watcher.lastError)}</div>` : ''}
           </div>
           <div class="row-wrap">
+            <button class="btn" id="ses-organize-btn" type="button" title="Rename archived replay files and folders to match their session names">${icon('folder', 15)}<span>Organize Files</span></button>
             <button class="btn" id="ses-import-btn" type="button">${icon('download', 15)}<span>Scan &amp; Import Replays</span></button>
             ${active
               ? `<button class="btn btn-danger" id="ses-stop-btn" type="button">${icon('stop', 15)}<span>Stop Session</span></button>`
@@ -294,6 +295,24 @@ export async function renderSessions(root, ctx, options = {}) {
   });
   root.querySelector('#ses-import-btn')?.addEventListener('click', openImport);
   root.querySelector('#ses-empty-import')?.addEventListener('click', openImport);
+  root.querySelector('#ses-organize-btn')?.addEventListener('click', async () => {
+    const btn = root.querySelector('#ses-organize-btn');
+    if (!btn || btn.disabled) return;
+    btn.disabled = true;
+    try {
+      const res = await invoke('sessions:organizeArchive');
+      const files = Number(res?.files) || 0;
+      const touched = Number(res?.sessions) || 0;
+      if (files > 0) toast(`Renamed ${files} replay file${files === 1 ? '' : 's'} to match session names${touched > 1 ? ` across ${touched} sessions` : ''}.`, 'ok');
+      else if (touched > 0) toast(`Archive folders organized for ${touched} session${touched === 1 ? '' : 's'}.`, 'ok');
+      else toast('Archive folders and replay files already match their sessions.', 'ok');
+      await ctx.refreshShellStatus();
+      ctx.navigate('sessions', { selectedId: selectedId || undefined });
+    } catch (err) {
+      toast(err.message || 'Could not organize the archive files.', 'error');
+      btn.disabled = false;
+    }
+  });
 
   root.querySelectorAll('.ses-pick').forEach((btn) => {
     btn.addEventListener('click', () => ctx.navigate('sessions', { selectedId: btn.dataset.id }));
@@ -450,7 +469,7 @@ async function openImportReplaysModal(sessions, defaultSessionId, onDone) {
     bodyHtml: `
       <div class="notice-bar">
         ${icon('shield', 16)}
-        <span>Originals stay completely untouched in your replay folder. Selected .replay files are copied into the session as <strong>Game 1, Game 2, …</strong></span>
+        <span>Originals stay completely untouched in your replay folder. Selected .replay files are copied read-only into the session folder. Finished sessions name their replay files after the session as <strong>Game 01, Game 02, …</strong></span>
       </div>
       <div class="field">
         <label class="field-label" for="imp-session">Target Session (optional)</label>

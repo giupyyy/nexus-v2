@@ -2,7 +2,7 @@
 // It runs with a temporary data folder (NEXUS_DATA_DIR), so real user data is never touched.
 // Usage: bun scripts/ui-smoke.mjs [path-to-NEXUS.exe]
 import { Database } from 'bun:sqlite';
-import { mkdtempSync, rmSync, existsSync, copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, copyFileSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -723,6 +723,42 @@ async function main() {
   })()`);
   check('Career API has no weekly goals', careerApi.goalsFields.length === 0 && careerApi.goalsRoute === 'rejected', JSON.stringify(careerApi));
 
+  // 6c-2. CSV export writes real files for tracked matches and the archived match table.
+  const trackedCsvPath = join(dataDir, 'smoke-tracked.csv');
+  const matchesCsvPath = join(dataDir, 'smoke-matches.csv');
+  const trackedCsvRes = await evaluate(`window.__nexusInvoke('tracking:exportCsv', { path: ${JSON.stringify(trackedCsvPath)} })`);
+  const trackedCsvLines = readFileSync(trackedCsvPath, 'utf8').trim().split(/\r?\n/);
+  const matchesCsvRes = await evaluate(`window.__nexusInvoke('matches:exportCsv', { path: ${JSON.stringify(matchesCsvPath)} })`);
+  const matchesCsvLines = readFileSync(matchesCsvPath, 'utf8').trim().split(/\r?\n/);
+  check('Tracked and archived CSV exports write headers, rows and favorite flags',
+    trackedCsvRes.ok && trackedCsvRes.count >= 6 && /^DateUTC,Game,Session/.test(trackedCsvLines[0]) && trackedCsvLines.length === trackedCsvRes.count + 1 &&
+    trackedCsvLines.some(l => /,Yes,/.test(l)) && trackedCsvLines.some(l => /Ascent/.test(l)) && trackedCsvLines.some(l => /ranked session/.test(l)) &&
+    matchesCsvRes.ok && matchesCsvRes.count >= 2 && /^Label,Session,Tournament/.test(matchesCsvLines[0]) && matchesCsvLines.length === matchesCsvRes.count + 1 && matchesCsvLines.some(l => /replay\.replay/.test(l)),
+    JSON.stringify({ tracked: { res: trackedCsvRes, lines: trackedCsvLines.length }, matches: { res: matchesCsvRes, lines: matchesCsvLines.length } }));
+
+  // 6c-3. Dashboard Recent Matches star toggles a favorite without marking the match corrected.
+  const favRowBefore = await evaluate(`(() => { const b = [...document.querySelectorAll('[data-dash-fav]')].find(x => !x.classList.contains('is-fav')); return b ? { id: b.dataset.dashFav, next: b.dataset.favNext } : null; })()`);
+  const favRowDbBefore = (() => {
+    try { const d = new Database(join(dataDir, 'nexus.db'), { readonly: true }); const r = d.query('SELECT is_favorite, corrected FROM tracked_matches WHERE id = ?').get(favRowBefore?.id || ''); d.close(); return r || {}; } catch { return {}; }
+  })();
+  if (favRowBefore) {
+    await evaluate(`document.querySelector('[data-dash-fav="${favRowBefore.id}"]')?.click()`);
+    await waitFor(`document.querySelector('[data-dash-fav="${favRowBefore.id}"]')?.classList.contains('is-fav')`, 5000);
+  }
+  const favRowDbOn = (() => {
+    try { const d = new Database(join(dataDir, 'nexus.db'), { readonly: true }); const r = d.query('SELECT is_favorite, corrected FROM tracked_matches WHERE id = ?').get(favRowBefore?.id || ''); d.close(); return r || {}; } catch { return {}; }
+  })();
+  if (favRowBefore) {
+    await evaluate(`document.querySelector('[data-dash-fav="${favRowBefore.id}"]')?.click()`);
+    await waitFor(`!document.querySelector('[data-dash-fav="${favRowBefore.id}"]')?.classList.contains('is-fav')`, 5000);
+  }
+  const favRowDbOff = (() => {
+    try { const d = new Database(join(dataDir, 'nexus.db'), { readonly: true }); const r = d.query('SELECT is_favorite, corrected FROM tracked_matches WHERE id = ?').get(favRowBefore?.id || ''); d.close(); return r || {}; } catch { return {}; }
+  })();
+  check('Dashboard Recent Matches star toggles favorite without marking the match corrected',
+    !!favRowBefore && favRowDbBefore.is_favorite === 0 && favRowDbBefore.corrected === 0 && favRowDbOn.is_favorite === 1 && favRowDbOn.corrected === 0 && favRowDbOff.is_favorite === 0 && favRowDbOff.corrected === 0,
+    JSON.stringify({ favRowBefore, favRowDbBefore, favRowDbOn, favRowDbOff }));
+
   // 6d. Clips page is always available and free of Rewind branding.
   await nav('clips');
   await sleep(500);
@@ -1230,6 +1266,81 @@ async function main() {
   check('Renaming a session renames its archive folder and replay files',
     beforeRenameUi && editSessionHint && renameSynced && archiveRenameUi.detail && archiveRenameUi.file && archiveRenameUi.toast && archiveRenameDb.name === 'Smoke Archive Renamed' && archiveRenameDb.folderRenamed && archiveRenameDb.expected && archiveRenameDb.exists && !archiveRenameDb.oldExists,
     JSON.stringify({ beforeRenameUi, editSessionHint, renameSynced, archiveRenameUi, archiveRenameDb }));
+
+  // 14e-2. Organize Files renames old archived replays and folders for finished sessions.
+  const duoOldDir = join(dataDir, 'Replays', 'General', '2026-12-29_19-00-00_Old Duo Archive');
+  mkdirSync(duoOldDir, { recursive: true });
+  const duoOldFile = join(duoOldDir, 'Game 01 - duo.replay');
+  writeFileSync(duoOldFile, 'duo-replay');
+  {
+    const odb = new Database(join(dataDir, 'nexus.db'));
+    odb.exec('PRAGMA busy_timeout = 4000;');
+    odb.prepare("UPDATE sessions SET archive_path = ? WHERE id = 'smoke-sess-fn2'").run(duoOldDir);
+    odb.prepare("UPDATE matches SET archived_file_path = ? WHERE id = 'smoke-arch-fn-2'").run(duoOldFile);
+    odb.close();
+  }
+  const organizeBtnExists = await evaluate(`!!document.getElementById('ses-organize-btn')`);
+  await click('#ses-organize-btn');
+  await waitFor(`[...document.querySelectorAll('.toast.ok')].some(t => /Renamed .*replay file/i.test(t.textContent || ''))`, 6000);
+  await sleep(900);
+  const organizeUi = await evaluate(`({ toast: [...document.querySelectorAll('.toast.ok')].some(t => /Renamed .*replay file/i.test(t.textContent || '')), detail: (document.getElementById('view-root')?.innerText || '').length > 50 })`);
+  const organizeDb = (() => {
+    const d = new Database(join(dataDir, 'nexus.db'), { readonly: true });
+    const s = d.query("SELECT name, archive_path FROM sessions WHERE id = 'smoke-sess-fn2'").get();
+    const m = d.query("SELECT archived_file_path FROM matches WHERE id = 'smoke-arch-fn-2'").get();
+    d.close();
+    const expected = s ? join(s.archive_path, `${s.name} - Game 01.replay`) : '';
+    return {
+      folder: s?.archive_path || '', path: m?.archived_file_path || '', expectedOk: (m?.archived_file_path || '') === expected,
+      exists: !!m && existsSync(m.archived_file_path), oldExists: existsSync(duoOldFile),
+      movedToGame: (s?.archive_path || '').includes(join('Replays', 'Fortnite')),
+      folderNamed: (s?.archive_path || '').endsWith('2026-12-29_19-00-00_' + (s?.name || ''))
+    };
+  })();
+  check('Organize Files renames old archived replays and folders to match their session',
+    organizeBtnExists && organizeUi.toast && organizeUi.detail && organizeDb.expectedOk && organizeDb.exists && !organizeDb.oldExists && organizeDb.movedToGame && organizeDb.folderNamed,
+    JSON.stringify({ organizeBtnExists, organizeUi, organizeDb }));
+
+  // 14e-3. Scan and import a replay file read-only into a new imported session.
+  const importDir = join(dataDir, 'SmokeReplays');
+  mkdirSync(importDir, { recursive: true });
+  const importSource = join(importDir, 'smoke-import.replay');
+  writeFileSync(importSource, Buffer.alloc(80, 9));
+  await evaluate(`(async () => { const inv = window.__nexusInvoke; const cfg = await inv('settings:get'); await inv('settings:save', { ...cfg.settings, replaySourceFolder: ${JSON.stringify(importDir)} }); return true; })()`);
+  await click('#ses-import-btn');
+  await waitFor(`!!document.getElementById('imp-submit')`, 6000);
+  const importModal = await evaluate(`({ copy: /name their replay files after the session/i.test(document.getElementById('modal-container')?.innerText || ''), available: document.querySelectorAll('.imp-cb:not(:disabled)').length })`);
+  const importTargetNew = await evaluate(`(() => { const sel = document.getElementById('imp-session'); sel.value = ''; sel.dispatchEvent(new Event('change', { bubbles: true })); return sel.value === ''; })()`);
+  await evaluate(`document.getElementById('imp-select-new')?.click()`);
+  await sleep(150);
+  const importSelected = await evaluate(`document.querySelectorAll('.imp-cb:checked').length`);
+  await click('#imp-submit');
+  await waitFor(`[...document.querySelectorAll('.toast.ok')].some(t => /Copied 1 replay/i.test(t.textContent || ''))`, 6000);
+  await sleep(500);
+  const importToast = await evaluate(`[...document.querySelectorAll('.toast.ok')].some(t => /Copied 1 replay/i.test(t.textContent || ''))`);
+  let importCheck = null;
+  for (let i = 0; i < 25 && !importCheck; i++) {
+    try {
+      const d = new Database(join(dataDir, 'nexus.db'), { readonly: true });
+      const s = d.query("SELECT id, name, archive_path, source, game FROM sessions WHERE source = 'import' ORDER BY started_at_utc DESC LIMIT 1").get();
+      const m = s ? d.query('SELECT archived_file_path, original_file_path, game_number FROM matches WHERE session_id = ? ORDER BY game_number DESC LIMIT 1').get(s.id) : null;
+      d.close();
+      if (s && m && existsSync(m.archived_file_path)) {
+        const fileName = m.archived_file_path.split(/[\\/]/).pop();
+        importCheck = {
+          id: s.id, name: s.name, source: s.source, folder: s.archive_path, file: m.archived_file_path, fileName,
+          origPath: m.original_file_path, origExists: existsSync(importSource),
+          fileNamedAfterSession: fileName.startsWith("Imported ") && fileName.endsWith(" - Game 01.replay") && !fileName.startsWith("Game 01"),
+          inSessionFolder: m.archived_file_path.startsWith(s.archive_path)
+        };
+      }
+    } catch { }
+    if (!importCheck) await sleep(200);
+  }
+  const importRescan = await evaluate(`(async () => { const list = await window.__nexusInvoke('sessions:scanCandidates', { limit: 10 }); const c = list.find(x => x.fileName === 'smoke-import.replay'); return c ? { found: true, archived: c.alreadyArchived } : { found: false }; })()`);
+  check('Scan & Import copies replays read-only and names them after the imported session',
+    importModal.copy && importModal.available === 1 && importTargetNew && importSelected === 1 && importToast && !!importCheck && importCheck.source === 'import' && /^Imported /.test(importCheck.name) && importCheck.origExists && importCheck.origPath === importSource && importCheck.fileNamedAfterSession && importCheck.inSessionFolder && importRescan.found && importRescan.archived,
+    JSON.stringify({ importModal, importTargetNew, importSelected, importToast, importCheck, importRescan }));
 
   await click('#ses-start-btn');
   await waitFor(`!!document.getElementById('ss-name')`, 4000);

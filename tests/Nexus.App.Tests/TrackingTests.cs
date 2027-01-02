@@ -371,6 +371,82 @@ public class TrackingTests
         }
     }
 
+    [Fact]
+    public void Organize_All_Sessions_Renames_Old_Replay_Files_And_Skips_Active_Session()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "nexus-watcher-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var watcher = (ReplayWatcherService?)null;
+        try
+        {
+            var db = new DatabaseService(dir);
+            var settings = new SettingsService(db);
+            var s = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(settings.Current))!;
+            s.ReplaySourceFolder = "";
+            var root = Path.Combine(dir, "Replays");
+            s.ArchiveFolder = root;
+            settings.Save(s);
+            watcher = new ReplayWatcherService(db, settings, new TournamentService(db));
+            var now = DateTime.UtcNow.ToString("O");
+
+            var oldDir = Path.Combine(root, "General", "2026-12-30_10-00-00_Old Session");
+            Directory.CreateDirectory(oldDir);
+            var oldFile = Path.Combine(oldDir, "Game 01 - old.replay");
+            File.WriteAllBytes(oldFile, new byte[] { 1, 2, 3 });
+            db.InsertSession(new SessionRecord
+            {
+                Id = "s-old", Name = "Old Session Renamed", Mode = "Competitive", StartedAtUtc = now,
+                Status = "completed", ArchivePath = oldDir, Notes = "", Game = "valorant", Source = "manual"
+            });
+            db.InsertMatch(new MatchRecord
+            {
+                Id = "m-old", SessionId = "s-old", GameNumber = 1, Label = "Game 1", OriginalFileName = "old.replay",
+                ArchivedFilePath = oldFile, FileHash = "org-h1", FileSizeBytes = 3, RecordedAtUtc = now, CreatedAtUtc = now
+            });
+
+            var activeDir = Path.Combine(root, "General", "2026-12-30_11-00-00_Active One");
+            Directory.CreateDirectory(activeDir);
+            var activeFile = Path.Combine(activeDir, "Game 01 - active.replay");
+            File.WriteAllBytes(activeFile, new byte[] { 4, 5, 6 });
+            db.InsertSession(new SessionRecord
+            {
+                Id = "s-active", Name = "Active One Renamed", Mode = "Competitive", StartedAtUtc = now,
+                Status = "active", ArchivePath = activeDir, Notes = "", Game = "", Source = "manual"
+            });
+            db.InsertMatch(new MatchRecord
+            {
+                Id = "m-active", SessionId = "s-active", GameNumber = 1, Label = "Game 1", OriginalFileName = "active.replay",
+                ArchivedFilePath = activeFile, FileHash = "org-h2", FileSizeBytes = 3, RecordedAtUtc = now, CreatedAtUtc = now
+            });
+
+            var result = watcher.ReorganizeAllSessionArchives();
+            Assert.Equal(1, result.Sessions);
+            Assert.Equal(1, result.Files);
+
+            var updatedSession = db.GetSessionById("s-old")!;
+            var updatedMatch = db.GetMatchById("m-old")!;
+            Assert.Contains("Valorant", updatedSession.ArchivePath);
+            Assert.EndsWith("_Old Session Renamed", updatedSession.ArchivePath);
+            Assert.Equal(Path.Combine(updatedSession.ArchivePath, "Old Session Renamed - Game 01.replay"), updatedMatch.ArchivedFilePath);
+            Assert.True(File.Exists(updatedMatch.ArchivedFilePath));
+            Assert.False(File.Exists(oldFile));
+
+            // The active session keeps its working names until it ends.
+            Assert.True(File.Exists(activeFile));
+            Assert.Equal(activeDir, db.GetSessionById("s-active")!.ArchivePath);
+            Assert.Equal(activeFile, db.GetMatchById("m-active")!.ArchivedFilePath);
+
+            var again = watcher.ReorganizeAllSessionArchives();
+            Assert.Equal(0, again.Sessions);
+            Assert.Equal(0, again.Files);
+        }
+        finally
+        {
+            try { watcher?.Dispose(); } catch { }
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
     private sealed class TestHost : IDisposable
     {
         private readonly string _dir;

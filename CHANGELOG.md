@@ -2,6 +2,20 @@
 
 Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 
+## [0.13.0] - 2027-01-02
+
+### Added
+
+- **Organize Files button in Sessions.** One click renames archived replay files and folders for every finished session so they match the session name, and moves them under the right game folder. Active sessions are skipped until they end. A message shows how many files were renamed.
+- **Star favorites from the Dashboard.** Recent Matches has a star button on every row. Toggle a favorite without opening History & stats; the match is not marked as corrected.
+
+### Improved
+
+- **Replay import flow checked end to end.** The Scan & Import dialog explains that archived copies are named after their session; importing a replay creates a named copy, leaves the original untouched, and detects duplicates on the next scan.
+- **CSV exports verified.** Tracked match CSV and archived match CSV can write to a chosen path and include the favorite flag, session names and all archive columns.
+- **Updated the SQLite database library** to Microsoft.Data.Sqlite 10.0.16 and removed two redundant package references. This clears the high-severity package warning from earlier builds.
+- Tour copy and tests cover the new Organize Files action and replay naming.
+
 ## [0.12.0] - 2027-01-02
 
 ### Added

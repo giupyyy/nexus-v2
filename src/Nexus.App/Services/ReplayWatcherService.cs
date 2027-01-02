@@ -283,6 +283,32 @@ public sealed class ReplayWatcherService : IDisposable
         }
     }
 
+    /// <summary>
+    /// Renames archived replay files and folders for every finished session so file names match session names.
+    /// The active session is skipped until it ends.
+    /// </summary>
+    public (int Sessions, int Files) ReorganizeAllSessionArchives()
+    {
+        lock (_sync)
+        {
+            int sessionsChanged = 0;
+            int filesRenamed = 0;
+            foreach (var session in _db.GetSessions())
+            {
+                if (string.Equals(session.Status, "active", StringComparison.OrdinalIgnoreCase)) continue;
+                if (string.IsNullOrWhiteSpace(session.ArchivePath)) continue;
+                var beforePath = session.ArchivePath;
+                var renamed = OrganizeSessionArchiveCore(session);
+                if (renamed > 0 || !PathEquals(beforePath, session.ArchivePath))
+                {
+                    sessionsChanged++;
+                    filesRenamed += renamed;
+                }
+            }
+            return (sessionsChanged, filesRenamed);
+        }
+    }
+
     private void CompleteActiveSessionLocked()
     {
         if (_activeSession == null) return;
