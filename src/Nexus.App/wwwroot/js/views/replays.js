@@ -14,7 +14,7 @@ export async function renderReplays(root, ctx) {
     try {
       const [st, li] = await Promise.all([
         invoke('mirror:status'),
-        invoke('mirror:list').catch(() => ({ root: '', defaultRoot: '', rootExists: false, sessions: [], clips: [], totalReplays: 0, totalClips: 0 }))
+        invoke('mirror:list').catch(() => ({ root: '', defaultRoot: '', rootExists: false, sessions: [], totalReplays: 0 }))
       ]);
       status = st;
       list = li;
@@ -42,7 +42,7 @@ export async function renderReplays(root, ctx) {
   const render = () => {
     if (!status) return;
     const sessions = list?.sessions || [];
-    const clips = list?.clips || [];
+    const gameFolders = new Set(sessions.map((g) => String(g.folderName || '').split(/[\\/]/)[0]).filter(Boolean)).size;
     const lastSync = status.lastSyncUtc ? fmtDateTime(status.lastSyncUtc) : 'Not synced yet';
     const statusLine = verify
       ? `<div class="notice-bar ${verify.ok ? '' : 'warn'}" id="mirror-verify-result">${icon(verify.ok ? 'check' : 'info', 15)}<span>${esc(verify.message || '')}${verify.missingCount || verify.mismatchCount ? ` Missing: ${verify.missingCount}, different: ${verify.mismatchCount}.` : ''}</span></div>`
@@ -57,13 +57,13 @@ export async function renderReplays(root, ctx) {
       <div class="stack-16 mirror-page">
         <div class="notice-bar">
           ${icon('shield', 16)}
-          <span>NEXUS keeps a second copy of your replays in a separate folder. With only Fortnite replays, each session gets its own folder, for example <strong>Fortnite Replays Nexus\\Friday Ranked\\Friday Ranked - Game 01.replay</strong>. When replays from other games are available, copies move under <strong>Replays Nexus\\Game name\\session name\\file.replay</strong>. Source files stay untouched. Play opens the copied replay with its Windows app (Fortnite for .replay files).</span>
+          <span>NEXUS keeps a second copy of your replays in a separate folder. Copies use <strong>Nexus Replays\\Game name\\session name\\file.replay</strong>, for example <strong>Nexus Replays\\Fortnite\\Friday Ranked\\Friday Ranked - Game 01.replay</strong>. This folder is only for replays; clips stay in your clip folders. Source files stay untouched. Play opens the copied replay with its Windows app (Fortnite for .replay files).</span>
         </div>
 
         <div class="stat-grid-6 mirror-stats">
           <div class="stat-tile"><b>${status.sessions ?? 0}</b><span>Session folders</span></div>
           <div class="stat-tile"><b>${status.replays ?? 0}</b><span>Replay copies</span></div>
-          <div class="stat-tile"><b>${status.clips ?? 0}</b><span>Clip copies</span></div>
+          <div class="stat-tile"><b>${gameFolders}</b><span>Game folders</span></div>
           <div class="stat-tile"><b>${list?.totalReplays ?? 0}</b><span>Replays in folder</span></div>
           <div class="stat-tile"><b>${status.errors ?? 0}</b><span>Last errors</span></div>
           <div class="stat-tile"><b>${status.hasSynced ? esc(fmtRelative(status.lastSyncUtc)) : '—'}</b><span>Last sync</span></div>
@@ -83,7 +83,6 @@ export async function renderReplays(root, ctx) {
             <button class="btn btn-sm btn-primary" id="mirror-save" type="button">${icon('check', 14)}<span>Save Folder</span></button>
           </div>
           <div class="mirror-options-row">
-            <label class="mirror-toggle"><span class="switch"><input type="checkbox" id="mirror-clips" ${status.includesClips ? 'checked' : ''} /><span class="switch-track"></span></span><span>Also copy clips into _Clips</span></label>
             <label class="mirror-toggle"><span class="switch"><input type="checkbox" id="mirror-auto" ${status.autoSync ? 'checked' : ''} /><span class="switch-track"></span></span><span>Sync automatically when a session ends and when NEXUS starts</span></label>
           </div>
           <div class="row-wrap">
@@ -100,13 +99,13 @@ export async function renderReplays(root, ctx) {
         <section class="card stack-12" id="mirror-sessions-card">
           <div class="card-header" style="margin-bottom:4px">
             <div>
-              <div class="card-title">${icon('sessions', 15)}<span>Session Folders</span></div>
-              <div class="card-sub">Saved under ${esc(list?.root || status.folder || '')}</div>
+              <div class="card-title">${icon('sessions', 15)}<span>Game and Session Folders</span></div>
+              <div class="card-sub">Saved under ${esc(list?.root || status.folder || '')} as Game name\\session name</div>
             </div>
             <span class="badge">${sessions.length} folder${sessions.length === 1 ? '' : 's'}</span>
           </div>
           ${sessions.length === 0
-            ? `<div class="mini-empty" id="mirror-empty">${icon('folder', 15)}<span>No replay copies yet. Press “Sync Now” to copy your archived replays into per-session folders.</span></div>`
+            ? `<div class="mini-empty" id="mirror-empty">${icon('folder', 15)}<span>No replay copies yet. Press “Sync Now” to copy your archived replays into game and session folders.</span></div>`
             : `<div class="mirror-session-list">
                 ${sessions.map((g) => `
                   <div class="mirror-session-card">
@@ -125,7 +124,7 @@ export async function renderReplays(root, ctx) {
                             <div class="data-row-sub">${fmtBytes(r.sizeBytes || 0)}${r.sourcePath ? ` · from ${esc(r.sourcePath)}` : ''}</div>
                           </div>
                           <div class="row-wrap" style="gap:6px;justify-content:flex-end">
-                            <button class="btn btn-sm btn-primary mirror-open-replay" data-path="${esc(r.path)}" type="button" title="Open this replay with Fortnite">${icon('play', 13)}<span>Play Replay</span></button>
+                            <button class="btn btn-sm btn-primary mirror-open-replay" data-path="${esc(r.path)}" type="button" title="Open this replay with its Windows app">${icon('play', 13)}<span>Play Replay</span></button>
                             <button class="btn btn-sm btn-ghost mirror-reveal-replay" data-path="${esc(r.path)}" type="button" title="Show in File Explorer">${icon('folder', 13)}</button>
                           </div>
                         </div>`).join('')}
@@ -134,29 +133,6 @@ export async function renderReplays(root, ctx) {
               </div>`}
         </section>
 
-        ${clips.length > 0 ? `
-          <section class="card stack-12" id="mirror-clips-card">
-            <div class="card-header" style="margin-bottom:4px">
-              <div>
-                <div class="card-title">${icon('clips', 15)}<span>Mirrored Clips</span></div>
-                <div class="card-sub">Second copies of indexed clips, stored in _Clips by folder group.</div>
-              </div>
-              <span class="badge">${clips.length} clip${clips.length === 1 ? '' : 's'}</span>
-            </div>
-            <div class="data-list">
-              ${clips.map((c) => `
-                <div class="data-row mirror-replay-row" data-path="${esc(c.path)}">
-                  <div class="data-row-main">
-                    <div class="data-row-title" style="font-size:12px">${esc(c.fileName)}</div>
-                    <div class="data-row-sub">${esc(c.sessionName || 'Clips')} · ${fmtBytes(c.sizeBytes || 0)}</div>
-                  </div>
-                  <div class="row-wrap" style="gap:6px;justify-content:flex-end">
-                    <button class="btn btn-sm mirror-open-replay" data-path="${esc(c.path)}" type="button">${icon('play', 13)}<span>Open</span></button>
-                    <button class="btn btn-sm btn-ghost mirror-reveal-replay" data-path="${esc(c.path)}" type="button">${icon('folder', 13)}</button>
-                  </div>
-                </div>`).join('')}
-            </div>
-          </section>` : ''}
       </div>
     `;
 
@@ -173,13 +149,12 @@ export async function renderReplays(root, ctx) {
 
     root.querySelector('#mirror-save')?.addEventListener('click', () => run('save', async () => {
       const folder = root.querySelector('#mirror-folder')?.value.trim() || '';
-      const includeClips = root.querySelector('#mirror-clips')?.checked ?? true;
       const autoSync = root.querySelector('#mirror-auto')?.checked ?? true;
-      status = await invoke('mirror:configure', { folder, includeClips, autoSync });
+      status = await invoke('mirror:configure', { folder, autoSync });
       syncResult = null;
       verify = null;
       restoreTest = null;
-      toast('Replay mirror settings saved.', 'ok');
+      toast('Replay Copies settings saved.', 'ok');
       await load();
     }));
 

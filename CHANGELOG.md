@@ -2,6 +2,16 @@
 
 Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 
+## [0.15.2] - 2027-01-02
+
+### Changed
+
+- **Replay Copies folder renamed to `Nexus Replays`.** The default folder is now `Documents\Nexus Replays`, not `Fortnite Replays Nexus` or `Replays Nexus`. Saved default paths from older versions switch to the new folder.
+- **One subfolder per game.** Every replay copy now uses `Nexus Replays\<Game>\<session>\<file>.replay`, even when only Fortnite replays exist. For example: `Documents\Nexus Replays\Fortnite\Friday Ranked\...` and `Documents\Nexus Replays\Valorant\Friday Ranked\...`.
+- **Replays only, no clips.** The Replay Copies folder no longer copies clips or creates `_Clips`. Clips stay in your clip folders and the Clips page. The clip copy toggle and clip copy counts were removed from the Replay Copies page.
+- **Old replay copies move automatically.** When sync runs on the default folder, replay files in `Documents\Fortnite Replays Nexus` and `Documents\Replays Nexus` move into `Documents\Nexus Replays\<Game>\<session>`. Identical old duplicates are removed, and source files are never touched.
+- **Replay Copies page.** The page now shows `Nexus Replays`, per-game session folders and game folder counts. It no longer shows mirrored clips.
+
 ## [0.15.1] - 2027-01-02
 
 ### Changed

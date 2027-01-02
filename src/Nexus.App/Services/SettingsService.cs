@@ -49,7 +49,6 @@ public sealed class SettingsService
             BackupFolder = string.Empty,
             AutoImportReplays = false,
             ReplayMirrorFolder = string.Empty,
-            ReplayMirrorClips = true,
             ReplayMirrorAutoSync = true,
             ArchiveGuardEnabled = true,
             ClipFolders = new List<string>(),

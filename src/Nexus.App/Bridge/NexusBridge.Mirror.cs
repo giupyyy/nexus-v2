@@ -26,8 +26,6 @@ public sealed partial class NexusBridge
         var s = _settings.Current;
         if (p?.ContainsKey("folder") == true)
             s.ReplayMirrorFolder = (GetStringOrNull(p, "folder") ?? string.Empty).Trim();
-        var includeClips = GetBool(p, "includeClips");
-        if (includeClips.HasValue) s.ReplayMirrorClips = includeClips.Value;
         var autoSync = GetBool(p, "autoSync");
         if (autoSync.HasValue) s.ReplayMirrorAutoSync = autoSync.Value;
         _settings.Save(s);

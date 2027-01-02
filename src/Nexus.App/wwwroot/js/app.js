@@ -30,7 +30,7 @@ export const NAV_ITEMS = [
   { id: 'tournaments', label: 'Tournaments', icon: 'trophy', subtitle: 'Configurable scoring and event tracking' },
   { id: 'matches', label: 'Matches & Stats', icon: 'matches', subtitle: 'Replay archive, manual stats and charts' },
   { id: 'clips', label: 'Clips', icon: 'clips', subtitle: 'Read-only clip library' },
-  { id: 'replays', label: 'Replay Copies', icon: 'folder', subtitle: 'Separate replay mirror with one folder per session' },
+  { id: 'replays', label: 'Replay Copies', icon: 'folder', subtitle: 'Replay copies under Nexus Replays, with one folder per game and session' },
   { id: 'search', label: 'Search', icon: 'search', subtitle: 'Find sessions, matches, tracked matches, clips, tournaments and notes' },
   { id: 'insights', label: 'Insights', icon: 'trendUp', subtitle: 'Weekly and monthly report compared with the previous period' },
   { id: 'monitor', label: 'System Monitor', icon: 'monitor', subtitle: 'Real-time Windows hardware telemetry' },

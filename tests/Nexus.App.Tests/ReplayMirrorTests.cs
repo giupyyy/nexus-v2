@@ -58,7 +58,7 @@ public class ReplayMirrorTests : IDisposable
         return Convert.ToHexString(sha.ComputeHash(stream)).ToLowerInvariant();
     }
 
-    private static string WriteReplay(string folder, string name, byte[] bytes)
+    private static string WriteFile(string folder, string name, byte[] bytes)
     {
         Directory.CreateDirectory(folder);
         var path = Path.Combine(folder, name);
@@ -67,7 +67,7 @@ public class ReplayMirrorTests : IDisposable
     }
 
     [Fact]
-    public void Sync_Copies_Replays_Into_Session_Folders_And_Clips_Into_Clips_Folder()
+    public void Sync_Copies_Only_Replays_Into_Game_And_Session_Folders_And_Never_Clips()
     {
         var db = new DatabaseService(Path.Combine(_dir, "data"));
         var settings = new SettingsService(db);
@@ -79,10 +79,10 @@ public class ReplayMirrorTests : IDisposable
 
         var archive = settings.Current.ArchiveFolder;
         var fridayFolder = Path.Combine(archive, "Fortnite", "2026-12-31_20-00-00_Friday Ranked");
-        var fridayOne = WriteReplay(fridayFolder, "Friday Ranked - Game 01.replay", new byte[] { 1, 2, 3, 4, 5 });
-        var fridayTwo = WriteReplay(fridayFolder, "Friday Ranked - Game 02.replay", new byte[] { 9, 8, 7 });
+        var fridayOne = WriteFile(fridayFolder, "Friday Ranked - Game 01.replay", new byte[] { 1, 2, 3, 4, 5 });
+        var fridayTwo = WriteFile(fridayFolder, "Friday Ranked - Game 02.replay", new byte[] { 9, 8, 7 });
         var saturdayFolder = Path.Combine(archive, "Fortnite", "2027-01-01_10-00-00_Saturday Duo");
-        var saturdayOne = WriteReplay(saturdayFolder, "Saturday Duo - Game 01.replay", new byte[] { 4, 4, 4, 4 });
+        var saturdayOne = WriteFile(saturdayFolder, "Saturday Duo - Game 01.replay", new byte[] { 4, 4, 4, 4 });
 
         db.InsertSession(NewSession("s1", "Friday Ranked", fridayFolder, "2026-12-31T20:00:00.0000000Z"));
         db.InsertSession(NewSession("s2", "Saturday Duo", saturdayFolder, "2027-01-01T10:00:00.0000000Z"));
@@ -90,7 +90,7 @@ public class ReplayMirrorTests : IDisposable
         db.InsertMatch(NewMatch("m2", "s1", "Game 2", fridayTwo));
         db.InsertMatch(NewMatch("m3", "s2", "Game 1", saturdayOne));
 
-        var clipPath = WriteReplay(Path.Combine(clipsDir, "Smoke Game"), "smoke-clip.mp4", new byte[] { 7, 7, 7 });
+        var clipPath = WriteFile(Path.Combine(clipsDir, "Smoke Game"), "smoke-clip.mp4", new byte[] { 7, 7, 7 });
         db.UpsertClip(new ClipRecord
         {
             Id = "clip1",
@@ -104,7 +104,7 @@ public class ReplayMirrorTests : IDisposable
         });
 
         var service = new ReplayMirrorService(db, settings, new ClipLibraryService(db, settings));
-        Assert.EndsWith("Fortnite Replays Nexus", service.DefaultFolder);
+        Assert.Equal("Nexus Replays", Path.GetFileName(service.DefaultFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)));
         Assert.Equal(mirrorRoot, service.MirrorFolder);
 
         var before = service.GetStatus();
@@ -119,62 +119,57 @@ public class ReplayMirrorTests : IDisposable
         Assert.Equal(0, first.Errors);
         Assert.Equal(3, first.ReplaysCopied);
         Assert.Equal(0, first.ReplaysSkipped);
-        Assert.Equal(1, first.ClipsCopied);
         Assert.Equal(2, first.Sessions);
         Assert.Equal(3, first.TotalReplays);
-        Assert.Equal(1, first.TotalClips);
 
-        var copiedFriday = Path.Combine(mirrorRoot, "2026-12-31_20-00-00_Friday Ranked", "Friday Ranked - Game 01.replay");
-        var copiedFridayTwo = Path.Combine(mirrorRoot, "2026-12-31_20-00-00_Friday Ranked", "Friday Ranked - Game 02.replay");
-        var copiedSaturday = Path.Combine(mirrorRoot, "2027-01-01_10-00-00_Saturday Duo", "Saturday Duo - Game 01.replay");
-        var copiedClip = Path.Combine(mirrorRoot, "_Clips", "Smoke Game", "smoke-clip.mp4");
+        var copiedFriday = Path.Combine(mirrorRoot, "Fortnite", "2026-12-31_20-00-00_Friday Ranked", "Friday Ranked - Game 01.replay");
+        var copiedFridayTwo = Path.Combine(mirrorRoot, "Fortnite", "2026-12-31_20-00-00_Friday Ranked", "Friday Ranked - Game 02.replay");
+        var copiedSaturday = Path.Combine(mirrorRoot, "Fortnite", "2027-01-01_10-00-00_Saturday Duo", "Saturday Duo - Game 01.replay");
         Assert.True(File.Exists(copiedFriday));
         Assert.True(File.Exists(copiedFridayTwo));
         Assert.True(File.Exists(copiedSaturday));
-        Assert.True(File.Exists(copiedClip));
         Assert.Equal(Sha256(fridayOne), Sha256(copiedFriday));
         Assert.Equal(Sha256(saturdayOne), Sha256(copiedSaturday));
-        Assert.Equal(Sha256(clipPath), Sha256(copiedClip));
         Assert.True(File.Exists(fridayOne));
         Assert.True(File.Exists(clipPath));
+        Assert.False(Directory.Exists(Path.Combine(mirrorRoot, "_Clips")));
+        Assert.Empty(Directory.GetFiles(mirrorRoot, "*.mp4", SearchOption.AllDirectories));
+        Assert.Empty(Directory.GetFiles(mirrorRoot, "*.mov", SearchOption.AllDirectories));
+        Assert.All(Directory.GetFiles(mirrorRoot, "*", SearchOption.AllDirectories)
+                .Where(f => Path.GetFileName(f) != ".nexus-mirror-status.json"),
+            f => Assert.Equal(".replay", Path.GetExtension(f)));
 
         var second = service.SyncAll();
         Assert.True(second.Ok);
         Assert.Equal(0, second.ReplaysCopied);
         Assert.Equal(3, second.ReplaysSkipped);
-        Assert.Equal(0, second.ClipsCopied);
-        Assert.Equal(1, second.ClipsSkipped);
 
         var status = service.GetStatus();
         Assert.True(status.HasSynced);
         Assert.True(status.FolderExists);
         Assert.Equal(2, status.Sessions);
         Assert.Equal(3, status.Replays);
-        Assert.Equal(1, status.Clips);
         Assert.Equal(0, status.Errors);
-        Assert.True(status.IncludesClips);
         Assert.True(status.AutoSync);
 
         var list = service.ListMirror();
         Assert.True(list.RootExists);
         Assert.Equal(3, list.TotalReplays);
-        Assert.Equal(1, list.TotalClips);
         Assert.Equal(2, list.Sessions.Count);
-        var fridayGroup = list.Sessions.Single(g => g.FolderName == "2026-12-31_20-00-00_Friday Ranked");
+        var fridayGroup = list.Sessions.Single(g => g.FolderName == Path.Combine("Fortnite", "2026-12-31_20-00-00_Friday Ranked"));
         Assert.Equal("Friday Ranked", fridayGroup.SessionName);
         Assert.Equal(2, fridayGroup.Replays.Count);
         Assert.Contains(fridayGroup.Replays, r => r.Path == copiedFriday && r.SourcePath == fridayOne);
-        Assert.Equal("smoke-clip.mp4", list.Clips[0].FileName);
 
         var verify = service.VerifyCopies();
         Assert.True(verify.Ok);
-        Assert.Equal(4, verify.OkCount);
+        Assert.Equal(3, verify.OkCount);
         Assert.Equal(0, verify.MissingCount);
         Assert.Equal(0, verify.MismatchCount);
 
         var restore = service.TestRestore();
         Assert.True(restore.Ok);
-        Assert.Equal(4, restore.Tested);
+        Assert.Equal(3, restore.Tested);
         Assert.Equal(0, restore.Failed);
         Assert.All(restore.Details, d => Assert.True(d.Ok));
     }
@@ -186,12 +181,11 @@ public class ReplayMirrorTests : IDisposable
         var settings = new SettingsService(db);
         var mirrorRoot = Path.Combine(_dir, "Mirror");
         settings.Current.ReplayMirrorFolder = mirrorRoot;
-        settings.Current.ReplayMirrorClips = false;
         settings.Save(settings.Current);
 
         var sessionFolder = Path.Combine(settings.Current.ArchiveFolder, "Fortnite", "2027-01-01_10-00-00_Mirror Test");
-        var replayA = WriteReplay(sessionFolder, "Mirror Test - Game 01.replay", new byte[] { 1, 1, 1 });
-        var replayB = WriteReplay(sessionFolder, "Mirror Test - Game 02.replay", new byte[] { 2, 2, 2 });
+        var replayA = WriteFile(sessionFolder, "Mirror Test - Game 01.replay", new byte[] { 1, 1, 1 });
+        var replayB = WriteFile(sessionFolder, "Mirror Test - Game 02.replay", new byte[] { 2, 2, 2 });
         db.InsertSession(NewSession("s1", "Mirror Test", sessionFolder, "2027-01-01T10:00:00.0000000Z"));
         db.InsertMatch(NewMatch("m1", "s1", "Game 1", replayA));
         db.InsertMatch(NewMatch("m2", "s1", "Game 2", replayB));
@@ -204,9 +198,9 @@ public class ReplayMirrorTests : IDisposable
         var sync = service.SyncAll();
         Assert.True(sync.Ok);
         Assert.Equal(2, sync.ReplaysCopied);
-        Assert.Equal(0, sync.TotalClips);
+        Assert.Equal(2, sync.TotalReplays);
 
-        var folder = Path.Combine(mirrorRoot, "2027-01-01_10-00-00_Mirror Test");
+        var folder = Path.Combine(mirrorRoot, "Fortnite", "2027-01-01_10-00-00_Mirror Test");
         var copyA = Path.Combine(folder, "Mirror Test - Game 01.replay");
         var copyB = Path.Combine(folder, "Mirror Test - Game 02.replay");
         File.WriteAllBytes(copyA, new byte[] { 9, 9, 9, 9 });
@@ -245,8 +239,8 @@ public class ReplayMirrorTests : IDisposable
         settings.Save(settings.Current);
 
         var sourceDir = Path.Combine(_dir, "source");
-        var fileOne = WriteReplay(sourceDir, "one.replay", new byte[] { 5, 5 });
-        var fileTwo = WriteReplay(sourceDir, "two.replay", new byte[] { 6, 6 });
+        var fileOne = WriteFile(sourceDir, "one.replay", new byte[] { 5, 5 });
+        var fileTwo = WriteFile(sourceDir, "two.replay", new byte[] { 6, 6 });
         db.InsertSession(NewSession("abcd1111", "Same Name", "", "2027-01-01T10:00:00.0000000Z"));
         db.InsertSession(NewSession("abcd2222", "Same Name", "", "2027-01-01T10:00:00.0000000Z"));
         db.InsertMatch(NewMatch("m1", "abcd1111", "Game 1", fileOne));
@@ -257,7 +251,8 @@ public class ReplayMirrorTests : IDisposable
 
         Assert.True(sync.Ok);
         Assert.Equal(2, sync.ReplaysCopied);
-        var dirs = Directory.GetDirectories(mirrorRoot).Select(Path.GetFileName).OrderBy(x => x).ToList();
+        var fortniteRoot = Path.Combine(mirrorRoot, "Fortnite");
+        var dirs = Directory.GetDirectories(fortniteRoot).Select(Path.GetFileName).OrderBy(x => x).ToList();
         Assert.Equal(2, dirs.Count);
         Assert.All(dirs, d => Assert.StartsWith("2027-01-01_10-00-00_Same Name", d));
         Assert.NotEqual(dirs[0], dirs[1]);
@@ -266,20 +261,19 @@ public class ReplayMirrorTests : IDisposable
     }
 
     [Fact]
-    public void Mixed_Games_Use_Game_Then_Session_Folders_Under_Replays_Root()
+    public void Mixed_Games_Use_Game_Then_Session_Folders_Under_Nexus_Replays_Root()
     {
         var db = new DatabaseService(Path.Combine(_dir, "data"));
         var settings = new SettingsService(db);
         var mirrorRoot = Path.Combine(_dir, "Mirror");
         settings.Current.ReplayMirrorFolder = mirrorRoot;
-        settings.Current.ReplayMirrorClips = false;
         settings.Save(settings.Current);
 
         var archive = settings.Current.ArchiveFolder;
         var fnFolder = Path.Combine(archive, "Fortnite", "2027-01-02_10-00-00_Fortnite Session");
-        var fnReplay = WriteReplay(fnFolder, "Fortnite Session - Game 01.replay", new byte[] { 1, 2, 3 });
+        var fnReplay = WriteFile(fnFolder, "Fortnite Session - Game 01.replay", new byte[] { 1, 2, 3 });
         var valFolder = Path.Combine(archive, "Valorant", "2027-01-02_11-00-00_Valorant Session");
-        var valReplay = WriteReplay(valFolder, "Valorant Session - Game 01.replay", new byte[] { 4, 5, 6 });
+        var valReplay = WriteFile(valFolder, "Valorant Session - Game 01.replay", new byte[] { 4, 5, 6 });
 
         db.InsertSession(NewSession("sfn", "Fortnite Session", fnFolder, "2027-01-02T10:00:00.0000000Z"));
         db.InsertSession(NewSession("sval", "Valorant Session", valFolder, "2027-01-02T11:00:00.0000000Z", "valorant"));
@@ -315,29 +309,30 @@ public class ReplayMirrorTests : IDisposable
     }
 
     [Fact]
-    public void Default_Folder_Switches_To_Replays_Nexus_When_Other_Game_Replays_Exist()
+    public void Default_Folder_Is_Nexus_Replays_And_Legacy_Auto_Defaults_Switch()
     {
         var db = new DatabaseService(Path.Combine(_dir, "default-data"));
         var settings = new SettingsService(db);
-        var sourceDir = Path.Combine(_dir, "default-source");
-        var fnReplay = WriteReplay(sourceDir, "fn.replay", new byte[] { 1 });
-        db.InsertSession(NewSession("sfn", "Fortnite Session", "", "2027-01-02T10:00:00.0000000Z"));
-        db.InsertMatch(NewMatch("mfn", "sfn", "Game 1", fnReplay));
-
         var service = new ReplayMirrorService(db, settings, new ClipLibraryService(db, settings));
-        Assert.Equal("Fortnite Replays Nexus", Path.GetFileName(service.DefaultFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)));
+        Assert.Equal("Nexus Replays", Path.GetFileName(service.DefaultFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)));
         Assert.Equal(service.DefaultFolder, service.MirrorFolder);
 
-        // Saving the default Fortnite folder must still switch when another game's replay appears.
+        var parent = Path.GetDirectoryName(service.DefaultFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))!;
+        foreach (var legacyName in new[] { "Fortnite Replays Nexus", "Replays Nexus" })
+        {
+            settings.Current.ReplayMirrorFolder = Path.Combine(parent, legacyName);
+            settings.Save(settings.Current);
+            Assert.Equal(service.DefaultFolder, service.MirrorFolder);
+        }
+
         settings.Current.ReplayMirrorFolder = service.DefaultFolder;
         settings.Save(settings.Current);
+        Assert.Equal(service.DefaultFolder, service.MirrorFolder);
 
-        var valReplay = WriteReplay(sourceDir, "val.replay", new byte[] { 2 });
-        db.InsertSession(NewSession("sval", "Valorant Session", "", "2027-01-02T11:00:00.0000000Z", "valorant"));
-        db.InsertMatch(NewMatch("mval", "sval", "Game 1", valReplay));
-
-        Assert.Equal("Replays Nexus", Path.GetFileName(service.DefaultFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)));
-        Assert.Equal("Replays Nexus", Path.GetFileName(service.MirrorFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)));
+        var custom = Path.Combine(_dir, "Custom Mirror");
+        settings.Current.ReplayMirrorFolder = custom;
+        settings.Save(settings.Current);
+        Assert.Equal(Path.GetFullPath(custom), service.MirrorFolder);
     }
 
     [Fact]
