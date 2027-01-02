@@ -143,6 +143,28 @@ export async function renderSettings(root, ctx) {
 
   const MODE_OPTIONS = ['Standard', 'Ranked', 'Competitive', 'Casual', 'Scrims', 'Tournament', 'Training', 'Custom'];
 
+  const folderLeaf = (p) => {
+    const parts = String(p || '').trim().split(/[\\/]+/).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : '';
+  };
+
+  const folderCard = ({ id, value, emptyTitle, emptySub, buttons = '', small = false }) => {
+    const text = String(value || '').trim();
+    const leaf = folderLeaf(text);
+    const empty = !text;
+    return `
+      <div class="folder-card ${small ? 'folder-card-sm' : ''} ${empty ? 'is-empty' : ''}" data-folder-card="${esc(id)}" data-empty-title="${esc(emptyTitle)}" data-empty-sub="${esc(emptySub)}">
+        <span class="folder-card-ic" aria-hidden="true">${icon('folder', small ? 14 : 16)}</span>
+        <div class="folder-card-info">
+          <span class="folder-card-name" id="${esc(id)}-fname">${esc(empty ? emptyTitle : leaf)}</span>
+          <span class="folder-card-path mono" id="${esc(id)}-fpath" title="${esc(text)}">${esc(empty ? emptySub : text)}</span>
+        </div>
+        ${buttons ? `<div class="folder-card-actions">${buttons}</div>` : ''}
+      </div>`;
+  };
+
+  const windowHint = (minutes) => `A clip saved up to ${minutes} minute${minutes === 1 ? '' : 's'} before or after a match is linked to it. Linked clips also show in that session.`;
+
   const render = () => {
     const currentMode = s.defaultGameMode || 'Standard';
     const modeOptions = MODE_OPTIONS.includes(currentMode) ? MODE_OPTIONS : [currentMode, ...MODE_OPTIONS];
@@ -200,17 +222,25 @@ export async function renderSettings(root, ctx) {
               </div>
               <div class="set-field-row">
                 <label class="set-field-label" for="set-demos">Replay folder (read-only, optional)</label>
-                <div class="input-group">
-                  <input class="input mono" id="set-demos" value="${esc(s.replaySourceFolder)}" spellcheck="false" />
-                  <button class="btn btn-sm" id="pick-demos" type="button">Browse</button>
-                </div>
+                <input class="sr-only" id="set-demos" value="${esc(s.replaySourceFolder)}" spellcheck="false" tabindex="-1" aria-hidden="true" />
+                ${folderCard({
+                  id: 'set-demos',
+                  value: s.replaySourceFolder,
+                  emptyTitle: 'No replay folder chosen',
+                  emptySub: 'Optional · choose your Fortnite replay folder',
+                  buttons: `<button class="btn btn-sm" id="pick-demos" type="button">${icon('folder', 13)}<span>Change Folder…</span></button><button class="btn btn-sm btn-ghost" id="clear-demos" type="button" ${s.replaySourceFolder ? '' : 'disabled'}>Clear</button>`
+                })}
               </div>
               <div class="set-field-row">
                 <label class="set-field-label" for="set-archive">Archive folder</label>
-                <div class="input-group">
-                  <input class="input mono" id="set-archive" value="${esc(s.archiveFolder)}" spellcheck="false" />
-                  <button class="btn btn-sm" id="pick-archive" type="button">Browse</button>
-                </div>
+                <input class="sr-only" id="set-archive" value="${esc(s.archiveFolder)}" spellcheck="false" tabindex="-1" aria-hidden="true" />
+                ${folderCard({
+                  id: 'set-archive',
+                  value: s.archiveFolder,
+                  emptyTitle: 'Archive folder not set',
+                  emptySub: 'Choose where NEXUS keeps archived replay copies',
+                  buttons: `<button class="btn btn-sm" id="pick-archive" type="button">${icon('folder', 13)}<span>Change Folder…</span></button>`
+                })}
               </div>
               <div class="form-grid-2">
                 <div class="field">
@@ -231,23 +261,32 @@ export async function renderSettings(root, ctx) {
                 ${clipFolders.length > 0 ? `<span class="badge badge-ok">${clipFolders.length} folder(s)</span>` : ''}
               </div>
               <div class="set-note">${icon('shield', 13)}<span>Read-only clip indexing. Choose a folder to scan your clips; files are never moved or changed. OBS Studio clip saving is set up on the Clips page.</span></div>
-              ${toggleRow({ id: 'set-clip-autolink', title: 'Link clips to matches automatically', desc: 'When a rescan runs, clips near a match time are linked to that match. You can still change or remove any link on the Clips page.', checked: s.clipAutoLink !== false })}
+              ${toggleRow({ id: 'set-clip-autolink', title: 'Link clips to matches and sessions automatically', desc: 'When NEXUS scans clips, clips near a match time are linked to that match and shown in its session. You can still change or remove links on the Clips page.', checked: s.clipAutoLink !== false })}
               <div class="stack-8" id="clip-folders-list">
                 ${clipFolders.length === 0
-                  ? `<div class="mini-empty">${icon('folder', 15)}<span>No clips folder chosen.</span></div>`
-                  : clipFolders.map((f, idx) => `
-                    <div class="inline-list-row">
-                      <span class="mono" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(f)}</span>
-                      <button class="icon-btn rm-clip-folder" data-i="${idx}" type="button" title="Remove folder">${icon('trash', 14)}</button>
-                    </div>
-                  `).join('')}
+                  ? `<div class="folder-empty">${icon('folder', 16)}<span><strong>No clips folders yet.</strong> Add a folder with your clips. NEXUS only reads files and never moves or changes them.</span></div>`
+                  : clipFolders.map((f, idx) => folderCard({
+                      id: `clip-folder-${idx}`,
+                      value: f,
+                      small: true,
+                      emptyTitle: 'Clips folder',
+                      emptySub: '',
+                      buttons: `<button class="icon-btn rm-clip-folder" data-i="${idx}" type="button" title="Remove folder" aria-label="Remove ${esc(folderLeaf(f) || 'clips folder')}">${icon('trash', 14)}</button>`
+                    })).join('')}
               </div>
               <div class="row-wrap">
-                <button class="btn btn-sm" id="add-clip-folder" type="button">${icon('plus', 14)}<span>Choose Clips Folder</span></button>
+                <button class="btn btn-sm" id="add-clip-folder" type="button">${icon('plus', 14)}<span>Add Clips Folder</span></button>
               </div>
-              <div class="field">
-                <label class="field-label" for="set-window">Auto-match clip window (minutes)</label>
-                <input class="input mono" type="number" min="1" max="180" id="set-window" value="${s.clipAutoMatchWindowMinutes ?? 15}" style="max-width:180px" />
+              <div class="clip-window-field">
+                <div class="clip-window-head">
+                  <label class="field-label" for="set-window">Link clips within (minutes)</label>
+                  <span class="badge" id="clip-window-badge">${Number(s.clipAutoMatchWindowMinutes ?? 15)} min before &amp; after</span>
+                </div>
+                <div class="clip-window-row">
+                  <input class="input mono" type="number" min="1" max="180" id="set-window" value="${s.clipAutoMatchWindowMinutes ?? 15}" aria-describedby="clip-window-hint" />
+                  <span class="clip-window-unit">minutes before and after each match</span>
+                </div>
+                <div class="clip-window-hint" id="clip-window-hint">${esc(windowHint(Number(s.clipAutoMatchWindowMinutes ?? 15) || 15))}</div>
               </div>
             </section>
           </div>
@@ -271,12 +310,16 @@ export async function renderSettings(root, ctx) {
               <div class="set-path mono" title="${esc(cfg.databasePath)}">${esc(cfg.databasePath)}</div>
               <div class="set-note">One automatic backup per day (newest 7 kept) and a safety backup before every update or restore. Backups include sessions, matches, profile, settings and archive records.</div>
               <div class="set-field-row">
-                <label class="set-field-label" for="set-backup-folder">Backup folder (empty = default)</label>
-                <div class="input-group">
-                  <input class="input mono" id="set-backup-folder" value="${esc(s.backupFolder || '')}" placeholder="${esc(cfg.defaultBackupDirectory || '')}" spellcheck="false" />
-                  <button class="btn btn-sm" id="pick-backup-folder" type="button">Browse</button>
-                </div>
-                <div class="set-hint">Current: ${esc(cfg.backupDirectory || '')}</div>
+                <label class="set-field-label" for="set-backup-folder">Backup folder</label>
+                <input class="sr-only" id="set-backup-folder" value="${esc(s.backupFolder || '')}" placeholder="${esc(cfg.defaultBackupDirectory || '')}" spellcheck="false" tabindex="-1" aria-hidden="true" />
+                ${folderCard({
+                  id: 'set-backup-folder',
+                  value: s.backupFolder || '',
+                  emptyTitle: 'Default backup folder',
+                  emptySub: cfg.backupDirectory || cfg.defaultBackupDirectory || '',
+                  buttons: `<button class="btn btn-sm" id="pick-backup-folder" type="button">${icon('folder', 13)}<span>Change Folder…</span></button><button class="btn btn-sm btn-ghost" id="clear-backup-folder" type="button" ${s.backupFolder ? '' : 'disabled'}>Use Default</button>`
+                })}
+                <div class="set-hint" id="backup-folder-current">Current: ${esc(cfg.backupDirectory || cfg.defaultBackupDirectory || '')}</div>
               </div>
               <div class="row-wrap">
                 <button class="btn btn-sm" id="btn-backup" type="button">${icon('download', 14)}<span>Backup Database</span></button>
@@ -306,7 +349,7 @@ export async function renderSettings(root, ctx) {
               </div>
               <div class="set-update-row">
                 <div>
-                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.16.0')}</div>
+                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.17.0')}</div>
                   <div class="set-hint">NEXUS checks for updates on every start. Updates install by themselves and restart NEXUS.</div>
                 </div>
                 <button class="btn btn-sm" id="btn-check-updates" type="button">${icon('refresh', 14)}<span>Check for Updates</span></button>
@@ -326,8 +369,53 @@ export async function renderSettings(root, ctx) {
       </div>
     `;
 
+    const paintFolderCard = (id, rawValue) => {
+      const card = root.querySelector(`[data-folder-card="${id}"]`);
+      if (!card) return;
+      const value = String(rawValue || '').trim();
+      const leaf = folderLeaf(value);
+      const empty = !value;
+      const emptyTitle = card.dataset.emptyTitle || 'No folder selected';
+      const emptySub = card.dataset.emptySub || '';
+      card.classList.toggle('is-empty', empty);
+      const nameEl = root.querySelector(`#${id}-fname`);
+      const pathEl = root.querySelector(`#${id}-fpath`);
+      if (nameEl) nameEl.textContent = empty ? emptyTitle : leaf;
+      if (pathEl) {
+        pathEl.textContent = empty ? emptySub : value;
+        pathEl.title = empty ? '' : value;
+      }
+      if (id === 'set-backup-folder') {
+        const cur = root.querySelector('#backup-folder-current');
+        if (cur) cur.textContent = `Current: ${value || cfg.backupDirectory || cfg.defaultBackupDirectory || ''}`;
+        const clear = root.querySelector('#clear-backup-folder');
+        if (clear) clear.disabled = empty;
+      }
+      if (id === 'set-demos') {
+        const clear = root.querySelector('#clear-demos');
+        if (clear) clear.disabled = empty;
+      }
+    };
+    const syncFolderCards = () => {
+      paintFolderCard('set-demos', root.querySelector('#set-demos')?.value ?? '');
+      paintFolderCard('set-archive', root.querySelector('#set-archive')?.value ?? '');
+      paintFolderCard('set-backup-folder', root.querySelector('#set-backup-folder')?.value ?? '');
+    };
+    const updateClipWindowHint = () => {
+      const raw = Number(root.querySelector('#set-window')?.value);
+      const minutes = Math.max(1, Math.min(180, Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 15));
+      const hint = root.querySelector('#clip-window-hint');
+      if (hint) hint.textContent = windowHint(minutes);
+      const badge = root.querySelector('#clip-window-badge');
+      if (badge) badge.textContent = `${minutes} min before & after`;
+    };
+
     root.querySelectorAll('#set-demos, #set-archive, #set-backup-folder, #set-mode, #set-window, #set-track-all, #set-confirm, #set-tray, #set-close-prompt, #set-close-tray, #set-startup, #set-notify, #set-auto-import, #set-clip-autolink').forEach((el) => {
-      el.addEventListener('input', markDirty);
+      el.addEventListener('input', () => {
+        if (el.matches('#set-demos, #set-archive, #set-backup-folder')) syncFolderCards();
+        if (el.id === 'set-window') updateClipWindowHint();
+        markDirty();
+      });
       el.addEventListener('change', markDirty);
     });
 
@@ -370,15 +458,21 @@ export async function renderSettings(root, ctx) {
 
     root.querySelector('#pick-demos').addEventListener('click', async () => {
       const p = await invoke('dialog:pickFolder', { title: 'Select replay folder' });
-      if (p) { root.querySelector('#set-demos').value = p; markDirty(); }
+      if (p) { root.querySelector('#set-demos').value = p; syncFolderCards(); markDirty(); }
+    });
+    root.querySelector('#clear-demos')?.addEventListener('click', () => {
+      root.querySelector('#set-demos').value = ''; syncFolderCards(); markDirty();
     });
     root.querySelector('#pick-archive').addEventListener('click', async () => {
       const p = await invoke('dialog:pickFolder', { title: 'Select NEXUS archive destination folder' });
-      if (p) { root.querySelector('#set-archive').value = p; markDirty(); }
+      if (p) { root.querySelector('#set-archive').value = p; syncFolderCards(); markDirty(); }
     });
     root.querySelector('#pick-backup-folder').addEventListener('click', async () => {
       const p = await invoke('dialog:pickFolder', { title: 'Select NEXUS backup folder' });
-      if (p) { root.querySelector('#set-backup-folder').value = p; markDirty(); }
+      if (p) { root.querySelector('#set-backup-folder').value = p; syncFolderCards(); markDirty(); }
+    });
+    root.querySelector('#clear-backup-folder')?.addEventListener('click', () => {
+      root.querySelector('#set-backup-folder').value = ''; syncFolderCards(); markDirty();
     });
     root.querySelector('#add-clip-folder').addEventListener('click', async () => {
       const p = await invoke('dialog:pickFolder', { title: 'Choose a folder containing your clips' });

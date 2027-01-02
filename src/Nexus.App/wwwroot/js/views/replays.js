@@ -56,6 +56,29 @@ export async function renderReplays(root, ctx) {
     return i > 0 ? text.slice(0, i) : text;
   };
 
+  const folderLeaf = (p) => {
+    const parts = String(p || '').trim().split(/[\\/]+/).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : '';
+  };
+
+  const paintMirrorFolder = () => {
+    const input = root.querySelector('#mirror-folder');
+    if (!input) return;
+    const value = input.value.trim() || status?.defaultFolder || '';
+    const isDefault = !status?.defaultFolder || value.toLowerCase() === String(status.defaultFolder).toLowerCase();
+    const nameEl = root.querySelector('#mirror-folder-fname');
+    const pathEl = root.querySelector('#mirror-folder-fpath');
+    const kindEl = root.querySelector('#mirror-folder-kind');
+    if (nameEl) nameEl.textContent = folderLeaf(value) || 'No folder selected';
+    if (pathEl) {
+      pathEl.textContent = value;
+      pathEl.title = value;
+    }
+    if (kindEl) kindEl.textContent = isDefault ? 'Default folder' : 'Custom folder';
+    const defaultBtn = root.querySelector('#mirror-use-default');
+    if (defaultBtn) defaultBtn.disabled = isDefault;
+  };
+
   const render = () => {
     if (!status) return;
     const sessions = list?.sessions || [];
@@ -129,10 +152,25 @@ export async function renderReplays(root, ctx) {
             </div>
             <span class="badge ${status.folderExists ? 'badge-ok' : ''}">${status.folderExists ? 'Folder ready' : 'Folder not created yet'}</span>
           </div>
-          <div class="mirror-folder-row">
-            <input class="input mono" id="mirror-folder" value="${esc(status.folder || '')}" placeholder="${esc(status.defaultFolder || '')}" spellcheck="false" />
-            <button class="btn btn-sm" id="mirror-browse" type="button">${icon('folder', 14)}<span>Browse</span></button>
-            <button class="btn btn-sm btn-primary" id="mirror-save" type="button">${icon('check', 14)}<span>Save Folder</span></button>
+          <div class="set-field-row">
+            <label class="set-field-label" for="mirror-folder">Replays folder</label>
+            <input class="sr-only" id="mirror-folder" value="${esc(status.folder || '')}" placeholder="${esc(status.defaultFolder || '')}" spellcheck="false" tabindex="-1" aria-hidden="true" />
+            <div class="folder-card" data-folder-card="mirror-folder">
+              <span class="folder-card-ic" aria-hidden="true">${icon('folder', 16)}</span>
+              <div class="folder-card-info">
+                <div class="folder-card-top">
+                  <span class="folder-card-name" id="mirror-folder-fname">${esc(folderLeaf(status.folder || status.defaultFolder || '') || 'No folder selected')}</span>
+                  <span class="badge" id="mirror-folder-kind">${status.folder && status.defaultFolder && status.folder.toLowerCase() !== String(status.defaultFolder).toLowerCase() ? 'Custom folder' : 'Default folder'}</span>
+                </div>
+                <span class="folder-card-path mono" id="mirror-folder-fpath" title="${esc(status.folder || '')}">${esc(status.folder || '')}</span>
+              </div>
+              <div class="folder-card-actions">
+                <button class="btn btn-sm" id="mirror-browse" type="button">${icon('folder', 13)}<span>Change Folder…</span></button>
+                <button class="btn btn-sm btn-ghost" id="mirror-use-default" type="button">Use Default</button>
+                <button class="btn btn-sm btn-primary" id="mirror-save" type="button">${icon('check', 13)}<span>Save Folder</span></button>
+              </div>
+            </div>
+            <div class="set-hint">Default folder: ${esc(status.defaultFolder || '')}</div>
           </div>
           <div class="mirror-options-row">
             <label class="mirror-toggle"><span class="switch"><input type="checkbox" id="mirror-auto" ${status.autoSync ? 'checked' : ''} /><span class="switch-track"></span></span><span>Sync automatically and watch for replay changes</span></label>
@@ -222,8 +260,18 @@ export async function renderReplays(root, ctx) {
     root.querySelector('#mirror-browse')?.addEventListener('click', async () => {
       try {
         const p = await invoke('dialog:pickFolder', { title: 'Select replay folder' });
-        if (p) root.querySelector('#mirror-folder').value = p;
+        if (p) {
+          root.querySelector('#mirror-folder').value = p;
+          paintMirrorFolder();
+        }
       } catch (err) { toast(err.message || 'Could not pick a folder.', 'error'); }
+    });
+
+    root.querySelector('#mirror-use-default')?.addEventListener('click', () => {
+      const input = root.querySelector('#mirror-folder');
+      if (!input) return;
+      input.value = status?.defaultFolder || '';
+      paintMirrorFolder();
     });
 
     root.querySelector('#mirror-save')?.addEventListener('click', () => run('save', async () => {

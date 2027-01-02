@@ -20,6 +20,25 @@ export async function renderData(root, ctx) {
     try { if (offPcFolder) localStorage.setItem('nexus-offpc-folder', offPcFolder); else localStorage.removeItem('nexus-offpc-folder'); } catch { }
   };
 
+  const folderLeaf = (p) => {
+    const parts = String(p || '').trim().split(/[\\/]+/).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : '';
+  };
+
+  const paintOffPcFolder = () => {
+    const input = root.querySelector('#offpc-folder');
+    const value = String(input?.value ?? offPcFolder ?? '').trim();
+    const card = root.querySelector('[data-folder-card="offpc-folder"]');
+    const nameEl = root.querySelector('#offpc-folder-fname');
+    const pathEl = root.querySelector('#offpc-folder-fpath');
+    if (card) card.classList.toggle('is-empty', !value);
+    if (nameEl) nameEl.textContent = value ? folderLeaf(value) : 'No folder selected';
+    if (pathEl) {
+      pathEl.textContent = value || 'Choose a USB drive, OneDrive folder or another folder';
+      pathEl.title = value;
+    }
+  };
+
   const load = async () => {
     try {
       const [diag, scan, store, full] = await Promise.all([
@@ -161,11 +180,18 @@ export async function renderData(root, ctx) {
               </div>
               <div class="field">
                 <label class="field-label" for="offpc-folder">Off-PC folder</label>
-                <div class="input-group">
-                  <input class="input mono" id="offpc-folder" value="${esc(offPcFolder)}" placeholder="USB drive, OneDrive or another folder" spellcheck="false" />
-                  <button class="btn btn-sm" id="offpc-browse" type="button">${icon('folder', 14)}<span>Choose Folder…</span></button>
+                <input class="sr-only" id="offpc-folder" value="${esc(offPcFolder)}" placeholder="USB drive, OneDrive or another folder" spellcheck="false" tabindex="-1" aria-hidden="true" />
+                <div class="folder-card ${offPcFolder ? '' : 'is-empty'}" data-folder-card="offpc-folder" data-empty-title="No folder selected" data-empty-sub="Choose a USB drive, OneDrive folder or another folder">
+                  <span class="folder-card-ic" aria-hidden="true">${icon('folder', 16)}</span>
+                  <div class="folder-card-info">
+                    <span class="folder-card-name" id="offpc-folder-fname">${esc(offPcFolder ? folderLeaf(offPcFolder) : 'No folder selected')}</span>
+                    <span class="folder-card-path mono" id="offpc-folder-fpath" title="${esc(offPcFolder)}">${esc(offPcFolder || 'Choose a USB drive, OneDrive folder or another folder')}</span>
+                  </div>
+                  <div class="folder-card-actions">
+                    <button class="btn btn-sm" id="offpc-browse" type="button">${icon('folder', 13)}<span>Change Folder…</span></button>
+                  </div>
                 </div>
-                <div class="field-hint" style="margin-top:5px">Choose a folder outside this PC's NEXUS data folder. NEXUS checks the new backup and records its SHA-256 checksum.</div>
+                <div class="field-hint" style="margin-top:5px">Choose a USB drive, OneDrive folder or another folder outside NEXUS data. NEXUS checks the new backup and records its SHA-256 checksum.</div>
               </div>
               <div class="row-wrap">
                 <button class="btn btn-sm btn-primary" id="offpc-export" type="button">${icon('download', 14)}<span>Export Backup</span></button>
@@ -399,6 +425,7 @@ export async function renderData(root, ctx) {
     root.querySelector('#offpc-folder')?.addEventListener('input', (e) => {
       offPcFolder = e.target.value.trim();
       saveOffPcFolder();
+      paintOffPcFolder();
     });
 
     root.querySelector('#offpc-browse')?.addEventListener('click', async () => {
@@ -409,6 +436,7 @@ export async function renderData(root, ctx) {
           saveOffPcFolder();
           const input = root.querySelector('#offpc-folder');
           if (input) input.value = picked;
+          paintOffPcFolder();
         }
       } catch (err) { toast(err.message || 'Could not open the folder picker.', 'error'); }
     });

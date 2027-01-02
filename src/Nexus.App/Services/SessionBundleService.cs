@@ -172,6 +172,8 @@ public sealed class SessionBundleService
     {
         public string Id { get; set; } = string.Empty;
         public string? MatchId { get; set; }
+        public string? TrackedMatchId { get; set; }
+        public string? SessionId { get; set; }
         public string FileName { get; set; } = string.Empty;
         public string FolderGroup { get; set; } = string.Empty;
         public long FileSizeBytes { get; set; }
@@ -203,8 +205,12 @@ public sealed class SessionBundleService
             .Where(t => string.IsNullOrWhiteSpace(t.ExternalId) || !archivedHashes.Contains(t.ExternalId))
             .ToList();
         var matchIds = new HashSet<string>(matches.Select(m => m.Id), StringComparer.OrdinalIgnoreCase);
+        var trackedIds = new HashSet<string>(tracked.Select(t => t.Id), StringComparer.OrdinalIgnoreCase);
+        // Include clips linked by archived match, tracked match or session time.
         var clips = _db.GetClips()
-            .Where(c => !string.IsNullOrWhiteSpace(c.MatchId) && matchIds.Contains(c.MatchId!))
+            .Where(c => string.Equals(c.SessionId, session.Id, StringComparison.OrdinalIgnoreCase)
+                || (!string.IsNullOrWhiteSpace(c.MatchId) && matchIds.Contains(c.MatchId!))
+                || (!string.IsNullOrWhiteSpace(c.TrackedMatchId) && trackedIds.Contains(c.TrackedMatchId!)))
             .OrderBy(c => c.Id, StringComparer.OrdinalIgnoreCase)
             .ToList();
         var notes = _db.GetSessionNotes(session.Id);
@@ -256,6 +262,8 @@ public sealed class SessionBundleService
             {
                 Id = c.Id,
                 MatchId = c.MatchId,
+                TrackedMatchId = c.TrackedMatchId,
+                SessionId = c.SessionId,
                 FileName = c.FileName,
                 FolderGroup = c.FolderGroup,
                 FileSizeBytes = c.FileSizeBytes,
@@ -680,6 +688,7 @@ public sealed class SessionBundleService
                         CreatedAtUtc = string.IsNullOrWhiteSpace(meta.CreatedAtUtc) ? DateTime.UtcNow.ToString("O") : meta.CreatedAtUtc,
                         ModifiedAtUtc = string.IsNullOrWhiteSpace(meta.ModifiedAtUtc) ? DateTime.UtcNow.ToString("O") : meta.ModifiedAtUtc,
                         MatchId = newMatchId,
+                        SessionId = sessionId,
                         IsFavorite = meta.IsFavorite,
                         Tags = meta.Tags ?? string.Empty,
                         Notes = meta.Notes ?? string.Empty

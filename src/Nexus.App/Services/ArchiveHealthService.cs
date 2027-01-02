@@ -55,7 +55,16 @@ public sealed class ArchiveHealthService
 
     public ArchiveHealthReport Scan()
     {
-        var matches = _db.GetMatches();
+        // Manual matches and data-only imports have no replay file. They must not count as missing replays.
+        // Keep rows that mention an original file name so duplicate-entry detection still sees them.
+        var matches = _db.GetMatches()
+            .Where(m => !string.IsNullOrWhiteSpace(m.ArchivedFilePath)
+                || !string.IsNullOrWhiteSpace(m.OriginalFilePath)
+                || !string.IsNullOrWhiteSpace(m.OriginalFileName))
+            .ToList();
+        var fileMatches = matches
+            .Where(m => !string.IsNullOrWhiteSpace(m.ArchivedFilePath) || !string.IsNullOrWhiteSpace(m.OriginalFilePath))
+            .ToList();
         var sessions = _db.GetSessions()
             .GroupBy(s => s.Id, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
@@ -65,13 +74,13 @@ public sealed class ArchiveHealthService
         {
             CheckedAtUtc = DateTime.UtcNow.ToString("O"),
             ArchiveFolder = archiveFolder,
-            TotalMatches = matches.Count
+            TotalMatches = fileMatches.Count
         };
         var issues = new List<ArchiveIssue>();
         var referencedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var countedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var match in matches)
+        foreach (var match in fileMatches)
         {
             var archivedPath = match.ArchivedFilePath ?? string.Empty;
             var normalized = NormalizePath(archivedPath);
@@ -118,7 +127,7 @@ public sealed class ArchiveHealthService
             if (string.Equals(session.Status, "active", StringComparison.OrdinalIgnoreCase)) continue;
             if (string.IsNullOrWhiteSpace(session.ArchivePath)) continue;
             if (Directory.Exists(session.ArchivePath)) continue;
-            if (!matches.Any(m => string.Equals(m.SessionId, session.Id, StringComparison.OrdinalIgnoreCase))) continue;
+            if (!fileMatches.Any(m => string.Equals(m.SessionId, session.Id, StringComparison.OrdinalIgnoreCase))) continue;
 
             report.MissingFolders++;
             issues.Add(new ArchiveIssue

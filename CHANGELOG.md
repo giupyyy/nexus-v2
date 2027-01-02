@@ -2,6 +2,27 @@
 
 Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 
+## [0.17.0] - 2027-01-02
+
+### Added
+
+- **Clips linked to sessions.** Sessions now show a Linked Clips section with thumbnails, filename, time, linked match or session label, in-app Play and Show in folder. Clips are linked automatically by match time and by session time, including tracked matches (Valorant, CS2, League of Legends, Dota 2, PUBG, Rocket League and others) and sessions with no replay file. The session recap and Top Plays also include these clips.
+- **Clear folder pickers.** Replay folder, archive folder, backup folder, Replay Copies folder, Off-PC backup folder and clip folders now show a folder card with the folder name and full path. Use Change Folder or Remove instead of typing raw paths.
+
+### Changed
+
+- **Clip timing setting explained.** The setting is now labelled "Link clips within (minutes)" with a badge and a plain hint: a clip saved up to 15 minutes before or after a match is linked to it and shown in that session. The hint updates as you change the number.
+- **Clips and session views.** Clips page counts and labels now include clips linked to tracked matches or session time. Searches, Insights, Top Plays, session notes and session bundles include those clips. Session detail labels matches clearly and marks manual entries instead of showing them as missing replays.
+
+### Fixed
+
+- **Manual matches are not missing replays.** Archive Health, Archive Guard and session recap no longer flag manual or data-only matches as missing replay files.
+- **Safer imports and manual adds.** A rejected manual match no longer leaves an empty session, and importing only duplicate or live replays no longer creates an empty session or folder.
+- **Session tools keep clip links.** Merge, Move and Split move linked clips with their matches, and Undo restores clips. Restoring deleted sessions, matches and tracked matches restores their clip links.
+- **OBS actions no longer freeze the window.** OBS connection test and Save OBS Clip run off the UI thread.
+- **Consistent session points and health checks.** Session detail tournament points match the session list. Health Check warns about unused replay copies and points to Settings for clip folders.
+- **Safer Replay Copies sync.** Background sync, manual sync and Health Fix share one lock, so they cannot write the same copy at the same time.
+
 ## [0.16.0] - 2027-01-02
 
 ### Added

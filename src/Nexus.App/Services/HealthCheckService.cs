@@ -236,6 +236,11 @@ public sealed class HealthCheckService
             return Item("warn", $"{unmatched} replay copy(ies) are not linked to a NEXUS session.",
                 "Review them in the Replay Copies page or remove old copies there.");
         }
+        if (list.OrphanCount > 0)
+        {
+            return Item("warn", $"{list.OrphanCount} unused replay copy(ies) are not in any session.",
+                "Open Replay Copies to review or remove unused copies.", "replays", "Open Replay Copies");
+        }
         return Item("ok", $"{list.TotalReplays} replay copy(ies) in {Path.GetFileName(status.Folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))}.",
             $"Folder: {status.Folder}. Last sync: {status.Message}");
     }
@@ -275,7 +280,7 @@ public sealed class HealthCheckService
         if (configured.Count == 0)
         {
             return Item("warn", "No clip folders are configured yet.",
-                "Add a folder in Settings or on the Clips page to index your clips.");
+                "Add a clips folder in Settings to index your clips.");
         }
         var missing = configured.Where(f => !Directory.Exists(f)).ToList();
         if (missing.Count > 0)

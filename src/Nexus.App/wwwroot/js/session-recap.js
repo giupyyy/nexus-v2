@@ -1,8 +1,9 @@
 // Session recap shown right after a session stops: totals, best match, replay names and sharing.
 import { invoke } from './bridge.js';
 import { icon } from './icons.js';
-import { esc, fmtDateTime, fmtDuration, toast, openModal } from './ui.js';
+import { esc, fmtDateTime, fmtDuration, fmtRelative, toast, openModal } from './ui.js';
 import { openSessionShareModal } from './share.js';
+import { openClipPlayerModal } from './views/clips.js';
 
 const GAME_NAMES = {
   fortnite: 'Fortnite', valorant: 'Valorant', cs2: 'Counter-Strike 2', lol: 'League of Legends',
@@ -32,6 +33,7 @@ export async function showSessionRecap(sessionId, ctx) {
   const s = recap.session;
   const t = recap.totals || {};
   const replays = Array.isArray(recap.replays) ? recap.replays : [];
+  const clips = Array.isArray(recap.clips) ? recap.clips : [];
   const best = recap.bestMatch;
   let notes = [];
   try {
@@ -61,6 +63,7 @@ export async function showSessionRecap(sessionId, ctx) {
           <span class="stat-chip">Assists <strong>${t.assists ?? 0}</strong></span>
           <span class="stat-chip">K/D <strong>${t.kd !== null && t.kd !== undefined ? Number(t.kd).toFixed(2) : '—'}</strong></span>
           ${t.playedSeconds ? `<span class="stat-chip">Play time <strong>${esc(fmtDuration(t.playedSeconds))}</strong></span>` : ''}
+          ${clips.length ? `<span class="stat-chip">Clips <strong>${clips.length}</strong></span>` : ''}
         </div>
         ${best ? `
           <div class="notice-bar">
@@ -80,6 +83,21 @@ export async function showSessionRecap(sessionId, ctx) {
                       </div>
                       ${(n.nearestMatchLabel || n.nearestClipLabel) ? `<div class="card-sub" style="font-size:11px">Near ${esc(n.nearestMatchLabel || n.nearestClipLabel)}</div>` : ''}
                     </div>
+                  </div>`).join('')}
+              </div>`}
+        </div>
+        <div>
+          <div class="card-title" style="margin-bottom:6px">${icon('clips', 14)}<span>Linked clips (${clips.length})</span></div>
+          ${clips.length === 0
+            ? `<div class="mini-empty">${icon('info', 15)}<span>No clips linked to this session yet. Clips saved near match times show here automatically.</span></div>`
+            : `<div class="data-list" style="max-height:190px;overflow:auto" id="recap-clips">
+                ${clips.map((c) => `
+                  <div class="data-row" style="padding:8px 10px">
+                    <div class="data-row-main">
+                      <div class="data-row-title" style="font-size:12px">${esc(c.fileName)}</div>
+                      <div class="data-row-sub">${esc(fmtDateTime(c.modifiedAtUtc || c.createdAtUtc || ''))}${c.matchLabel || c.trackedMatchLabel ? ` · ${esc(c.matchLabel || c.trackedMatchLabel)}` : c.modifiedAtUtc ? ` · ${esc(fmtRelative(c.modifiedAtUtc))}` : ''}</div>
+                    </div>
+                    <button class="btn btn-sm recap-play-clip" type="button" data-id="${esc(c.id)}">${icon('play', 13)}<span>Play</span></button>
                   </div>`).join('')}
               </div>`}
         </div>
@@ -114,6 +132,12 @@ export async function showSessionRecap(sessionId, ctx) {
           if (!path) return;
           try { await invoke('replays:open', { path }); }
           catch (err) { toast(err.message || 'Could not open the replay file.', 'warn'); }
+        });
+      });
+      el.querySelectorAll('.recap-play-clip').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const clip = clips.find((c) => c.id === btn.dataset.id);
+          if (clip) openClipPlayerModal(clip, [], async () => {});
         });
       });
       el.querySelector('#recap-open-folder')?.addEventListener('click', async () => {

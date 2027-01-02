@@ -326,16 +326,17 @@ public sealed class InsightsService
                 return when != DateTime.MinValue && when >= start && when <= now;
             })
             .OrderByDescending(c => c.IsFavorite)
-            .ThenByDescending(c => !string.IsNullOrWhiteSpace(c.MatchId))
+            .ThenByDescending(c => !string.IsNullOrWhiteSpace(c.MatchId) || !string.IsNullOrWhiteSpace(c.TrackedMatchId) || !string.IsNullOrWhiteSpace(c.SessionId))
             .ThenByDescending(c => ParseUtc(c.CreatedAtUtc))
             .Take(5)
             .Select(c => new InsightsTopClip
             {
                 Id = c.Id,
                 FileName = c.FileName,
-                MatchLabel = c.MatchLabel,
+                MatchLabel = !string.IsNullOrWhiteSpace(c.MatchLabel) ? c.MatchLabel
+                    : !string.IsNullOrWhiteSpace(c.TrackedMatchLabel) ? c.TrackedMatchLabel : c.SessionName,
                 IsFavorite = c.IsFavorite,
-                HasMatchLink = !string.IsNullOrWhiteSpace(c.MatchId),
+                HasMatchLink = !string.IsNullOrWhiteSpace(c.MatchId) || !string.IsNullOrWhiteSpace(c.TrackedMatchId) || !string.IsNullOrWhiteSpace(c.SessionId),
                 CreatedAtUtc = c.CreatedAtUtc
             })
             .ToList();

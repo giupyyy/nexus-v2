@@ -60,7 +60,8 @@ public sealed class SessionNotesService
         var matches = _db.GetMatches(session.Id, null);
         var matchIds = new HashSet<string>(matches.Select(m => m.Id), StringComparer.OrdinalIgnoreCase);
         var clips = _db.GetClips()
-            .Where(c => !string.IsNullOrWhiteSpace(c.MatchId) && matchIds.Contains(c.MatchId!))
+            .Where(c => string.Equals(c.SessionId, session.Id, StringComparison.OrdinalIgnoreCase)
+                || (!string.IsNullOrWhiteSpace(c.MatchId) && matchIds.Contains(c.MatchId!)))
             .ToList();
         var matchTimes = matches
             .Select(m => (Match: m, Time: ParseUtc(m.RecordedAtUtc)))

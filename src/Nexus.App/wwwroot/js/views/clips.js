@@ -21,23 +21,27 @@ export async function renderClips(root, ctx, options = {}) {
     const searchWasFocused = document.activeElement?.id === 'cl-search';
     const caret = searchWasFocused ? { start: document.activeElement.selectionStart, end: document.activeElement.selectionEnd } : null;
     const groups = Array.from(new Set(clips.map((c) => c.folderGroup))).sort();
+    const isLinked = (c) => Boolean(c.matchId || c.trackedMatchId || c.sessionId);
+    const linkText = (c) => c.matchLabel || c.trackedMatchLabel || (c.sessionName ? `Session · ${c.sessionName}` : '');
+    const isSuggested = (c) => !isLinked(c) && Boolean(c.suggestedMatchId || c.suggestedTrackedMatchId || c.suggestedSessionId);
     const filtered = clips.filter((c) => {
       if (folderFilter !== 'ALL' && c.folderGroup !== folderFilter) return false;
       if (favOnly && !c.isFavorite) return false;
       if (search) {
         const q = search.toLowerCase();
-        if (!`${c.fileName} ${c.folderGroup} ${c.tags} ${c.matchLabel || ''}`.toLowerCase().includes(q)) return false;
+        if (!`${c.fileName} ${c.folderGroup} ${c.tags} ${linkText(c)}`
+          .toLowerCase().includes(q)) return false;
       }
       return true;
     });
-    const suggestedCount = clips.filter((c) => !c.matchId && c.suggestedMatchId).length;
+    const suggestedCount = clips.filter(isSuggested).length;
 
     root.innerHTML = `
       <div class="stack-16">
         <div class="row-between" style="flex-wrap:wrap;gap:12px">
           <div class="row-wrap">
             <span class="stat-chip">Total <strong>${clips.length}</strong></span>
-            <span class="stat-chip">Linked <strong>${clips.filter((c) => c.matchId).length}</strong></span>
+            <span class="stat-chip">Linked <strong>${clips.filter(isLinked).length}</strong></span>
             ${suggestedCount > 0 ? `<span class="stat-chip" style="color:var(--accent-cyan)">Suggested links <strong>${suggestedCount}</strong></span>` : ''}
             ${obs?.enabled ? `<span class="stat-chip" style="color:var(--accent-cyan)">OBS <strong>On</strong></span>` : ''}
           </div>
@@ -81,10 +85,10 @@ export async function renderClips(root, ctx, options = {}) {
                     <div class="clip-name" title="${esc(c.fileName)}">${esc(c.fileName)}</div>
                     <div style="font-size:11px;color:var(--text-muted)">${fmtDateTime(c.modifiedAtUtc)}</div>
                     <div class="row-between" style="margin-top:2px">
-                      ${c.matchLabel
-                        ? `<span class="badge badge-cyan">${icon('link', 10)} ${esc(c.matchLabel)}</span>`
+                      ${linkText(c)
+                        ? `<span class="badge badge-cyan">${icon('link', 10)} ${esc(linkText(c))}</span>`
                         : c.suggestedMatchLabel
-                          ? `<button class="btn btn-xs btn-cyan cl-accept-link" data-id="${esc(c.id)}" type="button">${icon('link', 11)} Link ${esc(c.suggestedMatchLabel.split(' · ')[0])}</button>`
+                          ? `<button class="btn btn-xs btn-cyan cl-accept-link" data-id="${esc(c.id)}" type="button" title="Link this clip automatically">${icon('link', 11)} Link ${esc(c.suggestedMatchLabel.split(' · ')[0])}</button>`
                           : `<span class="badge">Unlinked</span>`}
                       <div class="row" style="gap:2px">
                         <button class="icon-btn cl-reveal" data-path="${esc(c.filePath)}" title="Copy clip path" style="width:26px;height:26px">${icon('copy', 13)}</button>
@@ -243,9 +247,15 @@ export function openClipPlayerModal(clip, matches, onUpdated) {
       </div>
       <div class="form-grid-2">
         <div class="field">
-          <label class="field-label">Linked Match</label>
+          <label class="field-label">Linked match</label>
+          ${clip.trackedMatchId && !clip.matchId
+            ? `<div class="set-hint" style="margin-bottom:4px">Auto-linked to tracked match${clip.trackedMatchLabel ? `: ${esc(clip.trackedMatchLabel)}` : ''}. Pick an archived match to change it.</div>`
+            : clip.sessionId && !clip.matchId && !clip.trackedMatchId
+              ? `<div class="set-hint" style="margin-bottom:4px">Linked by session time${clip.sessionName ? `: ${esc(clip.sessionName)}` : ''}. Pick an archived match to change it.</div>`
+              : ''}
           <select class="select" id="cp-match">
-            <option value="">Unlinked</option>
+            <option value="">${(clip.trackedMatchId || (clip.sessionId && !clip.matchId)) ? 'Keep current automatic link' : 'Unlinked'}</option>
+            ${(clip.trackedMatchId || (clip.sessionId && !clip.matchId)) ? '<option value="__unlink__">Remove link</option>' : ''}
             ${(matches || []).map((m) => `<option value="${esc(m.id)}" ${m.id === clip.matchId ? 'selected' : ''}>${esc(m.label)}${m.sessionName ? ` · ${esc(m.sessionName)}` : ''}</option>`).join('')}
           </select>
         </div>
@@ -275,9 +285,11 @@ export function openClipPlayerModal(clip, matches, onUpdated) {
         if (btn.disabled) return;
         btn.disabled = true;
         try {
+          const chosen = el.querySelector('#cp-match').value || '';
           await invoke('clips:update', {
             id: clip.id,
-            matchId: el.querySelector('#cp-match').value || null,
+            matchId: chosen === '__unlink__' ? null : (chosen || null),
+            unlink: chosen === '__unlink__',
             isFavorite: el.querySelector('#cp-fav').checked,
             tags: el.querySelector('#cp-tags').value.trim(),
             notes: el.querySelector('#cp-notes').value.trim()

@@ -4,7 +4,7 @@
 ; User data in %LOCALAPPDATA%\NEXUS is never removed by the uninstaller.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.16.0"
+  #define MyAppVersion "0.17.0"
 #endif
 
 #define MyAppName "NEXUS"

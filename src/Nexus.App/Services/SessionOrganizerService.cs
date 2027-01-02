@@ -42,6 +42,7 @@ internal sealed class SessionOrganizerUndoPayload
     public List<SessionOrganizerItemRef> Matches { get; set; } = new();
     public List<SessionOrganizerItemRef> Tracked { get; set; } = new();
     public List<SessionOrganizerItemRef> Notes { get; set; } = new();
+    public List<SessionOrganizerItemRef> Clips { get; set; } = new();
     public string? CreatedSessionId { get; set; }
 }
 
@@ -80,10 +81,14 @@ public sealed class SessionOrganizerService
             payload.Matches = ReadItemRefs(conn, tx, "matches", sourceId, null);
             payload.Tracked = ReadItemRefs(conn, tx, "tracked_matches", sourceId, null);
             payload.Notes = ReadItemRefs(conn, tx, "session_notes", sourceId, null);
+            // Clips linked to the source session (or its matches) must follow the merge, not point at a deleted session.
+            payload.Clips = ReadClipRefs(conn, tx, "session_id = $sid", ("$sid", sourceId));
 
             foreach (var item in payload.Matches) UpdateItemSession(conn, tx, "matches", item.Id, targetId);
             foreach (var item in payload.Tracked) UpdateItemSession(conn, tx, "tracked_matches", item.Id, targetId);
             foreach (var item in payload.Notes) UpdateItemSession(conn, tx, "session_notes", item.Id, targetId);
+            Exec(conn, tx, "UPDATE clips SET session_id = $dest WHERE session_id = $src OR match_id IN (SELECT id FROM matches WHERE session_id = $dest) OR tracked_match_id IN (SELECT id FROM tracked_matches WHERE session_id = $dest)",
+                ("$dest", targetId), ("$src", sourceId));
             Exec(conn, tx, "DELETE FROM sessions WHERE id = $id", ("$id", sourceId));
             InsertUndo(conn, tx, undoId, payload);
 
@@ -150,8 +155,10 @@ public sealed class SessionOrganizerService
 
             if (createdId != null) InsertCreatedSession(conn, tx, createdId, destinationName, source);
             var destinationId = createdId ?? existingTarget!.Id;
+            payload.Clips = ReadClipsForMatchItems(conn, tx, payload.Matches.Select(m => m.Id), payload.Tracked.Select(t => t.Id));
             foreach (var item in payload.Matches) UpdateItemSession(conn, tx, "matches", item.Id, destinationId);
             foreach (var item in payload.Tracked) UpdateItemSession(conn, tx, "tracked_matches", item.Id, destinationId);
+            MoveClipSession(conn, tx, payload.Clips, destinationId);
             var undoId = NewUndoId();
             InsertUndo(conn, tx, undoId, payload);
 
@@ -200,8 +207,10 @@ public sealed class SessionOrganizerService
             var createdId = Guid.NewGuid().ToString("N");
             payload.CreatedSessionId = createdId;
             InsertCreatedSession(conn, tx, createdId, name, source);
+            payload.Clips = ReadClipsForMatchItems(conn, tx, payload.Matches.Select(m => m.Id), payload.Tracked.Select(t => t.Id));
             foreach (var item in payload.Matches) UpdateItemSession(conn, tx, "matches", item.Id, createdId);
             foreach (var item in payload.Tracked) UpdateItemSession(conn, tx, "tracked_matches", item.Id, createdId);
+            MoveClipSession(conn, tx, payload.Clips, createdId);
             var undoId = NewUndoId();
             InsertUndo(conn, tx, undoId, payload);
 
@@ -237,6 +246,7 @@ public sealed class SessionOrganizerService
             foreach (var item in payload.Matches) UpdateItemSession(conn, tx, "matches", item.Id, item.SessionId);
             foreach (var item in payload.Tracked) UpdateItemSession(conn, tx, "tracked_matches", item.Id, item.SessionId);
             foreach (var item in payload.Notes) UpdateItemSession(conn, tx, "session_notes", item.Id, item.SessionId);
+            foreach (var item in payload.Clips) UpdateClipSession(conn, tx, item.Id, item.SessionId);
             if (!string.IsNullOrWhiteSpace(payload.CreatedSessionId))
                 Exec(conn, tx, "DELETE FROM sessions WHERE id = $id", ("$id", payload.CreatedSessionId));
             Exec(conn, tx, "DELETE FROM session_tools_undo WHERE id = $id", ("$id", undoId));
@@ -394,6 +404,76 @@ public sealed class SessionOrganizerService
     {
         if (table != "matches" && table != "tracked_matches" && table != "session_notes")
             throw new ArgumentException("Unsupported table: " + table);
+    }
+
+    private static List<SessionOrganizerItemRef> ReadClipRefs(
+        SqliteConnection conn, SqliteTransaction tx, string whereSql, params (string Name, object? Value)[] args)
+    {
+        var rows = new List<SessionOrganizerItemRef>();
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = $"SELECT id, session_id FROM clips WHERE {whereSql}";
+        foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+        {
+            rows.Add(new SessionOrganizerItemRef
+            {
+                Id = r.GetString(0),
+                SessionId = r.IsDBNull(1) ? null : r.GetString(1)
+            });
+        }
+        return rows;
+    }
+
+    private static List<SessionOrganizerItemRef> ReadClipsForMatchItems(
+        SqliteConnection conn, SqliteTransaction tx, IEnumerable<string> matchIds, IEnumerable<string> trackedIds)
+    {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var id in matchIds.Concat(trackedIds))
+            if (!string.IsNullOrWhiteSpace(id)) ids.Add(id);
+        if (ids.Count == 0) return new List<SessionOrganizerItemRef>();
+        var rows = new List<SessionOrganizerItemRef>();
+        foreach (var clip in _ReadAllClipRefs(conn, tx))
+        {
+            if (clip.MatchKey != null && ids.Contains(clip.MatchKey)) rows.Add(clip.Ref);
+            else if (clip.TrackedKey != null && ids.Contains(clip.TrackedKey)) rows.Add(clip.Ref);
+        }
+        return rows;
+    }
+
+    private static List<(SessionOrganizerItemRef Ref, string? MatchKey, string? TrackedKey)> _ReadAllClipRefs(SqliteConnection conn, SqliteTransaction tx)
+    {
+        var rows = new List<(SessionOrganizerItemRef, string?, string?)>();
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT id, session_id, match_id, tracked_match_id FROM clips";
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+        {
+            var item = new SessionOrganizerItemRef
+            {
+                Id = r.GetString(0),
+                SessionId = r.IsDBNull(1) ? null : r.GetString(1)
+            };
+            rows.Add((item, r.IsDBNull(2) ? null : r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3)));
+        }
+        return rows;
+    }
+
+    private static void MoveClipSession(SqliteConnection conn, SqliteTransaction tx, List<SessionOrganizerItemRef> clips, string destinationId)
+    {
+        foreach (var clip in clips) UpdateClipSession(conn, tx, clip.Id, destinationId);
+    }
+
+    private static void UpdateClipSession(SqliteConnection conn, SqliteTransaction tx, string clipId, string? sessionId)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "UPDATE clips SET session_id = $sid WHERE id = $id";
+        cmd.Parameters.AddWithValue("$sid", string.IsNullOrWhiteSpace(sessionId) ? DBNull.Value : sessionId);
+        cmd.Parameters.AddWithValue("$id", clipId);
+        cmd.ExecuteNonQuery();
     }
 
     private static void Exec(SqliteConnection conn, SqliteTransaction tx, string sql, params (string Name, object? Value)[] args)

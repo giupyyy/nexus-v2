@@ -1325,6 +1325,12 @@ async function main() {
       clipChecked: document.getElementById('set-clip-autolink')?.checked,
       autoChecked: document.getElementById('set-auto-import')?.checked,
       pickBtn: !!document.getElementById('pick-backup-folder'),
+      windowLabel: document.querySelector('label[for="set-window"]')?.textContent?.trim() || '',
+      windowHint: document.getElementById('clip-window-hint')?.textContent?.trim() || '',
+      windowBadge: document.getElementById('clip-window-badge')?.textContent?.trim() || '',
+      backupCard: !!document.querySelector('.folder-card[data-folder-card="set-backup-folder"]'),
+      backupCardPath: document.querySelector('.folder-card[data-folder-card="set-backup-folder"] #set-backup-folder-fpath')?.textContent?.trim() || '',
+      hiddenInputs: !!document.querySelector('input.sr-only#set-backup-folder'),
       rollback: before.rollback || null,
       rollbackRow: !!document.getElementById('set-rollback-row')
     };
@@ -1367,6 +1373,8 @@ async function main() {
   await sleep(300);
   check('Custom backup folder, auto-import/clip-auto-link toggles and restore preview work',
     settingsNew.autoImport && settingsNew.clipAutoLink && settingsNew.clipChecked === true && settingsNew.autoChecked === false && settingsNew.pickBtn &&
+    /Link clips within \(minutes\)/i.test(settingsNew.windowLabel) && /15 minutes before or after a match/i.test(settingsNew.windowHint) && /15 min before/i.test(settingsNew.windowBadge) &&
+    settingsNew.backupCard && settingsNew.backupCardPath === customBackupDir && settingsNew.hiddenInputs &&
     !!settingsNew.rollback && typeof settingsNew.rollback.available === 'boolean' && (settingsNew.rollback.available ? settingsNew.rollbackRow : !settingsNew.rollbackRow) &&
     savedBackupFolder === customBackupDir && autoToggleOn?.after === true && savedAutoOn === true && savedAutoOff === false &&
     clipToggleOff?.before === true && clipToggleOff?.after === false && savedClipOff === false && savedClipOn === true &&
@@ -1435,6 +1443,11 @@ async function main() {
   }
   await click('.ses-pick[data-id="smoke-sess-fn"]');
   await sleep(700);
+  await waitFor(`document.querySelectorAll('.ses-clip-card').length >= 1`, 5000);
+  const sessionClipsUi = await evaluate(`({ section: !!document.getElementById('ses-clips-section'), grid: !!document.getElementById('ses-clips-grid'), cards: document.querySelectorAll('.ses-clip-card').length, count: document.getElementById('ses-clips-count')?.textContent?.trim() || '', play: document.querySelectorAll('.ses-clip-play').length, reveal: document.querySelectorAll('.ses-clip-reveal').length, link: (document.querySelector('.ses-clip-link')?.textContent || '').trim(), clipChip: [...document.querySelectorAll('.stat-chip')].some(c => /Clips/.test(c.textContent || '') && /[1-9]/.test(c.textContent || '')), name: document.querySelector('.ses-clip-name')?.textContent?.trim() || '' })`);
+  check('Session detail lists clips linked to its matches with Play and folder actions',
+    sessionClipsUi.section && sessionClipsUi.grid && sessionClipsUi.cards >= 1 && Number(sessionClipsUi.count) >= 1 && sessionClipsUi.play >= 1 && sessionClipsUi.reveal >= 1 && sessionClipsUi.link.includes('Game 1') && sessionClipsUi.clipChip && sessionClipsUi.name === 'smoke-clip.mp4',
+    JSON.stringify(sessionClipsUi));
   const beforeRenameUi = await evaluate(`(document.querySelector('#ses-archive-table')?.innerText || '').includes('Game 01 - demo.replay')`);
   await click('#ses-edit-btn');
   await waitFor(`!!document.getElementById('es-name')`, 3000);
@@ -1715,9 +1728,10 @@ async function main() {
     JSON.stringify({ savedProfileName, avatarPipeline, avatarShown }));
   check('Share image includes the saved avatar picture', avatarShare.hasAvatar && avatarShare.w === 1200 && avatarShare.bytes > 10000, JSON.stringify(avatarShare));
 
-  const clipFolderShown = await evaluate(`(document.getElementById('clip-folders-list')?.innerText || '').includes('clips')`);
+  const clipFolderUi = await evaluate(`({ shown: (document.getElementById('clip-folders-list')?.innerText || '').includes('clips'), cards: document.querySelectorAll('#clip-folders-list .folder-card').length, removeBtns: document.querySelectorAll('#clip-folders-list .rm-clip-folder').length, hint: !!document.getElementById('clip-window-hint'), badge: !!document.getElementById('clip-window-badge') })`);
+  const clipFolderShown = clipFolderUi.shown;
   const updateSettings = await evaluate(`({ autoToggle: !!document.getElementById('set-auto-update'), hasCheck: !!document.getElementById('btn-check-updates'), versionText: document.querySelector('.set-update-row')?.innerText || '' })`);
-  check('Settings has forced updates (no opt-out), version and clip folders', clipFolderShown && !updateSettings.autoToggle && updateSettings.hasCheck && /NEXUS v\d+\.\d+\.\d+/.test(updateSettings.versionText), JSON.stringify({ clipFolderShown, updateSettings }));
+  check('Settings has forced updates (no opt-out), version and clip folder cards with a clear timing hint', clipFolderUi.shown && clipFolderUi.cards >= 1 && clipFolderUi.removeBtns >= 1 && clipFolderUi.hint && clipFolderUi.badge && !updateSettings.autoToggle && updateSettings.hasCheck && /NEXUS v\d+\.\d+\.\d+/.test(updateSettings.versionText), JSON.stringify({ clipFolderUi, clipFolderShown, updateSettings }));
 
   await click('#set-avatar-remove');
   await sleep(1000);
@@ -1853,9 +1867,9 @@ async function main() {
   writeFileSync(orphanMirrorFile, Buffer.from('unused replay copy'));
   await nav('replays');
   await waitFor(`!!document.getElementById('mirror-sessions-card')`, 6000);
-  const mirrorUi = await evaluate(`({ title: document.querySelector('#view-root')?.innerText || '', folder: document.getElementById('mirror-folder')?.value || '', openBtn: document.querySelectorAll('.mirror-open-replay').length, syncBtn: !!document.getElementById('mirror-sync'), verifyBtn: !!document.getElementById('mirror-verify'), restoreBtn: !!document.getElementById('mirror-test-restore'), clipsToggle: !!document.getElementById('mirror-clips'), clipsCard: !!document.getElementById('mirror-clips-card'), gameHeaders: document.querySelectorAll('.mirror-game-head').length, orphanRows: document.querySelectorAll('.mirror-orphan-row').length, orphanCard: !!document.getElementById('mirror-orphans-card') })`);
+  const mirrorUi = await evaluate(`({ title: document.querySelector('#view-root')?.innerText || '', folder: document.getElementById('mirror-folder')?.value || '', folderCard: !!document.querySelector('.folder-card[data-folder-card="mirror-folder"]'), folderPathShown: (document.querySelector('#mirror-folder-fpath')?.textContent || '').includes('Nexus Replays'), openBtn: document.querySelectorAll('.mirror-open-replay').length, syncBtn: !!document.getElementById('mirror-sync'), verifyBtn: !!document.getElementById('mirror-verify'), restoreBtn: !!document.getElementById('mirror-test-restore'), clipsToggle: !!document.getElementById('mirror-clips'), clipsCard: !!document.getElementById('mirror-clips-card'), gameHeaders: document.querySelectorAll('.mirror-game-head').length, orphanRows: document.querySelectorAll('.mirror-orphan-row').length, orphanCard: !!document.getElementById('mirror-orphans-card') })`);
   check('Replay Copies view groups games, shows unused copies and has no clips options',
-    mirrorUi.folder === mirrorRoot && mirrorUi.openBtn >= 1 && mirrorUi.syncBtn && mirrorUi.verifyBtn && mirrorUi.restoreBtn && !mirrorUi.clipsToggle && !mirrorUi.clipsCard && /Nexus Replays/.test(mirrorUi.title) && /Game name/.test(mirrorUi.title) && /only for replays/.test(mirrorUi.title) && mirrorUi.gameHeaders >= 2 && mirrorUi.orphanRows >= 1 && mirrorUi.orphanCard,
+    mirrorUi.folder === mirrorRoot && mirrorUi.folderCard && mirrorUi.folderPathShown && mirrorUi.openBtn >= 1 && mirrorUi.syncBtn && mirrorUi.verifyBtn && mirrorUi.restoreBtn && !mirrorUi.clipsToggle && !mirrorUi.clipsCard && /Nexus Replays/.test(mirrorUi.title) && /Game name/.test(mirrorUi.title) && /only for replays/.test(mirrorUi.title) && mirrorUi.gameHeaders >= 2 && mirrorUi.orphanRows >= 1 && mirrorUi.orphanCard,
     JSON.stringify({ folder: mirrorUi.folder, openBtn: mirrorUi.openBtn, syncBtn: mirrorUi.syncBtn, clipsToggle: mirrorUi.clipsToggle, gameHeaders: mirrorUi.gameHeaders, orphanRows: mirrorUi.orphanRows }));
   const activeMirrorCopy = mirrorState.list?.sessions?.[0]?.replays?.[0]?.path || '';
   const orphanApi = await evaluate(`(async () => {
@@ -2047,9 +2061,9 @@ async function main() {
 
   await nav('data');
   await waitFor(`!!document.getElementById('health-check-card') && !!document.getElementById('offpc-backup-card')`, 7000);
-  const healthUi = await evaluate(`({ healthCard: !!document.getElementById('health-check-card'), healthRows: document.querySelectorAll('.health-check-row').length, overall: document.getElementById('health-overall-badge')?.textContent?.trim() || '', offpcCard: !!document.getElementById('offpc-backup-card'), offpcFolder: !!document.getElementById('offpc-folder'), offpcExport: !!document.getElementById('offpc-export'), offpcTest: !!document.getElementById('offpc-test') })`);
-  check('Data view shows the full health check and off-PC backup controls',
-    healthUi.healthCard && healthUi.healthRows >= 8 && healthUi.overall.length > 0 && healthUi.offpcCard && healthUi.offpcFolder && healthUi.offpcExport && healthUi.offpcTest,
+  const healthUi = await evaluate(`({ healthCard: !!document.getElementById('health-check-card'), healthRows: document.querySelectorAll('.health-check-row').length, overall: document.getElementById('health-overall-badge')?.textContent?.trim() || '', offpcCard: !!document.getElementById('offpc-backup-card'), offpcFolder: !!document.getElementById('offpc-folder'), offpcFolderCard: !!document.querySelector('.folder-card[data-folder-card="offpc-folder"]'), offpcExport: !!document.getElementById('offpc-export'), offpcTest: !!document.getElementById('offpc-test') })`);
+  check('Data view shows the full health check and off-PC backup folder card',
+    healthUi.healthCard && healthUi.healthRows >= 8 && healthUi.overall.length > 0 && healthUi.offpcCard && healthUi.offpcFolder && healthUi.offpcFolderCard && healthUi.offpcExport && healthUi.offpcTest,
     JSON.stringify(healthUi));
   rmSync(offPcFolder, { recursive: true, force: true });
 

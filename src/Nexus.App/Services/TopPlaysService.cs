@@ -73,9 +73,11 @@ public sealed class TopPlaysService
 
         foreach (var clip in clips)
         {
-            if (string.IsNullOrWhiteSpace(clip.MatchId) || !matchById.TryGetValue(clip.MatchId, out var match)) continue;
-            if (!string.IsNullOrWhiteSpace(match.SessionId))
-                sessionCounts[match.SessionId!] = sessionCounts.TryGetValue(match.SessionId!, out var sc) ? sc + 1 : 1;
+            string? sid = clip.SessionId;
+            if (string.IsNullOrWhiteSpace(sid) && !string.IsNullOrWhiteSpace(clip.MatchId) && matchById.TryGetValue(clip.MatchId, out var match))
+                sid = match.SessionId;
+            if (!string.IsNullOrWhiteSpace(sid))
+                sessionCounts[sid] = sessionCounts.TryGetValue(sid, out var sc) ? sc + 1 : 1;
         }
 
         var tournamentCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -87,7 +89,9 @@ public sealed class TopPlaysService
                     || (!string.IsNullOrWhiteSpace(m.SessionId) && sessionIds.Contains(m.SessionId!)))
                 .Select(m => m.Id)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            tournamentCounts[t.Id] = clips.Count(c => !string.IsNullOrWhiteSpace(c.MatchId) && matchIds.Contains(c.MatchId!));
+            tournamentCounts[t.Id] = clips.Count(c =>
+                (!string.IsNullOrWhiteSpace(c.MatchId) && matchIds.Contains(c.MatchId!))
+                || (!string.IsNullOrWhiteSpace(c.SessionId) && sessionIds.Contains(c.SessionId!)));
         }
 
         return new TopPlaysScopes
@@ -121,19 +125,21 @@ public sealed class TopPlaysService
 
         var sessions = _db.GetSessions();
         var matches = new List<MatchRecord>();
+        HashSet<string> targetSessionIds;
         if (kind == "session")
         {
             var session = sessions.FirstOrDefault(s => string.Equals(s.Id, id, StringComparison.OrdinalIgnoreCase));
             if (session == null) throw new InvalidOperationException("Session was not found.");
             result.Title = session.Name;
             matches = _db.GetMatches(session.Id, null);
+            targetSessionIds = new HashSet<string>(new[] { session.Id }, StringComparer.OrdinalIgnoreCase);
         }
         else
         {
             var tournament = _db.GetTournaments().FirstOrDefault(t => string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase));
             if (tournament == null) throw new InvalidOperationException("Tournament was not found.");
             result.Title = tournament.Name;
-            var sessionIds = sessions
+            targetSessionIds = sessions
                 .Where(s => string.Equals(s.TournamentId, id, StringComparison.OrdinalIgnoreCase))
                 .Select(s => s.Id)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -141,7 +147,7 @@ public sealed class TopPlaysService
             foreach (var match in _db.GetMatches())
             {
                 if (!string.Equals(match.TournamentId, id, StringComparison.OrdinalIgnoreCase)
-                    && !(match.SessionId != null && sessionIds.Contains(match.SessionId)))
+                    && !(match.SessionId != null && targetSessionIds.Contains(match.SessionId)))
                     continue;
                 if (seen.Add(match.Id)) matches.Add(match);
             }
@@ -149,15 +155,17 @@ public sealed class TopPlaysService
 
         var matchById = matches.GroupBy(m => m.Id, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        // Include clips linked by archived match, tracked match or session time.
         var clips = _db.GetClips()
-            .Where(c => !string.IsNullOrWhiteSpace(c.MatchId) && matchById.ContainsKey(c.MatchId!))
+            .Where(c => (!string.IsNullOrWhiteSpace(c.MatchId) && matchById.ContainsKey(c.MatchId!))
+                || (!string.IsNullOrWhiteSpace(c.SessionId) && targetSessionIds.Contains(c.SessionId!)))
             .ToList();
         result.TotalLinked = clips.Count;
 
         var plays = new List<TopPlayItem>();
         foreach (var clip in clips)
         {
-            var match = matchById[clip.MatchId!];
+            MatchRecord? match = !string.IsNullOrWhiteSpace(clip.MatchId) && matchById.TryGetValue(clip.MatchId!, out var foundMatch) ? foundMatch : null;
             var item = new TopPlayItem
             {
                 ClipId = clip.Id,
@@ -170,22 +178,26 @@ public sealed class TopPlaysService
                 IsFavorite = clip.IsFavorite,
                 Tags = clip.Tags,
                 Notes = clip.Notes,
-                MatchId = match.Id,
-                MatchLabel = match.Label,
-                Placement = match.Placement,
-                Eliminations = match.Eliminations
+                MatchId = match?.Id ?? clip.MatchId,
+                MatchLabel = !string.IsNullOrWhiteSpace(match?.Label)
+                    ? match!.Label
+                    : !string.IsNullOrWhiteSpace(clip.TrackedMatchLabel)
+                        ? clip.TrackedMatchLabel!
+                        : !string.IsNullOrWhiteSpace(clip.SessionName) ? clip.SessionName! : clip.FileName,
+                Placement = match?.Placement,
+                Eliminations = match?.Eliminations
             };
             if (clip.IsFavorite)
             {
                 item.Score += 50;
                 item.Reasons.Add("Favorite clip");
             }
-            if (match.Placement == 1)
+            if (match?.Placement == 1)
             {
                 item.Score += 30;
                 item.Reasons.Add("Won match");
             }
-            if (match.Eliminations.HasValue)
+            if (match?.Eliminations.HasValue == true)
             {
                 if (match.Eliminations.Value >= 10)
                 {

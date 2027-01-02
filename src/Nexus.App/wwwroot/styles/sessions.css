@@ -101,3 +101,98 @@
 .ses-row-sub { font-size: 10.5px; color: var(--text-muted); margin-top: 2px; }
 #ses-tracked-table td.num, #ses-tracked-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .ses-archive-file { display: block; max-width: 170px; min-width: 120px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 10.5px; color: var(--text-muted); }
+
+/* Linked clips inside a session */
+.ses-clips-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 10px;
+}
+.ses-clip-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.022);
+  transition: border-color 0.15s, transform 0.15s, background 0.15s;
+}
+.ses-clip-card:hover {
+  border-color: var(--accent-border);
+  background: rgba(255, 255, 255, 0.04);
+  transform: translateY(-1px);
+}
+.ses-clip-thumb {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  aspect-ratio: 16 / 9;
+  min-height: 84px;
+  background: linear-gradient(135deg, rgba(124, 92, 255, 0.16), rgba(56, 189, 248, 0.08));
+  cursor: pointer;
+  overflow: hidden;
+}
+.ses-clip-thumb .clip-thumb-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.ses-clip-thumb .clip-play-btn {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(9, 11, 14, 0.72);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+.ses-clip-thumb .clip-thumb-bottom {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  padding: 6px 8px;
+  font-size: 10.5px;
+  color: #fff;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.68));
+}
+.ses-clip-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 10px 10px;
+  min-width: 0;
+}
+.ses-clip-name {
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ses-clip-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+.ses-clip-link {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ses-clip-actions { gap: 5px; margin-top: 2px; }
+@media (max-width: 720px) {
+  .ses-clips-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+}

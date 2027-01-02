@@ -160,6 +160,17 @@ public sealed partial class NexusBridge : IDisposable
                 var rollbackResult = StartRollbackUpdate();
                 return JsonSerializer.Serialize(new { type = "response", id = reqId, ok = true, result = rollbackResult }, JsonOpts);
             }
+            if (method == "obs:test")
+            {
+                // OBS network calls can take several seconds; keep them off the UI thread.
+                var obsTestResult = await Task.Run(() => ObsClips.TestConnection()).ConfigureAwait(false);
+                return JsonSerializer.Serialize(new { type = "response", id = reqId, ok = true, result = obsTestResult }, JsonOpts);
+            }
+            if (method == "obs:saveClip")
+            {
+                var obsSaveResult = await Task.Run(() => ObsSaveClipAction()).ConfigureAwait(false);
+                return JsonSerializer.Serialize(new { type = "response", id = reqId, ok = true, result = obsSaveResult }, JsonOpts);
+            }
 
             object? result = method switch
             {
@@ -887,7 +898,6 @@ public sealed partial class NexusBridge : IDisposable
         var session = _db.GetSessionById(id);
         if (session == null) return null;
         var matches = GetMatches(id, null);
-        session.TotalPoints = Math.Round(matches.Sum(m => m.ComputedPoints), 2);
         // Fortnite replays keep a tracked copy of the same replay hash. Keep the archived row as the single source.
         var archivedHashes = new HashSet<string>(
             matches.Where(m => !string.IsNullOrWhiteSpace(m.FileHash)).Select(m => m.FileHash),
@@ -896,7 +906,17 @@ public sealed partial class NexusBridge : IDisposable
             .Where(m => string.Equals(m.SessionId, id, StringComparison.OrdinalIgnoreCase))
             .Where(m => string.IsNullOrWhiteSpace(m.ExternalId) || !archivedHashes.Contains(m.ExternalId))
             .ToList();
-        return new { session, matches, tracked };
+        // Keep detail points in line with the session list (archived + tracked tournament points).
+        double points = matches.Sum(m => m.ComputedPoints);
+        if (!string.IsNullOrWhiteSpace(session.TournamentId))
+        {
+            var tournament = _db.GetTournaments().FirstOrDefault(t => string.Equals(t.Id, session.TournamentId, StringComparison.OrdinalIgnoreCase));
+            if (tournament != null) points += tracked.Sum(t => TournamentService.CalculateTrackedMatchPoints(t, tournament.Scoring));
+        }
+        session.TotalPoints = Math.Round(points, 2);
+        List<ClipRecord> clips = new();
+        try { clips = _clips.GetSessionClips(id, autoLink: _settings.Current.ClipAutoLink && ClipsEnabled()); } catch { }
+        return new { session, matches, tracked, clips };
     }
 
     // ---------- Compare tab ----------
@@ -1301,13 +1321,18 @@ public sealed partial class NexusBridge : IDisposable
             candidates.Add((title!, m.Game ?? "general", result, $"{k} K / {(d.HasValue ? d.Value.ToString() : "—")} D / {a} A", k, isWin ? 1 : 0));
         }
         var best = candidates.OrderByDescending(c => c.Kills).ThenByDescending(c => c.WinRank).FirstOrDefault();
-        var replays = matches.OrderBy(m => m.GameNumber).Select(m => new
+        // Manual matches and data-only imports have no replay file; do not list them as missing replays.
+        var replays = matches
+            .Where(m => !string.IsNullOrWhiteSpace(m.ArchivedFilePath) || !string.IsNullOrWhiteSpace(m.OriginalFileName))
+            .OrderBy(m => m.GameNumber).Select(m => new
         {
             label = m.Label,
             fileName = Path.GetFileName(m.ArchivedFilePath) ?? m.OriginalFileName,
             path = m.ArchivedFilePath,
             exists = !string.IsNullOrWhiteSpace(m.ArchivedFilePath) && File.Exists(m.ArchivedFilePath)
         }).ToList();
+        List<ClipRecord> linkedClips = new();
+        try { linkedClips = _clips.GetSessionClips(id, autoLink: _settings.Current.ClipAutoLink && ClipsEnabled()); } catch { }
         return new
         {
             session,
@@ -1324,6 +1349,7 @@ public sealed partial class NexusBridge : IDisposable
             },
             bestMatch = best == default ? null : new { best.Title, best.Game, best.Result, best.Line, best.Kills },
             replays,
+            clips = linkedClips,
             archiveFolder = session.ArchivePath
         };
     }
@@ -1451,7 +1477,8 @@ public sealed partial class NexusBridge : IDisposable
             GetStringOrNull(p, "matchId"),
             GetBool(p, "isFavorite") ?? false,
             GetString(p, "tags"),
-            GetString(p, "notes"));
+            GetString(p, "notes"),
+            GetBool(p, "unlink") ?? false);
         return _clips.GetAllWithSuggestions().FirstOrDefault(c => c.Id == GetString(p, "id")) ?? new object();
     }
 

@@ -1,8 +1,10 @@
 import { invoke, on } from '../bridge.js';
 import { icon } from '../icons.js';
-import { esc, fmtBytes, fmtDuration, fmtDateTime, fmtElapsed, emptyState, openModal, toast } from '../ui.js';
+import { esc, fmtBytes, fmtDuration, fmtDateTime, fmtElapsed, fmtRelative, emptyState, openModal, toast } from '../ui.js';
 import { openSessionShareModal } from '../share.js';
 import { openAddNoteModal } from '../session-notes.js';
+import { openClipPlayerModal } from './clips.js';
+import { hydrateClipThumbs } from '../clip-thumbs.js';
 
 const GAME_ORDER = ['fortnite', 'valorant', 'cs2', 'lol', 'dota2', 'pubg', 'rocketleague', 'general'];
 const GAME_META = {
@@ -23,6 +25,43 @@ const offsetLabel = (sec) => {
   const m = Math.floor(s / 60);
   return `${m}m ${String(s % 60).padStart(2, '0')}s`;
 };
+const linkedClipsSectionHtml = (clips) => `
+  <div class="ses-section" id="ses-clips-section">
+    <div class="ses-section-head">
+      <div class="card-title">${icon('clips', 14)}<span>Linked clips</span></div>
+      <div class="row" style="gap:8px;align-items:center">
+        <span class="badge" id="ses-clips-count">${clips.length}</span>
+        <button class="btn btn-xs" id="ses-clips-settings" type="button" title="Clips folder and auto-link settings">${icon('settings', 12)}<span>Clip settings</span></button>
+      </div>
+    </div>
+    ${clips.length === 0
+      ? `<div class="mini-empty ses-clips-empty">${icon('clips', 15)}<span>No clips linked to this session yet. Clips saved near a match time or inside the session time appear here automatically. Set how close in Settings → Clips.</span></div>`
+      : `<div class="ses-clips-grid" id="ses-clips-grid">
+          ${clips.map((c) => {
+            const when = c.modifiedAtUtc || c.createdAtUtc || '';
+            const linkLabel = c.matchLabel || c.trackedMatchLabel || c.sessionName || '';
+            const isMatchLink = !!(c.matchId || c.trackedMatchId);
+            return `<article class="ses-clip-card" data-clip-id="${esc(c.id)}">
+              <div class="ses-clip-thumb clip-thumb" data-clip-id="${esc(c.id)}" data-path="${esc(c.filePath)}">
+                <div class="clip-play-btn">${icon('play', 15)}</div>
+                <div class="clip-thumb-bottom">${esc(fmtRelative(when))}</div>
+              </div>
+              <div class="ses-clip-body">
+                <div class="ses-clip-name" title="${esc(c.fileName)}">${esc(c.fileName)}</div>
+                <div class="ses-clip-meta">
+                  <span>${esc(fmtDateTime(when))}</span>
+                  ${isMatchLink && linkLabel ? `<span class="badge badge-cyan ses-clip-link" title="Linked match">${icon('link', 10)} ${esc(linkLabel)}</span>` : `<span class="badge">${icon('play', 10)} Session time</span>`}
+                </div>
+                <div class="row-wrap ses-clip-actions">
+                  <button class="btn btn-xs btn-primary ses-clip-play" data-id="${esc(c.id)}" type="button">${icon('play', 11)}<span>Play</span></button>
+                  <button class="btn btn-xs ses-clip-reveal" data-path="${esc(c.filePath)}" type="button" title="Show clip file in its folder">${icon('folder', 11)}</button>
+                </div>
+              </div>
+            </article>`;
+          }).join('')}
+        </div>`}
+  </div>`;
+
 const notesSectionHtml = (notes) => `
   <div class="ses-section" id="ses-notes-section">
     <div class="ses-section-head">
@@ -73,6 +112,7 @@ export async function renderSessions(root, ctx, options = {}) {
   }
   const archived = detail?.matches || [];
   const tracked = detail?.tracked || [];
+  const clips = Array.isArray(detail?.clips) ? detail.clips : [];
   const deathOf = (m) => (m.deaths !== null && m.deaths !== undefined) ? m.deaths : (m.placement === 1 ? 0 : m.placement ? 1 : null);
   const trackedDeathOf = (m) => {
     if (m.deaths !== null && m.deaths !== undefined) return m.deaths;
@@ -209,6 +249,7 @@ export async function renderSessions(root, ctx, options = {}) {
                 <span class="stat-chip">Assists <strong>${totalAssists}</strong></span>
                 <span class="stat-chip">K/D <strong>${totalDeaths > 0 ? (totalElims / totalDeaths).toFixed(2) : '—'}</strong></span>
                 <span class="stat-chip">Wins <strong>${totalWins}</strong></span>
+                <span class="stat-chip">Clips <strong>${clips.length}</strong></span>
                 ${detail.session.tournamentId ? `<span class="stat-chip" style="color:var(--accent-volt)">Points <strong>${detail.session.totalPoints}</strong></span>` : ''}
               </div>
 
@@ -229,7 +270,7 @@ export async function renderSessions(root, ctx, options = {}) {
                   ${archived.length > 0 ? `
                     <div class="ses-section">
                       <div class="ses-section-head">
-                        <div class="card-title">${icon('matches', 14)}<span>Archived replays</span></div>
+                        <div class="card-title">${icon('matches', 14)}<span>Matches &amp; replays</span></div>
                         <span class="badge">${archived.length}</span>
                       </div>
                       <div class="table-wrap">
@@ -257,16 +298,16 @@ export async function renderSessions(root, ctx, options = {}) {
                                     <span style="font-weight:700">${esc(m.label)}</span>
                                     ${m.isEncrypted ? `<span class="badge" title="Encrypted replay internals">${icon('lock', 10)} Enc</span>` : ''}
                                   </div>
-                                  <div class="mono ses-archive-file" title="${esc(baseName(m.archivedFilePath) || m.originalFileName)} · Original file: ${esc(m.originalFileName)}">${esc(baseName(m.archivedFilePath) || m.originalFileName)}</div>
+                                  <div class="mono ses-archive-file" title="${esc(baseName(m.archivedFilePath) || m.originalFileName)} · Original file: ${esc(m.originalFileName || 'none')}">${esc(baseName(m.archivedFilePath) || m.originalFileName || 'Manual entry · no replay file')}</div>
                                 </td>
                                 <td style="font-size:12px;color:var(--text-secondary);white-space:nowrap">${fmtDateTime(m.recordedAtUtc)}</td>
                                 <td class="mono">${fmtDuration(m.durationSeconds)}</td>
-                                <td class="mono">${m.placement ? `#${m.placement}` : `<span class="badge badge-warn">Missing</span>`}</td>
+                                <td class="mono">${m.placement ? `#${m.placement}` : ((m.archivedFilePath || m.originalFileName) ? `<span class="badge badge-warn">Missing</span>` : `<span class="badge">Manual</span>`)}</td>
                                 <td class="mono">${m.eliminations !== null && m.eliminations !== undefined ? m.eliminations : '—'}</td>
                                 <td class="mono">${deathOf(m) !== null ? deathOf(m) : '—'}</td>
                                 <td class="mono">${m.assists !== null && m.assists !== undefined ? m.assists : '—'}</td>
                                 <td class="mono">${m.damageDealt !== null && m.damageDealt !== undefined ? m.damageDealt : '—'}</td>
-                                <td class="mono" style="color:var(--text-muted)">${fmtBytes(m.fileSizeBytes)}</td>
+                                <td class="mono" style="color:var(--text-muted)">${m.fileSizeBytes ? fmtBytes(m.fileSizeBytes) : '—'}</td>
                                 <td style="text-align:right;white-space:nowrap">
                                   <button class="icon-btn ses-open-replay" data-path="${esc(m.archivedFilePath)}" title="Open replay in its Windows app" aria-label="Open replay" ${m.archivedFilePath ? '' : 'disabled'}>${icon('play', 14)}</button>
                                   <button class="icon-btn ses-reveal-replay" data-path="${esc(m.archivedFilePath)}" title="Show replay file in its folder" aria-label="Show replay in folder" ${m.archivedFilePath ? '' : 'disabled'}>${icon('folder', 14)}</button>
@@ -326,6 +367,7 @@ export async function renderSessions(root, ctx, options = {}) {
                       </div>
                     </div>` : ''}
                 `}
+              ${linkedClipsSectionHtml(clips)}
               ${notesSectionHtml(notes)}
             `}
         </div>
@@ -781,6 +823,28 @@ export async function renderSessions(root, ctx, options = {}) {
         toast('Archived copy path copied to clipboard.', 'ok');
       });
     });
+
+    const playClip = (clipId) => {
+      const clip = clips.find((c) => c.id === clipId);
+      if (!clip) return;
+      openClipPlayerModal(clip, detail.matches || [], async () => ctx.navigate('sessions', { selectedId: detail.session.id }));
+    };
+    root.querySelectorAll('.ses-clip-play').forEach((btn) => {
+      btn.addEventListener('click', () => playClip(btn.dataset.id));
+    });
+    root.querySelectorAll('.ses-clip-thumb').forEach((thumb) => {
+      thumb.addEventListener('click', () => playClip(thumb.dataset.clipId));
+    });
+    root.querySelectorAll('.ses-clip-reveal').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const path = btn.dataset.path || '';
+        if (!path) return;
+        try { await invoke('replays:reveal', { path }); }
+        catch (err) { toast(err.message || 'Could not show the clip file.', 'error'); }
+      });
+    });
+    root.querySelector('#ses-clips-settings')?.addEventListener('click', () => ctx.navigate('settings'));
+    hydrateClipThumbs(root, clips);
   }
 
   if (options.openImport) openImport();

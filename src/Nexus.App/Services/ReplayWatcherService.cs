@@ -683,8 +683,41 @@ public sealed class ReplayWatcherService : IDisposable
             throw new InvalidOperationException("Choose a session with no game set or a Fortnite session for .replay files, or create a new imported session.");
         }
 
+        var imported = new List<MatchRecord>();
+        // Sort oldest-first so Game 1, Game 2, ... flow chronologically
+        var ordered = filePaths
+            .Where(File.Exists)
+            .OrderBy(p => File.GetLastWriteTimeUtc(p))
+            .ToList();
+
         if (session == null)
         {
+            // Do not create an empty session or folder when every file is a duplicate or still live.
+            var hasNewReplay = false;
+            foreach (var path in ordered)
+            {
+                try
+                {
+                    if (ReplayHeaderParser.Parse(path).IsLive) continue;
+                    if (!_db.MatchHashExists(ComputeSha256(path))) { hasNewReplay = true; break; }
+                }
+                catch { hasNewReplay = true; break; }
+            }
+            if (!hasNewReplay)
+            {
+                foreach (var path in ordered)
+                {
+                    try
+                    {
+                        if (ReplayHeaderParser.Parse(path).IsLive) continue;
+                        if (_db.MatchHashExists(ComputeSha256(path))) duplicateNames.Add(Path.GetFileName(path));
+                    }
+                    catch { }
+                }
+                NotifyStatus();
+                return imported;
+            }
+
             // Make a finished imported session directly. The running session (if any) stays active.
             var importedName = string.IsNullOrWhiteSpace(newSessionName)
                 ? $"Imported {DateTime.Now:MMM dd · HH:mm}"
@@ -709,13 +742,6 @@ public sealed class ReplayWatcherService : IDisposable
             _db.InsertSession(created);
             session = _db.GetSessionById(created.Id) ?? created;
         }
-
-        var imported = new List<MatchRecord>();
-        // Sort oldest-first so Game 1, Game 2, ... flow chronologically
-        var ordered = filePaths
-            .Where(File.Exists)
-            .OrderBy(p => File.GetLastWriteTimeUtc(p))
-            .ToList();
 
         foreach (var path in ordered)
         {

@@ -145,7 +145,8 @@ public sealed class ReplayMirrorService : IDisposable
 
     private readonly DatabaseService _db;
     private readonly SettingsService _settings;
-    private readonly object _gate = new();
+    // Shared across service instances so background sync, UI sync and Health Fix never write the same folder at once.
+    private static readonly object _gate = new();
     private readonly object _watchGate = new();
     private FileSystemWatcher? _archiveWatcher;
     private FileSystemWatcher? _mirrorWatcher;

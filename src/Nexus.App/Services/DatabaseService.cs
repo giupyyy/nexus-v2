@@ -204,6 +204,14 @@ public sealed partial class DatabaseService
             EnsureColumn(conn, "tracked_matches", "extra_json", "TEXT NOT NULL DEFAULT '{}'");
             EnsureColumn(conn, "tracked_matches", "is_favorite", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumn(conn, "matches", "deaths", "INTEGER NULL");
+            EnsureColumn(conn, "clips", "session_id", "TEXT NULL");
+            EnsureColumn(conn, "clips", "tracked_match_id", "TEXT NULL");
+            EnsureColumn(conn, "clips", "link_excluded", "INTEGER NOT NULL DEFAULT 0");
+            using (var clipIndexes = conn.CreateCommand())
+            {
+                clipIndexes.CommandText = "CREATE INDEX IF NOT EXISTS idx_clips_session ON clips(session_id); CREATE INDEX IF NOT EXISTS idx_clips_tracked ON clips(tracked_match_id);";
+                clipIndexes.ExecuteNonQuery();
+            }
             using (var backfill = conn.CreateCommand())
             {
                 // Old archive rows have no deaths. A battle royale match the player did not win ends in a death.
@@ -750,7 +758,8 @@ public sealed partial class DatabaseService
                     Session = session,
                     MatchIds = matches.Select(m => m.Id).ToList(),
                     Matches = matches,
-                    TrackedMatches = tracked
+                    TrackedMatches = tracked,
+                    Clips = ReadClipLinksForSession(id)
                 }, JsonOpts);
                 undoId = InsertDeletedRow("session", session.Name, payload);
             }
@@ -1053,7 +1062,12 @@ public sealed partial class DatabaseService
             var m = GetMatchById(id);
             if (m == null) return null;
             var linkedTracked = GetTrackedMatchByExternalId(m.FileHash);
-            var payload = JsonSerializer.Serialize(new MatchUndoPayload { Match = m, TrackedMatch = linkedTracked }, JsonOpts);
+            var payload = JsonSerializer.Serialize(new MatchUndoPayload
+            {
+                Match = m,
+                TrackedMatch = linkedTracked,
+                Clips = ReadClipLinksForMatch(m.Id)
+            }, JsonOpts);
             var undoId = InsertDeletedRow("match", m.Label, payload);
             using var conn = OpenConnection();
             if (linkedTracked != null)
@@ -1115,24 +1129,35 @@ public sealed partial class DatabaseService
 
     // ---------- Undo delete, tracked-match delete ----------
 
+    private sealed class ClipLinkUndo
+    {
+        public string Id { get; set; } = string.Empty;
+        public string? MatchId { get; set; }
+        public string? SessionId { get; set; }
+        public string? TrackedMatchId { get; set; }
+    }
+
     private sealed class SessionUndoPayload
     {
         public SessionRecord? Session { get; set; }
         public List<string> MatchIds { get; set; } = new();
         public List<MatchRecord> Matches { get; set; } = new();
         public List<TrackedMatch> TrackedMatches { get; set; } = new();
+        public List<ClipLinkUndo> Clips { get; set; } = new();
     }
 
     private sealed class MatchUndoPayload
     {
         public MatchRecord? Match { get; set; }
         public TrackedMatch? TrackedMatch { get; set; }
+        public List<ClipLinkUndo> Clips { get; set; } = new();
     }
 
     private sealed class TrackedUndoPayload
     {
         public TrackedMatch? TrackedMatch { get; set; }
         public MatchRecord? Match { get; set; }
+        public List<ClipLinkUndo> Clips { get; set; } = new();
     }
 
     private sealed class TournamentUndoPayload
@@ -1143,6 +1168,68 @@ public sealed partial class DatabaseService
     }
 
     private const int DeletedItemsKeep = 100;
+
+    private List<ClipLinkUndo> ReadClipLinksForSession(string sessionId)
+    {
+        return ReadClipLinks(
+            "session_id = $id OR match_id IN (SELECT id FROM matches WHERE session_id = $id) OR tracked_match_id IN (SELECT id FROM tracked_matches WHERE session_id = $id)",
+            ("$id", sessionId));
+    }
+
+    private List<ClipLinkUndo> ReadClipLinksForMatch(string matchId)
+        => ReadClipLinks("match_id = $id", ("$id", matchId));
+
+    private List<ClipLinkUndo> ReadClipLinksForTracked(string trackedId, string? matchId)
+        => ReadClipLinks("tracked_match_id = $id OR ($mid IS NOT NULL AND match_id = $mid)", ("$id", trackedId), ("$mid", matchId));
+
+    private List<ClipLinkUndo> ReadClipLinks(string whereSql, params (string Name, object? Value)[] args)
+    {
+        var list = new List<ClipLinkUndo>();
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"SELECT id, match_id, session_id, tracked_match_id FROM clips WHERE {whereSql}";
+        foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+        {
+            list.Add(new ClipLinkUndo
+            {
+                Id = r.GetString(0),
+                MatchId = r.IsDBNull(1) ? null : r.GetString(1),
+                SessionId = r.IsDBNull(2) ? null : r.GetString(2),
+                TrackedMatchId = r.IsDBNull(3) ? null : r.GetString(3)
+            });
+        }
+        return list;
+    }
+
+    private void RestoreClipLinks(List<ClipLinkUndo>? links)
+    {
+        if (links == null || links.Count == 0) return;
+        lock (_lock)
+        {
+            using var conn = OpenConnection();
+            using var tx = conn.BeginTransaction();
+            foreach (var link in links)
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = """
+                    UPDATE clips SET
+                        match_id = CASE WHEN $mid IS NOT NULL AND EXISTS (SELECT 1 FROM matches WHERE id = $mid) THEN $mid ELSE NULL END,
+                        session_id = $sid,
+                        tracked_match_id = $tid
+                    WHERE id = $id
+                    """;
+                cmd.Parameters.AddWithValue("$id", link.Id);
+                cmd.Parameters.AddWithValue("$mid", (object?)link.MatchId ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("$sid", (object?)link.SessionId ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("$tid", (object?)link.TrackedMatchId ?? DBNull.Value);
+                cmd.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+    }
 
     private string InsertDeletedRow(string kind, string label, string payloadJson)
     {
@@ -1238,7 +1325,12 @@ public sealed partial class DatabaseService
             if (m == null) return null;
             var label = $"{m.Game} match · {m.StartedAtUtc}";
             var linkedMatch = GetMatchByFileHash(m.ExternalId);
-            var payload = JsonSerializer.Serialize(new TrackedUndoPayload { TrackedMatch = m, Match = linkedMatch }, JsonOpts);
+            var payload = JsonSerializer.Serialize(new TrackedUndoPayload
+            {
+                TrackedMatch = m,
+                Match = linkedMatch,
+                Clips = ReadClipLinksForTracked(m.Id, linkedMatch?.Id)
+            }, JsonOpts);
             var undoId = InsertDeletedRow("tracked_match", label, payload);
             using (var conn = OpenConnection())
             {
@@ -1372,6 +1464,7 @@ public sealed partial class DatabaseService
                         cmd.Parameters.AddWithValue("$mid", mid);
                         reattached += cmd.ExecuteNonQuery();
                     }
+                    RestoreClipLinks(p.Clips);
                     message = $"Session \"{s.Name}\" restored" + (reattached > 0 ? $" with {reattached} match(es)." : ".");
                     break;
                 }
@@ -1424,6 +1517,7 @@ public sealed partial class DatabaseService
                         message = $"Match \"{m.Label}\" restored with its tracked match.";
                     }
                     else message = $"Match \"{m.Label}\" restored.";
+                    RestoreClipLinks(p.Clips);
                     break;
                 }
                 case "tracked_match":
@@ -1444,6 +1538,7 @@ public sealed partial class DatabaseService
                         message = "Tracked match restored with its archived replay.";
                     }
                     else message = "Tracked match restored.";
+                    RestoreClipLinks(p.Clips);
                     break;
                 }
                 default:
@@ -1557,6 +1652,8 @@ public sealed partial class DatabaseService
                 Run("UPDATE matches SET tournament_id = NULL WHERE tournament_id IS NOT NULL AND tournament_id NOT IN (SELECT id FROM tournaments)", "Detached matches from missing tournaments");
                 Run("UPDATE sessions SET tournament_id = NULL WHERE tournament_id IS NOT NULL AND tournament_id NOT IN (SELECT id FROM tournaments)", "Detached sessions from missing tournaments");
                 Run("UPDATE clips SET match_id = NULL WHERE match_id IS NOT NULL AND match_id NOT IN (SELECT id FROM matches)", "Detached clips from missing matches");
+                Run("UPDATE clips SET session_id = NULL WHERE session_id IS NOT NULL AND session_id NOT IN (SELECT id FROM sessions)", "Detached clips from missing sessions");
+                Run("UPDATE clips SET tracked_match_id = NULL WHERE tracked_match_id IS NOT NULL AND tracked_match_id NOT IN (SELECT id FROM tracked_matches)", "Detached clips from missing tracked matches");
                 Run("UPDATE tracked_matches SET session_id = NULL WHERE session_id IS NOT NULL AND session_id NOT IN (SELECT id FROM sessions)", "Detached tracked matches from missing sessions");
                 Run("DELETE FROM tracked_pending WHERE game = '' OR external_id = ''", "Removed invalid pending tracker rows");
 
@@ -1612,9 +1709,20 @@ public sealed partial class DatabaseService
             cmd.CommandText = """
                 SELECT c.id, c.file_name, c.file_path, c.folder_group, c.source_root,
                        c.file_size_bytes, c.created_at_utc, c.modified_at_utc,
-                       c.match_id, m.label, c.is_favorite, c.tags, c.notes
+                       c.match_id,
+                       COALESCE(m.label, CASE WHEN tm.id IS NULL THEN NULL ELSE COALESCE(NULLIF(tm.label, ''), NULLIF(tm.map, ''), NULLIF(tm.mode, ''), 'Match') END) AS match_label,
+                       c.is_favorite, c.tags, c.notes,
+                       COALESCE(m.session_id, tm.session_id, c.session_id) AS linked_session_id,
+                       COALESCE(ms.name, ts.name, s.name) AS linked_session_name,
+                       c.tracked_match_id,
+                       CASE WHEN tm.id IS NULL THEN NULL ELSE COALESCE(NULLIF(tm.label, ''), NULLIF(tm.map, ''), NULLIF(tm.mode, ''), 'Match') END AS tracked_label,
+                       c.link_excluded
                 FROM clips c
                 LEFT JOIN matches m ON m.id = c.match_id
+                LEFT JOIN sessions s ON s.id = c.session_id
+                LEFT JOIN sessions ms ON ms.id = m.session_id
+                LEFT JOIN tracked_matches tm ON tm.id = c.tracked_match_id
+                LEFT JOIN sessions ts ON ts.id = tm.session_id
                 ORDER BY c.modified_at_utc DESC
                 """;
             using var r = cmd.ExecuteReader();
@@ -1634,7 +1742,12 @@ public sealed partial class DatabaseService
                     MatchLabel = r.IsDBNull(9) ? null : r.GetString(9),
                     IsFavorite = r.GetInt32(10) != 0,
                     Tags = r.GetString(11),
-                    Notes = r.GetString(12)
+                    Notes = r.GetString(12),
+                    SessionId = r.IsDBNull(13) ? null : r.GetString(13),
+                    SessionName = r.IsDBNull(14) ? null : r.GetString(14),
+                    TrackedMatchId = r.IsDBNull(15) ? null : r.GetString(15),
+                    TrackedMatchLabel = r.IsDBNull(16) ? null : r.GetString(16),
+                    LinkExcluded = !r.IsDBNull(17) && r.GetInt32(17) != 0
                 });
             }
             return list;
@@ -1648,8 +1761,8 @@ public sealed partial class DatabaseService
             using var conn = OpenConnection();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
-                INSERT INTO clips (id, file_name, file_path, folder_group, source_root, file_size_bytes, created_at_utc, modified_at_utc, match_id, is_favorite, tags, notes)
-                VALUES ($id, $name, $path, $group, $root, $size, $created, $mod, $mid, $fav, $tags, $notes)
+                INSERT INTO clips (id, file_name, file_path, folder_group, source_root, file_size_bytes, created_at_utc, modified_at_utc, match_id, session_id, tracked_match_id, link_excluded, is_favorite, tags, notes)
+                VALUES ($id, $name, $path, $group, $root, $size, $created, $mod, $mid, $sid, $tid, $excluded, $fav, $tags, $notes)
                 ON CONFLICT(file_path) DO UPDATE SET
                     file_name = excluded.file_name,
                     folder_group = excluded.folder_group,
@@ -1666,6 +1779,9 @@ public sealed partial class DatabaseService
             cmd.Parameters.AddWithValue("$created", c.CreatedAtUtc);
             cmd.Parameters.AddWithValue("$mod", c.ModifiedAtUtc);
             cmd.Parameters.AddWithValue("$mid", (object?)c.MatchId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$sid", (object?)c.SessionId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$tid", (object?)c.TrackedMatchId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$excluded", c.LinkExcluded ? 1 : 0);
             cmd.Parameters.AddWithValue("$fav", c.IsFavorite ? 1 : 0);
             cmd.Parameters.AddWithValue("$tags", c.Tags ?? string.Empty);
             cmd.Parameters.AddWithValue("$notes", c.Notes ?? string.Empty);
@@ -1693,6 +1809,106 @@ public sealed partial class DatabaseService
             cmd.Parameters.AddWithValue("$tags", tags ?? string.Empty);
             cmd.Parameters.AddWithValue("$notes", notes ?? string.Empty);
             cmd.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>Updates only the link columns of a clip (archived match, session and/or tracked match).</summary>
+    public void UpdateClipLink(string id, string? matchId, string? sessionId, string? trackedMatchId, bool excluded)
+    {
+        lock (_lock)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                UPDATE clips SET
+                    match_id = $mid,
+                    session_id = $sid,
+                    tracked_match_id = $tid,
+                    link_excluded = $ex
+                WHERE id = $id
+                """;
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.Parameters.AddWithValue("$mid", (object?)matchId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$sid", (object?)sessionId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$tid", (object?)trackedMatchId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$ex", excluded ? 1 : 0);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>Returns the session id of a tracked match, or null when the id is not a tracked match.</summary>
+    public string? GetTrackedMatchSessionId(string trackedMatchId)
+    {
+        lock (_lock)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT session_id FROM tracked_matches WHERE id = $id LIMIT 1";
+            cmd.Parameters.AddWithValue("$id", trackedMatchId);
+            var value = cmd.ExecuteScalar();
+            return value == null || value == DBNull.Value ? null : Convert.ToString(value);
+        }
+    }
+
+    /// <summary>True when a tracked match exists with this id.</summary>
+    public bool TrackedMatchExists(string trackedMatchId)
+    {
+        lock (_lock)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT COUNT(*) FROM tracked_matches WHERE id = $id";
+            cmd.Parameters.AddWithValue("$id", trackedMatchId);
+            return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+        }
+    }
+
+    /// <summary>All tracked matches with their session and time info, used for clip auto-linking.</summary>
+    public List<TrackedMatch> GetAllTrackedMatchesForClips()
+    {
+        lock (_lock)
+        {
+            var list = new List<TrackedMatch>();
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT id, game, external_id, session_id, mode, map, agent, kills, deaths, assists, damage,
+                       placement, score, win, duration_seconds, started_at_utc, ended_at_utc, source, label, notes, corrected, created_at_utc, extra_json
+                FROM tracked_matches
+                WHERE session_id IS NOT NULL AND session_id <> ''
+                ORDER BY started_at_utc DESC
+                """;
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                list.Add(new TrackedMatch
+                {
+                    Id = r.GetString(0),
+                    Game = r.GetString(1),
+                    ExternalId = r.GetString(2),
+                    SessionId = r.IsDBNull(3) ? null : r.GetString(3),
+                    Mode = r.GetString(4),
+                    Map = r.GetString(5),
+                    Agent = r.GetString(6),
+                    Kills = r.IsDBNull(7) ? null : r.GetInt32(7),
+                    Deaths = r.IsDBNull(8) ? null : r.GetInt32(8),
+                    Assists = r.IsDBNull(9) ? null : r.GetInt32(9),
+                    Damage = r.IsDBNull(10) ? null : r.GetInt32(10),
+                    Placement = r.IsDBNull(11) ? null : r.GetInt32(11),
+                    Score = r.IsDBNull(12) ? null : r.GetInt32(12),
+                    Win = r.IsDBNull(13) ? null : r.GetInt32(13) != 0,
+                    DurationSeconds = r.IsDBNull(14) ? null : r.GetInt32(14),
+                    StartedAtUtc = r.GetString(15),
+                    EndedAtUtc = r.IsDBNull(16) ? null : r.GetString(16),
+                    Source = r.GetString(17),
+                    Label = r.GetString(18),
+                    Notes = r.GetString(19),
+                    Corrected = r.GetInt32(20) != 0,
+                    CreatedAtUtc = r.GetString(21),
+                    Extra = ParseExtraJson(r.IsDBNull(22) ? null : r.GetString(22))
+                });
+            }
+            return list;
         }
     }
 

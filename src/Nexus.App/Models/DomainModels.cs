@@ -224,8 +224,16 @@ public sealed class ClipRecord
     public string ModifiedAtUtc { get; set; } = string.Empty;
     public string? MatchId { get; set; }
     public string? MatchLabel { get; set; }
+    public string? SessionId { get; set; }
+    public string? SessionName { get; set; }
+    public string? TrackedMatchId { get; set; }
+    public string? TrackedMatchLabel { get; set; }
     public string? SuggestedMatchId { get; set; }
     public string? SuggestedMatchLabel { get; set; }
+    public string? SuggestedTrackedMatchId { get; set; }
+    public string? SuggestedSessionId { get; set; }
+    public string? SuggestedSessionName { get; set; }
+    public bool LinkExcluded { get; set; }
     public bool IsFavorite { get; set; }
     public string Tags { get; set; } = string.Empty;
     public string Notes { get; set; } = string.Empty;

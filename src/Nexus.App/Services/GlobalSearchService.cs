@@ -102,6 +102,18 @@ public sealed class GlobalSearchService
         var matchById = matches
             .GroupBy(m => m.Id, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        var trackedById = tracked
+            .Where(t => !string.IsNullOrWhiteSpace(t.Id))
+            .GroupBy(t => t.Id, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        string ClipGame(ClipRecord c)
+        {
+            if (!string.IsNullOrWhiteSpace(c.MatchId) && matchById.TryGetValue(c.MatchId, out var lm)
+                && lm.SessionId != null && sessionById.TryGetValue(lm.SessionId, out var ls)) return ls.Game;
+            if (!string.IsNullOrWhiteSpace(c.SessionId) && sessionById.TryGetValue(c.SessionId, out var cs)) return cs.Game;
+            if (!string.IsNullOrWhiteSpace(c.TrackedMatchId) && trackedById.TryGetValue(c.TrackedMatchId, out var tm)) return tm.Game;
+            return string.Empty;
+        }
         var gamesByTournament = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         void AddTournamentGame(string? tid, string? g)
         {
@@ -270,35 +282,40 @@ public sealed class GlobalSearchService
                 .Where(c =>
                 {
                     var linked = !string.IsNullOrWhiteSpace(c.MatchId) && matchById.TryGetValue(c.MatchId, out var lm) ? lm : null;
-                    var cGame = linked?.SessionId != null && sessionById.TryGetValue(linked.SessionId, out var ls) ? ls.Game : string.Empty;
-                    if (!MatchesGame(cGame)) return false;
+                    var linkedTracked = !string.IsNullOrWhiteSpace(c.TrackedMatchId) && trackedById.TryGetValue(c.TrackedMatchId, out var tm) ? tm : null;
+                    if (!MatchesGame(ClipGame(c))) return false;
                     if (!InDateRange(c.CreatedAtUtc) && !InDateRange(c.ModifiedAtUtc)) return false;
                     if (!MatchesTag(c.Tags)) return false;
                     if (request.Favorite && !c.IsFavorite) return false;
                     if (!string.IsNullOrEmpty(resultFilter))
                     {
-                        if (linked == null) return false;
-                        bool? win = linked.Placement.HasValue ? linked.Placement.Value == 1 : null;
+                        if (linked == null && linkedTracked == null) return false;
+                        bool? win = linked != null
+                            ? (linked.Placement.HasValue ? linked.Placement.Value == 1 : null)
+                            : (linkedTracked!.Win ?? (linkedTracked.Placement.HasValue ? linkedTracked.Placement.Value == 1 : null));
                         if (resultFilter == "win" && win != true) return false;
                         if (resultFilter == "loss" && (win == null || win == true)) return false;
                     }
-                    return MatchesText(c.FileName, c.FolderGroup, c.Tags, c.Notes, c.MatchLabel, c.MatchId);
+                    return MatchesText(c.FileName, c.FolderGroup, c.Tags, c.Notes, c.MatchLabel, c.TrackedMatchLabel, c.SessionName, c.MatchId);
                 })
                 .OrderByDescending(c => ParseSort(string.IsNullOrWhiteSpace(c.CreatedAtUtc) ? c.ModifiedAtUtc : c.CreatedAtUtc))
                 .Select(c => new SearchResultItem
                 {
                     Id = c.Id,
                     Title = c.FileName,
-                    Subtitle = JoinNonEmpty(" · ", c.FolderGroup, c.MatchLabel, c.IsFavorite ? "Favorite" : string.Empty),
-                    Game = !string.IsNullOrWhiteSpace(c.MatchId) && matchById.TryGetValue(c.MatchId, out var lm) && lm.SessionId != null && sessionById.TryGetValue(lm.SessionId, out var ls) ? ls.Game : string.Empty,
+                    Subtitle = JoinNonEmpty(" · ", c.FolderGroup,
+                        !string.IsNullOrWhiteSpace(c.MatchLabel) ? c.MatchLabel
+                            : !string.IsNullOrWhiteSpace(c.TrackedMatchLabel) ? c.TrackedMatchLabel : c.SessionName,
+                        c.IsFavorite ? "Favorite" : string.Empty),
+                    Game = ClipGame(c),
                     DateUtc = string.IsNullOrWhiteSpace(c.CreatedAtUtc) ? c.ModifiedAtUtc : c.CreatedAtUtc,
                     Favorite = c.IsFavorite,
                     Tags = c.Tags,
                     Snippet = Shorten(c.Notes),
                     FileName = c.FileName,
                     FilePath = c.FilePath,
-                    MatchId = c.MatchId ?? string.Empty,
-                    MatchLabel = c.MatchLabel ?? string.Empty
+                    MatchId = c.MatchId ?? c.TrackedMatchId ?? string.Empty,
+                    MatchLabel = !string.IsNullOrWhiteSpace(c.MatchLabel) ? c.MatchLabel : c.TrackedMatchLabel ?? c.SessionName ?? string.Empty
                 })
                 .ToList();
             results.Counts.Clips = found.Count;

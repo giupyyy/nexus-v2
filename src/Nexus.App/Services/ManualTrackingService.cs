@@ -113,6 +113,27 @@ public sealed class ManualTrackingService
 
         var gameId = NormalizeGame(request.Game, out _);
 
+        var placement = request.Placement;
+        if (placement.HasValue && placement.Value < 1)
+            throw new InvalidOperationException("Placement must be 1 or higher.");
+        if (request.Win == true)
+        {
+            if (!placement.HasValue)
+                placement = 1;
+            else if (placement.Value != 1)
+                throw new InvalidOperationException("A win must have placement 1.");
+        }
+
+        var eliminations = NonNegative(request.Eliminations, "Eliminations");
+        var deaths = NonNegative(request.Deaths, "Deaths");
+        var assists = NonNegative(request.Assists, "Assists");
+        var damageDealt = NonNegative(request.DamageDealt, "Damage dealt");
+        var durationMinutes = NonNegative(request.DurationMinutes, "Duration");
+        if (durationMinutes.HasValue && durationMinutes.Value > 24 * 60)
+            throw new InvalidOperationException("Duration cannot be more than 24 hours.");
+        int? durationSeconds = durationMinutes.HasValue ? durationMinutes.Value * 60 : null;
+
+        // Validate everything before creating a session, so a rejected form does not leave an empty session behind.
         SessionRecord? session = null;
         var sessionId = (request.SessionId ?? string.Empty).Trim();
         if (sessionId.Length > 0)
@@ -141,26 +162,6 @@ public sealed class ManualTrackingService
             };
             _db.InsertSession(session);
         }
-
-        var placement = request.Placement;
-        if (placement.HasValue && placement.Value < 1)
-            throw new InvalidOperationException("Placement must be 1 or higher.");
-        if (request.Win == true)
-        {
-            if (!placement.HasValue)
-                placement = 1;
-            else if (placement.Value != 1)
-                throw new InvalidOperationException("A win must have placement 1.");
-        }
-
-        var eliminations = NonNegative(request.Eliminations, "Eliminations");
-        var deaths = NonNegative(request.Deaths, "Deaths");
-        var assists = NonNegative(request.Assists, "Assists");
-        var damageDealt = NonNegative(request.DamageDealt, "Damage dealt");
-        var durationMinutes = NonNegative(request.DurationMinutes, "Duration");
-        if (durationMinutes.HasValue && durationMinutes.Value > 24 * 60)
-            throw new InvalidOperationException("Duration cannot be more than 24 hours.");
-        int? durationSeconds = durationMinutes.HasValue ? durationMinutes.Value * 60 : null;
 
         var existingMatches = _db.GetMatches(sessionId: session.Id);
         var nextNumber = existingMatches.Select(m => m.GameNumber).DefaultIfEmpty(0).Max() + 1;
