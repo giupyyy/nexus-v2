@@ -165,6 +165,11 @@ public sealed partial class NexusBridge : IDisposable
                 var rollbackResult = StartRollbackUpdate();
                 return JsonSerializer.Serialize(new { type = "response", id = reqId, ok = true, result = rollbackResult }, JsonOpts);
             }
+            if (method == "clips:exportMontage" || method == "clips:exportTrim" || method == "clips:exportRecap")
+            {
+                var studioResult = await HandleClipStudioExportAsync(method, p).ConfigureAwait(false);
+                return JsonSerializer.Serialize(new { type = "response", id = reqId, ok = true, result = studioResult }, JsonOpts);
+            }
             if (method == "obs:test")
             {
                 // OBS network calls can take several seconds; keep them off the UI thread.
@@ -248,6 +253,12 @@ public sealed partial class NexusBridge : IDisposable
                 "clips:scanStart" => StartClipScan(),
                 "clips:scanProgress" => _clips.GetScanProgress(),
                 "clips:autoLink" => new { linkedCount = _clips.AutoLinkSuggestedClips() },
+                "clips:folderCovers" => ClipFolderCoversAction(),
+                "clips:setFolderCover" => SetClipFolderCoverAction(p),
+                "clips:duplicates" => ClipDuplicatesAction(),
+                "clips:removeFromIndex" => ClipRemoveFromIndexAction(p),
+                "clips:restoreHidden" => ClipRestoreHiddenAction(),
+                "clips:studioStatus" => ClipStudioStatusAction(),
                 "replayTiming:check" => _replayTimings.Scan(),
                 "replayTiming:apply" => ApplyReplayTiming(p),
                 "replayTiming:dismiss" => DismissReplayTimingWarning(p),
@@ -1588,6 +1599,7 @@ public sealed partial class NexusBridge : IDisposable
         if (p["tourCompleted"] == null) updated.TourCompleted = _settings.Current.TourCompleted;
         if (p["autoUpdateCheck"] == null) updated.AutoUpdateCheck = _settings.Current.AutoUpdateCheck;
         if (p["skippedUpdateVersion"] == null) updated.SkippedUpdateVersion = _settings.Current.SkippedUpdateVersion;
+        if (p["clipFolderCovers"] == null) updated.ClipFolderCovers = _settings.Current.ClipFolderCovers;
         var saved = _settings.Save(updated);
         _dataSafety.SetBackupDirectory(saved.BackupFolder);
         _watcher.Reconfigure();

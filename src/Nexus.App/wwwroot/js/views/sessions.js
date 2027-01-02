@@ -372,6 +372,7 @@ export async function renderSessions(root, ctx, options = {}) {
                   <button class="btn btn-sm" id="ses-split-btn" type="button" title="Split selected matches into a new session" ${detail.session.status === 'active' ? 'disabled' : ''}>${icon('sessions', 14)}<span>Split Selected</span></button>
                   <button class="btn btn-sm" id="ses-bundle-export-btn" type="button" title="Export this session as a portable review bundle">${icon('download', 14)}<span>Export Bundle</span></button>
                   <button class="btn btn-sm" id="ses-share-btn" type="button">${icon('share', 14)}<span>Share Image</span></button>
+                  <button class="btn btn-sm" id="ses-recap-video-btn" type="button" title="Build a video with the session title, stats and linked clips">${icon('clips', 14)}<span>Recap Video</span></button>
                   <button class="btn btn-sm" id="ses-open-archive" type="button" title="Copy archive folder path">${icon('copy', 14)}<span>Copy Path</span></button>
                   <button class="btn btn-sm" id="ses-edit-btn" type="button">${icon('edit', 14)}<span>Edit</span></button>
                   <button class="btn btn-sm btn-danger" id="ses-delete-btn" type="button" title="Delete session" aria-label="Delete session">${icon('trash', 14)}</button>
@@ -860,6 +861,25 @@ export async function renderSessions(root, ctx, options = {}) {
         openSessionShareModal({ profile, session: detail.session, matches: detail.matches, tracked: detail.tracked || [] });
       } catch (err) {
         toast(err.message, 'error');
+      }
+    });
+    root.querySelector('#ses-recap-video-btn')?.addEventListener('click', async () => {
+      const btn = root.querySelector('#ses-recap-video-btn');
+      if (!btn || btn.disabled) return;
+      const label = btn.querySelector('span');
+      const old = label?.textContent || 'Recap Video';
+      btn.disabled = true;
+      if (label) label.textContent = 'Building…';
+      try {
+        const res = await invoke('clips:exportRecap', { sessionId: detail.session.id });
+        if (res?.cancelled || /cancelled/i.test(res?.message || '')) return;
+        if (res?.ok) toast(res.path ? `Recap video saved to ${res.path}` : (res.message || 'Recap video saved.'), 'ok');
+        else toast(res?.message || 'Could not build the recap video.', 'error');
+      } catch (err) {
+        toast(err.message || 'Could not build the recap video.', 'error');
+      } finally {
+        btn.disabled = false;
+        if (label) label.textContent = old;
       }
     });
 

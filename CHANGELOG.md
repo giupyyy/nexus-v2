@@ -2,6 +2,28 @@
 
 Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 
+## [0.22.0] - 2027-01-02
+
+### Fixed
+
+- **Close button always quits.** The X button now exits NEXUS completely on the first click. NEXUS no longer hides the window to the tray or reopens itself after you close it. Low-power mode still closes the window when a tracked game starts, but it only shows a tray notice when the game ends and never opens the window by itself.
+- **Updates are optional.** Startup checks run at most once every 12 hours. The update window can be closed with **Later**, **Skip this version** or the X button. Nothing is downloaded or installed unless you press **Update now**. Manual checks still show the update window.
+- **Settings cleanup.** The old close-prompt and close-to-tray toggles are gone.
+
+### Added
+
+- **Montage Builder.** Select clips, reorder them, add an optional title card and export one montage video.
+- **Auto Highlights.** Ranks clips by favorites, linked matches, tags and recency, shows the reasons and builds a montage from the picks.
+- **Trim & share export.** Set a start and end time with presets and save a trimmed copy without changing the original.
+- **Bulk select.** Select clips in a folder to favorite, tag, build a montage, trim or remove from the index.
+- **Richer folder cards and cover picker.** Folder cards show the date range, total size, unlinked count and a hover preview. Pick which clip is the folder cover.
+- **Playlist mode.** Play a folder as a playlist with next/previous, shuffle, autoplay and speed controls.
+- **Clip share card.** Build a 1080 × 1080 PNG card for a clip, save it or copy a text summary.
+- **Natural language search.** Search phrases like "Fortnite wins with clips this week" or "Clips this month" and see how the query was understood.
+- **Duplicate cleaner.** Duplicate groups list every copy so you can pick which one to keep. Extra copies leave the index only; files stay on disk, and hidden copies can be restored.
+- **Session recap video.** Build a video from a session title, stats and linked clips.
+- **Weekly clip digest.** The Dashboard shows clips from the last 7 days, linked and favorite counts, folders and a top clip.
+
 ## [0.21.0] - 2027-01-02
 
 ### Changed

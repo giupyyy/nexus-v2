@@ -179,6 +179,7 @@ public sealed class ClipLibraryService
         var existingByPath = _db.GetClips()
             .GroupBy(c => c.FilePath, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        var excludedPaths = new HashSet<string>(_db.GetClipExclusions().Select(SafeFullPath), StringComparer.OrdinalIgnoreCase);
 
         foreach (var root in folders)
         {
@@ -194,7 +195,7 @@ public sealed class ClipLibraryService
                     AttributesToSkip = FileAttributes.None
                 };
                 files = Directory.EnumerateFiles(root, "*.*", enumOptions)
-                    .Where(p => SupportedExtensions.Contains(Path.GetExtension(p)))
+                    .Where(p => SupportedExtensions.Contains(Path.GetExtension(p)) && !excludedPaths.Contains(SafeFullPath(p)))
                     .ToList();
                 scannedRoots.Add(root);
             }
@@ -391,6 +392,121 @@ public sealed class ClipLibraryService
         NormalizeClips(new[] { clip });
         clip.MediaUrl = MediaUrl(clip.Id);
         return clip;
+    }
+
+    private static string SafeFullPath(string path)
+    {
+        try { return Path.GetFullPath(path); }
+        catch { return path; }
+    }
+
+    // ---------- Folder covers ----------
+
+    /// <summary>Chosen cover clip for each folder (folder name -> clip id). Empty value means use the newest clip.</summary>
+    public Dictionary<string, string> GetFolderCovers()
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var stored = _settings.Current.ClipFolderCovers;
+        if (stored == null) return result;
+        foreach (var pair in stored)
+        {
+            var folder = (pair.Key ?? string.Empty).Trim();
+            var clip = (pair.Value ?? string.Empty).Trim();
+            if (folder.Length > 0 && clip.Length > 0) result[folder] = clip;
+        }
+        return result;
+    }
+
+    /// <summary>Sets or clears the cover clip of one folder. Clip files are never changed.</summary>
+    public void SetFolderCover(string folder, string? clipId)
+    {
+        var folderName = (folder ?? string.Empty).Trim();
+        if (folderName.Length == 0) return;
+        var covers = GetFolderCovers();
+        var id = (clipId ?? string.Empty).Trim();
+        if (id.Length == 0)
+        {
+            covers.Remove(folderName);
+            SaveFolderCovers(covers);
+            return;
+        }
+
+        var clip = _db.GetClips().FirstOrDefault(c => string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (clip == null) throw new InvalidOperationException("The clip was not found.");
+        var actualFolder = (clip.FolderGroup ?? string.Empty).Trim();
+        if (!string.Equals(actualFolder, folderName, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The clip does not belong to that folder.");
+
+        covers.Remove(folderName);
+        covers[actualFolder.Length > 0 ? actualFolder : folderName] = clip.Id;
+        SaveFolderCovers(covers);
+    }
+
+    private void SaveFolderCovers(Dictionary<string, string> covers)
+    {
+        _settings.Current.ClipFolderCovers = new Dictionary<string, string>(covers, StringComparer.OrdinalIgnoreCase);
+        _settings.Save(_settings.Current);
+    }
+
+    // ---------- Remove from index, hidden copies and duplicates ----------
+
+    /// <summary>Removes a clip from the index only. The video file on disk stays untouched and future scans skip it.</summary>
+    public bool RemoveClipFromIndex(string id)
+    {
+        var clip = _db.GetClips().FirstOrDefault(c => string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (clip == null) return false;
+        _db.RemoveClipFromIndex(clip.Id);
+        var covers = GetFolderCovers();
+        var changed = false;
+        foreach (var key in covers.Where(pair => string.Equals(pair.Value, clip.Id, StringComparison.OrdinalIgnoreCase)).Select(pair => pair.Key).ToList())
+        {
+            covers.Remove(key);
+            changed = true;
+        }
+        if (changed) SaveFolderCovers(covers);
+        return true;
+    }
+
+    public List<ClipRecord> GetHiddenClips() => _db.GetClipExclusionRecords();
+
+    /// <summary>Clears the hidden list so the next scan can index those files again. Returns how many entries were restored.</summary>
+    public int RestoreHiddenClips() => _db.ClearClipExclusions();
+
+    /// <summary>All content-hash duplicate groups that have more than one real file copy.</summary>
+    public List<ClipDuplicateGroup> GetDuplicateGroups()
+    {
+        var clips = _db.GetClips();
+        NormalizeClips(clips);
+        ClipCollectionHelper.CollapseDuplicates(clips);
+        var groups = new List<ClipDuplicateGroup>();
+        foreach (var group in clips
+            .Where(c => !string.IsNullOrWhiteSpace(c.ContentHash))
+            .GroupBy(c => c.ContentHash!.Trim(), StringComparer.OrdinalIgnoreCase))
+        {
+            var copies = group.ToList();
+            if (copies.Select(c => c.FilePath).Distinct(StringComparer.OrdinalIgnoreCase).Count() <= 1) continue;
+            var primary = copies.FirstOrDefault(c => c.DuplicateCount > 0 && string.IsNullOrEmpty(c.DuplicateOfClipId))
+                ?? copies.OrderByDescending(c => c.DuplicateCount).First();
+            foreach (var copy in copies)
+            {
+                copy.MediaUrl = MediaUrl(copy.Id);
+            }
+            copies = copies
+                .OrderByDescending(c => ReferenceEquals(c, primary))
+                .ThenBy(c => c.FolderGroup, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(c => c.FileName, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            groups.Add(new ClipDuplicateGroup
+            {
+                ContentHash = group.Key,
+                PrimaryClipId = primary.Id,
+                Copies = copies
+            });
+        }
+        return groups
+            .OrderByDescending(g => g.Copies.Count)
+            .ThenBy(g => g.Copies.FirstOrDefault()?.FolderGroup ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     public List<ClipLinkCandidate> GetClipLinkCandidates(string clipId)

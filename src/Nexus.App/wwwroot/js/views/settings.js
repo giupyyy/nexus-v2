@@ -85,8 +85,6 @@ export async function renderSettings(root, ctx) {
     s.archiveFolder = root.querySelector('#set-archive')?.value.trim() ?? s.archiveFolder;
     s.defaultGameMode = root.querySelector('#set-mode')?.value ?? s.defaultGameMode;
     s.minimizeToTray = root.querySelector('#set-tray')?.checked ?? false;
-    s.closeToTray = root.querySelector('#set-close-tray')?.checked ?? true;
-    s.closePromptEnabled = root.querySelector('#set-close-prompt')?.checked ?? true;
     s.startWithWindows = root.querySelector('#set-startup')?.checked ?? false;
     s.notifyOnMatchSaved = root.querySelector('#set-notify')?.checked ?? true;
     s.confirmStopSession = root.querySelector('#set-confirm')?.checked ?? true;
@@ -205,9 +203,7 @@ export async function renderSettings(root, ctx) {
                 ${toggleRow({ id: 'set-track-all', title: 'Track all games when Auto Tracking is enabled', desc: 'On: enabled games are detected and recorded without a session. Off: start a session first — NEXUS records only while it is open.', checked: Boolean(s.trackAllGamesWhenEnabled) })}
                 ${toggleRow({ id: 'set-confirm', title: 'Confirm before stopping a session', checked: s.confirmStopSession !== false })}
                 ${toggleRow({ id: 'set-notify', title: 'Notify when a match is saved', checked: s.notifyOnMatchSaved !== false })}
-                ${toggleRow({ id: 'set-tray', title: 'Minimize button sends NEXUS to the tray', checked: s.minimizeToTray })}
-                ${toggleRow({ id: 'set-close-prompt', title: 'Ask before closing', desc: 'Minimize to tray or quit NEXUS', checked: s.closePromptEnabled !== false })}
-                ${toggleRow({ id: 'set-close-tray', title: 'Close button minimizes to tray when not asking', checked: s.closeToTray !== false })}
+                ${toggleRow({ id: 'set-tray', title: 'Minimize button sends NEXUS to the tray', desc: 'The X button always closes NEXUS completely.', checked: s.minimizeToTray })}
                 ${toggleRow({ id: 'set-startup', title: 'Start with Windows', checked: s.startWithWindows })}
               </div>
             </section>
@@ -342,8 +338,8 @@ export async function renderSettings(root, ctx) {
               </div>
               <div class="set-update-row">
                 <div>
-                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.21.0')}</div>
-                  <div class="set-hint">NEXUS checks for updates on every start. Updates install by themselves and restart NEXUS.</div>
+                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.22.0')}</div>
+                  <div class="set-hint">NEXUS checks for a newer version when it starts. Updates are optional: choose Update now, or close the window and update later.</div>
                 </div>
                 <button class="btn btn-sm" id="btn-check-updates" type="button">${icon('refresh', 14)}<span>Check for Updates</span></button>
               </div>
@@ -394,7 +390,7 @@ export async function renderSettings(root, ctx) {
       paintFolderCard('set-archive', root.querySelector('#set-archive')?.value ?? '');
       paintFolderCard('set-backup-folder', root.querySelector('#set-backup-folder')?.value ?? '');
     };
-    root.querySelectorAll('#set-demos, #set-archive, #set-backup-folder, #set-mode, #set-track-all, #set-confirm, #set-tray, #set-close-prompt, #set-close-tray, #set-startup, #set-notify, #set-auto-import, #set-clip-autolink').forEach((el) => {
+    root.querySelectorAll('#set-demos, #set-archive, #set-backup-folder, #set-mode, #set-track-all, #set-confirm, #set-tray, #set-startup, #set-notify, #set-auto-import, #set-clip-autolink').forEach((el) => {
       el.addEventListener('input', () => {
         if (el.matches('#set-demos, #set-archive, #set-backup-folder')) syncFolderCards();
         markDirty();

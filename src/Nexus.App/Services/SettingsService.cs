@@ -75,6 +75,7 @@ public sealed class SettingsService
         {
             var loaded = JsonSerializer.Deserialize<AppSettings>(raw, _jsonOpts) ?? BuildDefaults();
             loaded.ClipFolders ??= new List<string>();
+            loaded.ClipFolderCovers ??= new Dictionary<string, string>();
             loaded.SkippedUpdateVersion ??= string.Empty;
             loaded.BackupFolder ??= string.Empty;
             loaded.ReplayMirrorFolder ??= string.Empty;
@@ -99,6 +100,14 @@ public sealed class SettingsService
             .Select(f => f.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+        var cleanedCovers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in settings.ClipFolderCovers ?? new Dictionary<string, string>())
+        {
+            var folder = (pair.Key ?? string.Empty).Trim();
+            var clip = (pair.Value ?? string.Empty).Trim();
+            if (folder.Length > 0 && clip.Length > 0) cleanedCovers[folder] = clip;
+        }
+        settings.ClipFolderCovers = cleanedCovers;
         settings.ClipAutoMatchWindowMinutes = Math.Clamp(settings.ClipAutoMatchWindowMinutes, 1, 180);
         settings.BackupFolder = (settings.BackupFolder ?? string.Empty).Trim();
         settings.ReplayMirrorFolder = (settings.ReplayMirrorFolder ?? string.Empty).Trim();

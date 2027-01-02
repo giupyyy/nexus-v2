@@ -134,6 +134,14 @@ public sealed partial class DatabaseService
 
                 CREATE INDEX IF NOT EXISTS idx_clips_match ON clips(match_id);
 
+                -- Clips the user removed from the index; files are untouched and rescans skip these paths.
+                CREATE TABLE IF NOT EXISTS clip_index_exclusions (
+                    file_path TEXT PRIMARY KEY,
+                    file_name TEXT NOT NULL DEFAULT '',
+                    folder_group TEXT NOT NULL DEFAULT '',
+                    excluded_at_utc TEXT NOT NULL
+                );
+
                 DROP TABLE IF EXISTS external_tools;
 
                 CREATE TABLE IF NOT EXISTS tracking_config (
@@ -215,6 +223,8 @@ public sealed partial class DatabaseService
             EnsureColumn(conn, "clips", "link_source", "TEXT NULL");
             EnsureColumn(conn, "clips", "needs_review", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumn(conn, "clips", "review_reason", "TEXT NOT NULL DEFAULT ''");
+            EnsureColumn(conn, "clip_index_exclusions", "file_name", "TEXT NOT NULL DEFAULT ''");
+            EnsureColumn(conn, "clip_index_exclusions", "folder_group", "TEXT NOT NULL DEFAULT ''");
             EnsureColumn(conn, "matches", "timing_mismatch_seconds", "INTEGER NULL");
             using (var clipIndexes = conn.CreateCommand())
             {
@@ -1772,6 +1782,124 @@ public sealed partial class DatabaseService
     }
 
     // ---------- Clips ----------
+
+    /// <summary>Removes one clip from the index only. The file on disk is never touched; the path is excluded from future scans.</summary>
+    public void RemoveClipFromIndex(string id)
+    {
+        lock (_lock)
+        {
+            using var conn = OpenConnection();
+            using var tx = conn.BeginTransaction();
+            string? filePath = null;
+            string fileName = string.Empty;
+            string folderGroup = string.Empty;
+            using (var select = conn.CreateCommand())
+            {
+                select.Transaction = tx;
+                select.CommandText = "SELECT file_path, file_name, folder_group FROM clips WHERE id = $id LIMIT 1";
+                select.Parameters.AddWithValue("$id", id);
+                using var r = select.ExecuteReader();
+                if (r.Read())
+                {
+                    filePath = r.GetString(0);
+                    fileName = r.GetString(1);
+                    folderGroup = r.GetString(2);
+                }
+            }
+            if (string.IsNullOrWhiteSpace(filePath)) return;
+
+            using (var exclude = conn.CreateCommand())
+            {
+                exclude.Transaction = tx;
+                exclude.CommandText = """
+                    INSERT INTO clip_index_exclusions (file_path, file_name, folder_group, excluded_at_utc)
+                    VALUES ($path, $name, $folder, $at)
+                    ON CONFLICT(file_path) DO UPDATE SET
+                        file_name = excluded.file_name,
+                        folder_group = excluded.folder_group,
+                        excluded_at_utc = excluded.excluded_at_utc
+                    """;
+                exclude.Parameters.AddWithValue("$path", filePath);
+                exclude.Parameters.AddWithValue("$name", fileName);
+                exclude.Parameters.AddWithValue("$folder", folderGroup);
+                exclude.Parameters.AddWithValue("$at", DateTime.UtcNow.ToString("O"));
+                exclude.ExecuteNonQuery();
+            }
+            using (var delete = conn.CreateCommand())
+            {
+                delete.Transaction = tx;
+                delete.CommandText = "DELETE FROM clips WHERE id = $id";
+                delete.Parameters.AddWithValue("$id", id);
+                delete.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+    }
+
+    public List<string> GetClipExclusions()
+    {
+        lock (_lock)
+        {
+            var list = new List<string>();
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT file_path FROM clip_index_exclusions ORDER BY excluded_at_utc DESC";
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) list.Add(r.GetString(0));
+            return list;
+        }
+    }
+
+    public List<ClipRecord> GetClipExclusionRecords()
+    {
+        lock (_lock)
+        {
+            var list = new List<ClipRecord>();
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT file_path, file_name, folder_group, excluded_at_utc FROM clip_index_exclusions ORDER BY excluded_at_utc DESC";
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                var path = r.GetString(0);
+                var at = r.IsDBNull(3) ? string.Empty : r.GetString(3);
+                list.Add(new ClipRecord
+                {
+                    Id = path,
+                    FilePath = path,
+                    FileName = r.IsDBNull(1) || string.IsNullOrWhiteSpace(r.GetString(1)) ? Path.GetFileName(path) : r.GetString(1),
+                    FolderGroup = r.IsDBNull(2) ? string.Empty : r.GetString(2),
+                    CreatedAtUtc = at,
+                    ModifiedAtUtc = at
+                });
+            }
+            return list;
+        }
+    }
+
+    public void RemoveClipExclusion(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath)) return;
+        lock (_lock)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM clip_index_exclusions WHERE file_path = $path COLLATE NOCASE";
+            cmd.Parameters.AddWithValue("$path", filePath);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public int ClearClipExclusions()
+    {
+        lock (_lock)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM clip_index_exclusions";
+            return cmd.ExecuteNonQuery();
+        }
+    }
 
     public List<ClipRecord> GetClips()
     {

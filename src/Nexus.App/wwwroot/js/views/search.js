@@ -29,14 +29,18 @@ export async function renderSearch(root, ctx, options = {}) {
         <div class="card-header" style="margin-bottom:4px">
           <div>
             <div class="card-title">${icon('search', 15)}<span>Search everything</span></div>
-            <div class="card-sub">Find sessions, archived replays, tracked matches, clips, tournaments and session notes in one place.</div>
+            <div class="card-sub">Find sessions, archived replays, tracked matches, clips, tournaments and session notes in one place. Type plain words too: game names, wins, losses, clips, favorites and this week are understood.</div>
           </div>
           <button class="btn btn-sm" id="search-save-view" type="button">${icon('check', 14)}<span>Save View</span></button>
         </div>
         <div class="search-bar">
-          <input class="input search-input" id="search-input" placeholder="Search names, maps, tags, notes, clips…" autocomplete="off" spellcheck="false" />
+          <input class="input search-input" id="search-input" placeholder="Try: Fortnite wins with clips this week" autocomplete="off" spellcheck="false" />
           <button class="btn btn-primary" id="search-run" type="button">${icon('search', 14)}<span>Search</span></button>
           <button class="btn btn-ghost" id="search-clear" type="button">Clear</button>
+        </div>
+        <div class="search-examples" id="search-examples">
+          <span class="search-hint">Try:</span>
+          ${['Fortnite wins with clips this week', 'Valorant losses last week', 'Clips this month', 'Clips linked favorite'].map((q) => `<button class="search-example" type="button" data-query="${esc(q)}">${esc(q)}</button>`).join('')}
         </div>
         <div class="search-saved" id="search-saved-list"></div>
       </section>
@@ -74,7 +78,7 @@ export async function renderSearch(root, ctx, options = {}) {
             <label class="search-fav-toggle"><input type="checkbox" id="search-favorite" /><span>Favorites only (tracked matches and clips)</span></label>
           </div>
         </div>
-        <div class="field-hint">Result and tag filters apply to matches, tracked matches and clips. Favorite mode shows favorite tracked matches and clips.</div>
+        <div class="field-hint">The boxes above override words in the search text. Plain words like game names, wins, losses, clips, favorite, linked and this week are understood in the search box.</div>
       </section>
 
       <div id="search-summary" class="search-summary"></div>
@@ -145,7 +149,9 @@ export async function renderSearch(root, ctx, options = {}) {
     }
     const chips = GROUPS.filter(([key]) => (counts[key] || 0) > 0)
       .map(([key, label]) => `<span class="stat-chip">${esc(label)} <strong>${counts[key]}</strong></span>`).join('');
-    summary.innerHTML = `<div class="row-between" style="flex-wrap:wrap;gap:8px"><div class="row-wrap">${chips}</div><span class="search-total">${counts.total} result${counts.total === 1 ? '' : 's'}</span></div>`;
+    const interpreted = (Array.isArray(results.interpreted) ? results.interpreted : [])
+      .map((x) => `<span class="search-interpreted-chip">${esc(x)}</span>`).join('');
+    summary.innerHTML = `<div class="row-between" style="flex-wrap:wrap;gap:8px"><div class="row-wrap">${interpreted ? `<span class="search-hint">Searched as</span>${interpreted}` : ''}${chips}</div><span class="search-total">${counts.total} result${counts.total === 1 ? '' : 's'}</span></div>`;
     holder.innerHTML = GROUPS.map(([key, label, iconName]) => {
       const items = Array.isArray(results[key]) ? results[key] : [];
       const count = counts[key] || 0;
@@ -303,6 +309,15 @@ export async function renderSearch(root, ctx, options = {}) {
     if (sel === '#search-tag') node.addEventListener('input', schedule);
   });
   el('#search-save-view')?.addEventListener('click', openSaveViewModal);
+  root.querySelectorAll('.search-example').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const q = btn.dataset.query || '';
+      // Examples start from a clean filter set so old UI filters do not hide their results.
+      applyParams({ query: q });
+      clearTimeout(timer);
+      run();
+    });
+  });
 
   if (options?.query || options?.game || options?.result || options?.tag || options?.favorite) {
     applyParams(options);

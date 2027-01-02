@@ -1,7 +1,7 @@
 import { invoke, on } from '../bridge.js';
 import { icon } from '../icons.js';
 import { drawSparkline } from '../charts.js';
-import { esc, fmtBytes, fmtKbps, fmtElapsed, fmtRelative, fmtDuration, emptyState, toast } from '../ui.js';
+import { esc, fmtBytes, fmtKbps, fmtElapsed, fmtRelative, fmtDuration, fmtDateTime, emptyState, toast } from '../ui.js';
 import { hydrateClipThumbs } from '../clip-thumbs.js';
 
 const WIDGET_LABELS = {
@@ -94,7 +94,7 @@ function computeInsights(matches) {
 let recentFavOnly = false;
 
 export async function renderDashboard(root, ctx) {
-  const [dash, tournaments, settingsBundle, cust, matches, profileRes, statsRes, careerRes] = await Promise.all([
+  const [dash, tournaments, settingsBundle, cust, matches, profileRes, statsRes, careerRes, allClipsRes] = await Promise.all([
     invoke('dashboard:get'),
     invoke('tournaments:list'),
     invoke('settings:get'),
@@ -102,7 +102,8 @@ export async function renderDashboard(root, ctx) {
     invoke('matches:list').catch(() => []),
     invoke('profile:get').catch(() => null),
     invoke('tracking:stats', {}).catch(() => null),
-    invoke('stats:career').catch(() => null)
+    invoke('stats:career').catch(() => null),
+    invoke('clips:list').catch(() => [])
   ]);
 
   const s = settingsBundle.settings;
@@ -118,6 +119,45 @@ export async function renderDashboard(root, ctx) {
   const greeting = hour < 5 ? 'Still up' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const allMatches = Array.isArray(matches) ? matches : [];
   const insights = computeInsights(allMatches);
+  const allClips = Array.isArray(allClipsRes) ? allClipsRes : [];
+  const clipWhen = (c) => Date.parse(c.recordedAtUtc || c.modifiedAtUtc || c.createdAtUtc || '') || 0;
+  const weekStart = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const weekClips = allClips.filter((c) => clipWhen(c) >= weekStart);
+  const weekLinked = weekClips.filter((c) => c.matchId || c.trackedMatchId || c.sessionId).length;
+  const weekFavorites = weekClips.filter((c) => c.isFavorite).length;
+  const weekFolders = new Set(weekClips.map((c) => String(c.folderGroup || '').trim() || 'Ungrouped')).size;
+  const weekTopClip = weekClips.slice().sort((a, b) =>
+    (Number(Boolean(b.isFavorite)) - Number(Boolean(a.isFavorite))) ||
+    (Number(Boolean(b.matchId || b.trackedMatchId || b.sessionId)) - Number(Boolean(a.matchId || a.trackedMatchId || a.sessionId))) ||
+    (clipWhen(b) - clipWhen(a)))[0] || null;
+
+  const weeklyDigestHtml = () => `
+    <div class="dash-digest-head">
+      <div>
+        <div class="card-title">${icon('clips', 15)}<span>This week in clips</span></div>
+        <div class="card-sub">Clips from the last 7 days, ranked by favorites and linked matches.</div>
+      </div>
+      <button class="btn btn-sm btn-ghost" id="dash-digest-open" type="button">Open Clips ${icon('arrowRight', 12)}</button>
+    </div>
+    <div class="dash-digest-grid">
+      <div class="dash-digest-stats">
+        <div class="dash-digest-stat"><strong>${weekClips.length}</strong><span>clip${weekClips.length === 1 ? '' : 's'} this week</span></div>
+        <div class="dash-digest-stat"><strong>${weekLinked}</strong><span>linked</span></div>
+        <div class="dash-digest-stat"><strong>${weekFavorites}</strong><span>favorite${weekFavorites === 1 ? '' : 's'}</span></div>
+        <div class="dash-digest-stat"><strong>${weekFolders}</strong><span>folder${weekFolders === 1 ? '' : 's'}</span></div>
+      </div>
+      ${weekTopClip ? `
+        <button class="dash-digest-top" id="dash-digest-play" type="button" data-id="${esc(weekTopClip.id)}" title="Play clip">
+          <div class="clip-thumb dash-digest-thumb" data-clip-id="${esc(weekTopClip.id)}"></div>
+          <div class="dash-digest-top-info">
+            <span class="badge badge-volt">${icon('star', 10)} Top clip</span>
+            <div class="dash-digest-top-name">${esc(weekTopClip.fileName)}</div>
+            <div class="dash-digest-top-meta">${esc(String(weekTopClip.folderGroup || 'Ungrouped'))} · ${esc(fmtDateTime(weekTopClip.recordedAtUtc || weekTopClip.modifiedAtUtc || weekTopClip.createdAtUtc || ''))}</div>
+          </div>
+          <span class="dash-digest-play-icon">${icon('play', 16)}</span>
+        </button>` : `
+        <div class="mini-empty dash-digest-empty">${icon('clips', 16)}<span>No clips this week yet. Open Clips to browse your folders.</span></div>`}
+    </div>`;
 
   const gamesList = (overview.games || []).slice().sort((a, b) => GAME_ORDER.indexOf(a.game) - GAME_ORDER.indexOf(b.game));
   const armed = gamesList.filter((g) => g.enabled && g.configured);
@@ -643,15 +683,22 @@ export async function renderDashboard(root, ctx) {
     .sort((a, b) => a.order - b.order)
     .filter((w) => widgets[w.id] && w.visible !== false);
 
-  root.innerHTML = ordered.length === 0
-    ? `<div class="card">${emptyState({
+  const digestCard = `<section class="card dash-digest" id="dash-weekly-digest" aria-label="Weekly clip digest">${weeklyDigestHtml()}</section>`;
+  let widgetHtml = '';
+  if (ordered.length > 0) {
+    const slots = ordered.map((w) => `<section class="widget-slot span-${w.span === 2 ? 2 : 1}" data-widget="${w.id}" aria-label="${esc(WIDGET_LABELS[w.id] || w.id)}">${widgets[w.id]()}</section>`);
+    const heroIndex = ordered.findIndex((w) => w.id === 'hero');
+    if (heroIndex >= 0) slots[heroIndex] = `${slots[heroIndex]}${digestCard}`;
+    else slots.unshift(digestCard);
+    widgetHtml = `<div class="widget-grid">${slots.join('')}</div>`;
+  } else {
+    widgetHtml = `<div class="stack-16">${digestCard}<div class="card">${emptyState({
         iconName: 'layout',
         title: 'All dashboard widgets are hidden',
         desc: 'Turn widgets back on in Customization → Dashboard Layout.'
-      })}<div class="row" style="justify-content:center;margin-top:12px"><button class="btn btn-sm btn-primary" id="dash-open-cust" type="button">${icon('palette', 14)}<span>Open Customization</span></button></div></div>`
-    : `<div class="widget-grid">
-        ${ordered.map((w) => `<section class="widget-slot span-${w.span === 2 ? 2 : 1}" data-widget="${w.id}" aria-label="${esc(WIDGET_LABELS[w.id] || w.id)}">${widgets[w.id]()}</section>`).join('')}
-      </div>`;
+      })}<div class="row" style="justify-content:center;margin-top:12px"><button class="btn btn-sm btn-primary" id="dash-open-cust" type="button">${icon('palette', 14)}<span>Open Customization</span></button></div></div></div>`;
+  }
+  root.innerHTML = widgetHtml;
 
   // Wire buttons (all optional — widgets can be hidden by the user)
   root.querySelector('#dash-open-cust')?.addEventListener('click', () => ctx.navigate('customization'));
@@ -713,6 +760,10 @@ export async function renderDashboard(root, ctx) {
     });
   });
   root.querySelector('#dash-all-clips')?.addEventListener('click', () => ctx.navigate('clips'));
+  root.querySelector('#dash-digest-open')?.addEventListener('click', () => ctx.navigate('clips'));
+  root.querySelector('#dash-digest-play')?.addEventListener('click', () => {
+    if (weekTopClip) ctx.openClipPlayerModal(weekTopClip, allMatches, () => ctx.navigate('dashboard'));
+  });
   root.querySelector('#dash-all-tournaments')?.addEventListener('click', () => ctx.navigate('tournaments'));
   root.querySelector('#dash-create-tourney')?.addEventListener('click', () => ctx.navigate('tournaments', { openNew: true }));
   root.querySelector('#dash-scan-clips')?.addEventListener('click', async (e) => {
@@ -741,7 +792,7 @@ export async function renderDashboard(root, ctx) {
       if (c) ctx.openClipPlayerModal(c, allMatches, () => ctx.navigate('dashboard'));
     });
   });
-  hydrateClipThumbs(root, dash.recentClips);
+  hydrateClipThumbs(root, [...(dash.recentClips || []), ...(weekTopClip ? [weekTopClip] : [])]);
 
   const renderTelemetry = () => {
     const hist = ctx.appState.sysHistory || [];

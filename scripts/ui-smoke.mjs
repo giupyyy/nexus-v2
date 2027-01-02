@@ -196,6 +196,8 @@ async function main() {
   check('Dashboard defaults to multi-game widgets with Career and no weekly goals or achievements',
     JSON.stringify(dashState.widgets) === JSON.stringify(['hero', 'games', 'career', 'recentMatches', 'telemetry', 'trackingStatus']) && dashState.hasCareer && !dashState.hasGoalsUi && !dashState.hasAchievements && dashState.careerAch === 0 && dashState.heroHasFortnite === false && dashState.hasTrackerBtn,
     JSON.stringify(dashState));
+  const digestUi = await evaluate(`({ exists: !!document.getElementById('dash-weekly-digest'), title: document.querySelector('#dash-weekly-digest .card-title')?.textContent?.trim() || '', stats: document.querySelectorAll('#dash-weekly-digest .dash-digest-stat').length, openBtn: !!document.getElementById('dash-digest-open') })`);
+  check('Dashboard shows a weekly clip digest with stats and a folder link', digestUi.exists && /This week in clips/i.test(digestUi.title) && digestUi.stats === 4 && digestUi.openBtn, JSON.stringify(digestUi));
 
   // 2b-2. Short sidebar with grouped page tabs for secondary views.
   const sidebarOrder = await evaluate(`(() => {
@@ -545,6 +547,8 @@ async function main() {
     };
   })()`);
   check('Clips opens as a folder library with cover cards', folderLibrary.folders === 1 && folderLibrary.name === 'Smoke Game' && folderLibrary.count === '1' && folderLibrary.cover && folderLibrary.cards === 0 && folderLibrary.noFolderSelect && folderLibrary.noSearch, JSON.stringify(folderLibrary));
+  const folderRich = await evaluate(`({ meta: [...document.querySelectorAll('.clip-folder-card .clip-folder-meta span')].map(s => s.textContent.trim()), size: document.querySelector('.clip-folder-card .clip-folder-sub')?.innerText.trim() || '', preview: !!document.querySelector('.clip-folder-preview[data-preview-src]') })`);
+  check('Folder cards show date range, total size, unlinked count and a hover preview', folderRich.meta.some(t => /unlinked/i.test(t)) && folderRich.size.length > 0 && folderRich.preview, JSON.stringify(folderRich));
   const folderCoverOk = await waitFor(`(() => { const img = document.querySelector('.clip-folder-cover .clip-thumb-img'); return !!(img && img.complete && img.naturalWidth > 0); })()`, 22000, 250);
   check('Clip folder cards show a cover frame', folderCoverOk, JSON.stringify({ folderCoverOk }));
   await click('[data-clip-folder-open="Smoke Game"]');
@@ -565,6 +569,62 @@ async function main() {
   await click('[data-clip-folder-open="Smoke Game"]');
   const reopenOk = await waitFor(`document.querySelectorAll('.clip-card').length === 1 && !!document.querySelector('.clip-folder-gallery')`, 3000);
   check('Clips back button returns to the folder library and reopens the gallery', backOk && reopenOk, JSON.stringify({ backOk, reopenOk }));
+
+  const studioButtons = await evaluate(`({ select: !!document.getElementById('cl-select-toggle'), playAll: !!document.getElementById('cl-play-all'), montage: !!document.getElementById('cl-montage'), highlights: !!document.getElementById('cl-highlights'), share: !!document.querySelector('.cl-share'), trim: !!document.querySelector('.cl-trim'), cover: !!document.querySelector('.cl-cover-btn') })`);
+  check('Clips gallery shows studio tools: select, playlist, montage, highlights, share, trim and cover', Object.values(studioButtons).every(Boolean), JSON.stringify(studioButtons));
+
+  await click('#cl-select-toggle');
+  await waitFor(`!!document.getElementById('cl-bulk-bar')`, 3000);
+  await click('#cl-select-all');
+  const bulkUi = await evaluate(`({ bar: !!document.getElementById('cl-bulk-bar'), checked: document.querySelectorAll('[data-clip-select]:checked').length, fav: !document.getElementById('cl-bulk-fav')?.disabled, tag: !document.getElementById('cl-bulk-tag')?.disabled, trim: !document.getElementById('cl-bulk-trim')?.disabled, remove: !document.getElementById('cl-bulk-remove')?.disabled })`);
+  await click('#cl-bulk-clear');
+  await click('#cl-select-toggle');
+  const bulkOff = await waitFor(`!document.getElementById('cl-bulk-bar')`, 3000);
+  check('Bulk select offers favorite, tag, montage, trim and remove-from-index actions', bulkUi.bar && bulkUi.checked === 1 && bulkUi.fav && bulkUi.tag && bulkUi.trim && bulkUi.remove && bulkOff, JSON.stringify({ bulkUi, bulkOff }));
+
+  await click('#cl-montage');
+  await waitFor(`!!document.getElementById('montage-modal') && document.querySelectorAll('#montage-list .montage-row').length >= 1`, 4000);
+  const montageUi = await evaluate(`({ title: !!document.getElementById('montage-title'), rows: document.querySelectorAll('#montage-list .montage-row').length, build: !!document.getElementById('montage-build'), titleCard: !!document.getElementById('montage-title-card') })`);
+  await click('#montage-close');
+  const montageClosed = await waitFor(`!document.getElementById('montage-modal')`, 3000);
+  check('Montage Builder lists clips with title, title card and build controls', montageUi.title && montageUi.rows === 1 && montageUi.build && montageUi.titleCard && montageClosed, JSON.stringify({ montageUi, montageClosed }));
+
+  await click('.cl-trim');
+  await waitFor(`!!document.getElementById('trim-modal')`, 4000);
+  const trimUi = await evaluate(`({ start: !!document.getElementById('trim-start'), end: !!document.getElementById('trim-end'), exportBtn: !!document.getElementById('trim-export'), presets: document.querySelectorAll('[data-trim-preset]').length, video: !!document.getElementById('trim-video') })`);
+  await click('#trim-close');
+  const trimClosed = await waitFor(`!document.getElementById('trim-modal')`, 3000);
+  check('Quick trim dialog shows preview, start/end fields, presets and export', trimUi.start && trimUi.end && trimUi.exportBtn && trimUi.presets >= 3 && trimUi.video && trimClosed, JSON.stringify({ trimUi, trimClosed }));
+
+  await click('.cl-share');
+  await waitFor(`!!document.getElementById('clip-share-modal')`, 4000);
+  const shareUi = await evaluate(`({ canvas: document.getElementById('clip-share-canvas')?.width === 1080, save: !!document.getElementById('share-save'), copy: !!document.getElementById('share-copy-summary'), hint: document.getElementById('clip-share-hint')?.textContent || '' })`);
+  await click('#share-close');
+  const shareClosed = await waitFor(`!document.getElementById('clip-share-modal')`, 3000);
+  check('Clip share card draws a 1080 square preview with Save PNG and Copy Summary', shareUi.canvas && shareUi.save && shareUi.copy && shareClosed, JSON.stringify({ shareUi, shareClosed }));
+
+  await click('#cl-highlights');
+  await waitFor(`!!document.getElementById('highlights-modal') && document.querySelectorAll('#highlights-modal .hl-row').length >= 1`, 4000);
+  const highlightsUi = await evaluate(`({ rows: document.querySelectorAll('#highlights-modal .hl-row').length, reasons: document.querySelectorAll('#highlights-modal .hl-reasons .badge').length, build: !!document.getElementById('hl-build') })`);
+  await click('#hl-close');
+  const highlightsClosed = await waitFor(`!document.getElementById('highlights-modal')`, 3000);
+  check('Auto Highlights ranks clips with reasons and a montage action', highlightsUi.rows === 1 && highlightsUi.reasons >= 1 && highlightsUi.build && highlightsClosed, JSON.stringify({ highlightsUi, highlightsClosed }));
+
+  await click('#cl-play-all');
+  await waitFor(`!!document.getElementById('pl-modal')`, 4000);
+  const playlistUi = await evaluate(`({ video: !!document.getElementById('pl-video'), counter: document.getElementById('pl-counter')?.textContent?.trim() || '', next: !!document.getElementById('pl-next'), prev: !!document.getElementById('pl-prev'), shuffle: !!document.getElementById('pl-shuffle'), autoplay: !!document.getElementById('pl-autoplay'), speed: document.querySelectorAll('#pl-speed option').length })`);
+  await click('#pl-close');
+  const playlistClosed = await waitFor(`!document.getElementById('pl-modal')`, 3000);
+  check('Playlist mode plays clips in a row with next/prev, shuffle, autoplay and speed', playlistUi.video && playlistUi.counter === '1 / 1' && playlistUi.next && playlistUi.prev && playlistUi.shuffle && playlistUi.autoplay && playlistUi.speed === 4 && playlistClosed, JSON.stringify({ playlistUi, playlistClosed }));
+
+  const coverRoute = await evaluate(`(async () => {
+    const list = await window.__nexusInvoke('clips:list');
+    const clip = list[0] || {};
+    const setRes = await window.__nexusInvoke('clips:setFolderCover', { folder: 'Smoke Game', clipId: clip.id });
+    const got = await window.__nexusInvoke('clips:folderCovers');
+    return { setOk: !!setRes?.ok, covers: got?.covers || got || {}, clipId: clip.id };
+  })()`);
+  check('Folder cover picker persists the chosen clip through the bridge', coverRoute.setOk && String(coverRoute.covers['Smoke Game'] || '') === String(coverRoute.clipId), JSON.stringify(coverRoute));
 
   const thumbOk = await waitFor(`(() => { const img = document.querySelector('.clip-thumb-img'); return !!(img && img.complete && img.naturalWidth > 0); })()`, 22000, 250);
   const thumbInfo = await evaluate(`(() => { const img = document.querySelector('.clip-thumb-img'); return img ? { w: img.naturalWidth, h: img.naturalHeight, hasClass: img.closest('.clip-thumb')?.classList.contains('has-thumb') } : null; })()`);
@@ -606,6 +666,28 @@ async function main() {
     clipAfter.count === 1 && clipAfter.fav === true && clipAfter.tags === 'smoke, clutch' && clipAfter.notes === 'tested clip' && clipAfter.matchId === 'smoke-arch-fn-1' && clipAfter.durationSeconds >= 1 && clipAfter.durationSeconds <= 3 && clipAfter.cardFav && clipAfter.cardBadge.includes('Game 1'),
     JSON.stringify(clipAfter));
 
+  const studioExportDir = join(dataDir, 'studio-exports');
+  mkdirSync(studioExportDir, { recursive: true });
+  const studioPaths = {
+    montage: join(studioExportDir, 'smoke-montage.mp4'),
+    trim: join(studioExportDir, 'smoke-trim.mp4'),
+    recap: join(studioExportDir, 'smoke-recap.mp4')
+  };
+  const studioApi = await evaluate(`(async () => {
+    const inv = window.__nexusInvoke;
+    const status = await inv('clips:studioStatus');
+    const list = await inv('clips:list');
+    const clip = list[0];
+    const montage = await inv('clips:exportMontage', { clipIds: [clip.id], title: 'Smoke Montage', addTitleCard: true, outputPath: ${JSON.stringify(studioPaths.montage)} });
+    const trim = await inv('clips:exportTrim', { id: clip.id, startSeconds: 0, endSeconds: 1, outputPath: ${JSON.stringify(studioPaths.trim)} });
+    const recap = await inv('clips:exportRecap', { sessionId: 'smoke-sess-fn', outputPath: ${JSON.stringify(studioPaths.recap)} });
+    return { ffmpeg: !!status?.ffmpegAvailable, montage, trim, recap };
+  })()`);
+  const exportFileOk = (p) => existsSync(p) && readFileSync(p).length > 1000;
+  check('Clip studio exports a montage, a trimmed copy and a session recap video',
+    studioApi.ffmpeg && studioApi.montage?.ok && studioApi.trim?.ok && studioApi.recap?.ok && exportFileOk(studioPaths.montage) && exportFileOk(studioPaths.trim) && exportFileOk(studioPaths.recap),
+    JSON.stringify({ ffmpeg: studioApi.ffmpeg, montage: studioApi.montage, trim: studioApi.trim, recap: studioApi.recap }));
+
   // 5c-2. Background scan progress and duplicate grouping by content hash.
   const dupDir = join(clipsDir, 'Smoke Copy');
   mkdirSync(dupDir, { recursive: true });
@@ -628,6 +710,13 @@ async function main() {
     dupUiOk && scanState.state === 'done' && scanState.running === false && scanState.total === 2 && scanState.done === 2 && scanState.changed === 0 && scanState.skipped === 2 && scanState.failed === 0 &&
     scanState.listCount === 1 && scanState.dupCount === 1 && scanState.cards === 1 && /2 copies/.test(scanState.badge),
     JSON.stringify({ dupUiOk, scanState }));
+
+  await click('#cl-duplicates');
+  await waitFor(`!!document.getElementById('dup-modal') && document.querySelectorAll('#dup-body .dup-group').length >= 1`, 6000);
+  const dupUi = await evaluate(`({ groups: document.querySelectorAll('#dup-body .dup-group').length, copies: document.querySelectorAll('#dup-body .dup-copy').length, keep: document.querySelectorAll('#dup-body .dup-keep').length, restore: !!document.getElementById('dup-restore') })`);
+  await click('#dup-close');
+  const dupClosed = await waitFor(`!document.getElementById('dup-modal')`, 3000);
+  check('Duplicate Cleaner lists duplicate copies and offers keep-this-copy', dupUi.groups === 1 && dupUi.copies === 2 && dupUi.keep === 2 && dupClosed, JSON.stringify({ dupUi, dupClosed }));
 
   await click('#cl-fav');
   await sleep(350);
@@ -754,6 +843,8 @@ async function main() {
     tileText: document.querySelector('[data-widget="games"]')?.innerText || ''
   })`);
   check('Dashboard shows game tiles, recent tracked matches and tracking status', dashData.tiles >= 3 && dashData.rows >= 5 && dashData.statuses >= 5, JSON.stringify({ tiles: dashData.tiles, rows: dashData.rows, statuses: dashData.statuses }));
+  const digestWithClip = await evaluate(`({ stats: [...document.querySelectorAll('#dash-weekly-digest .dash-digest-stat strong')].map(n => n.textContent.trim()), top: !!document.getElementById('dash-digest-play'), thumb: !!document.querySelector('#dash-weekly-digest .dash-digest-thumb[data-clip-id]'), name: document.querySelector('#dash-weekly-digest .dash-digest-top-name')?.textContent?.trim() || '' })`);
+  check('Dashboard weekly digest counts this week clips and shows the top clip', digestWithClip.stats.join(',') === '1,1,1,1' && digestWithClip.top && digestWithClip.thumb && digestWithClip.name === 'smoke-clip.mp4', JSON.stringify(digestWithClip));
   check('Dashboard game tile shows deaths and assists without disclaimer text', /AVG DEATHS/i.test(dashData.fnTile) && /AVG ASSISTS/i.test(dashData.fnTile) && !/real values only/i.test(dashData.tileText) && !/missing stats/i.test(dashData.tileText), dashData.fnTile.replace(/\s+/g, ' ').slice(0, 160));
   const dashGames = await evaluate(`(() => {
     const tiles = [...document.querySelectorAll('.dash-game-tile')];
@@ -1544,6 +1635,8 @@ async function main() {
   check('Session detail lists clips linked to its matches with Play and folder actions',
     sessionClipsUi.section && sessionClipsUi.grid && sessionClipsUi.cards >= 1 && Number(sessionClipsUi.count) >= 1 && sessionClipsUi.play >= 1 && sessionClipsUi.reveal >= 1 && sessionClipsUi.link.includes('Game 1') && sessionClipsUi.clipChip && sessionClipsUi.name === 'smoke-clip.mp4',
     JSON.stringify(sessionClipsUi));
+  const recapBtnOk = await evaluate(`!!document.getElementById('ses-recap-video-btn')`);
+  check('Session detail has a Recap Video button', recapBtnOk, JSON.stringify({ recapBtnOk }));
   const sessionTimelineUi = await evaluate(`({ timeline: !!document.getElementById('ses-timeline'), rows: document.querySelectorAll('#ses-timeline .ses-timeline-row').length, replayBars: document.querySelectorAll('#ses-timeline .ses-timeline-replay').length, clipBars: document.querySelectorAll('#ses-timeline .ses-timeline-clip').length, legend: document.querySelectorAll('#ses-timeline .ses-timeline-dot').length, timeSource: document.querySelector('.ses-clip-time-source')?.textContent?.trim() || '' })`);
   check('Session detail shows a timeline and clip time-source badge',
     sessionTimelineUi.timeline && sessionTimelineUi.rows >= 2 && sessionTimelineUi.replayBars >= 1 && sessionTimelineUi.clipBars >= 1 && sessionTimelineUi.legend === 3 && sessionTimelineUi.timeSource.length > 0,
@@ -2037,6 +2130,13 @@ async function main() {
   check('Unified search finds results, groups them and saves and deletes a view',
     searchUi && searchState.rows >= 1 && /Ascent/i.test(searchState.text) && searchState.groups.length >= 1 && !!savedView && viewDeleteOk,
     JSON.stringify({ rows: searchState.rows, groups: searchState.groups, savedView: savedView?.name || '', viewDeleteOk }));
+  const exampleOk = await evaluate(`!!document.querySelector('.search-example[data-query="Clips this month"]')`);
+  await click('.search-example[data-query="Clips this month"]');
+  const naturalOk = await waitFor(`document.querySelectorAll('#search-summary .search-interpreted-chip').length >= 1 && /Clips/i.test(document.getElementById('search-summary')?.innerText || '')`, 6000);
+  const naturalSearch = await evaluate(`({ query: document.getElementById('search-input')?.value || '', chips: [...document.querySelectorAll('#search-summary .search-interpreted-chip')].map(x => x.textContent.trim()), examples: document.querySelectorAll('.search-example').length, total: document.getElementById('search-summary')?.innerText || '' })`);
+  check('Natural language search understands clips and time range and shows example chips',
+    exampleOk && naturalOk && naturalSearch.query === 'Clips this month' && naturalSearch.examples >= 3 && naturalSearch.chips.some(t => /Clips/i.test(t)) && naturalSearch.chips.some(t => /month/i.test(t)),
+    JSON.stringify(naturalSearch));
 
   await nav('tracker');
   await waitFor(`!!document.getElementById('tracker-health-card') || !!document.querySelector('.tracker-tab[data-pane="games"]')`, 6000);
@@ -2274,27 +2374,31 @@ async function main() {
   await nav('settings');
   await sleep(700);
 
-  // 15. The X button hides the window on the first click (prompt off, close to tray).
+  // 15. Update window is optional, and the X button quits NEXUS completely.
   await sleep(300);
-  const closeSetup = await evaluate(`(() => {
-    const el = document.querySelector('#set-close-prompt');
-    if (!el) return false;
-    el.checked = false;
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
-    return true;
+  const settingsNoClose = await evaluate(`({ closePrompt: !!document.getElementById('set-close-prompt'), closeTray: !!document.getElementById('set-close-tray') })`);
+  check('Settings no longer shows obsolete close-prompt and close-to-tray toggles', !settingsNoClose.closePrompt && !settingsNoClose.closeTray, JSON.stringify(settingsNoClose));
+  const updateOptional = await evaluate(`(async () => {
+    const mod = await import('./js/update.js');
+    mod.showUpdateModal({ latestVersion: '99.9.9', currentVersion: '0.0.1', installMode: 'portable', notes: '- Smoke note', releaseUrl: 'https://example.com' });
+    await new Promise((r) => setTimeout(r, 250));
+    const hasLater = !!document.getElementById('upd-later');
+    const hasSkip = !!document.getElementById('upd-skip');
+    const hasX = !!document.getElementById('modal-close-x');
+    document.getElementById('upd-later')?.click();
+    await new Promise((r) => setTimeout(r, 150));
+    return { hasLater, hasSkip, hasX, closed: !document.getElementById('upd-install') };
   })()`);
-  await click('#save-settings');
-  await sleep(900);
-  await evaluate(`(() => { const el = document.querySelector('#win-close'); if (!el) return false; el.click(); return true; })()`);
-  let closeHandle = '';
-  for (let i = 0; i < 10; i++) {
-    await sleep(400);
-    const ps = Bun.spawnSync(['powershell.exe', '-NoProfile', '-Command', `$p = Get-Process -Id ${app.pid} -ErrorAction SilentlyContinue; if ($p) { $p.MainWindowHandle } else { 'gone' }`]);
-    closeHandle = String(ps.stdout?.toString?.() || '').trim();
-    if (closeHandle === '0' || closeHandle === 'gone') break;
+  check('Update window is optional with Later, Skip this version and a close button', updateOptional.hasLater && updateOptional.hasSkip && updateOptional.hasX && updateOptional.closed, JSON.stringify(updateOptional));
+  const closeClicked = await evaluate(`(() => { const el = document.getElementById('win-close'); if (!el) return false; el.click(); return true; })()`);
+  let closeState = 'alive';
+  for (let i = 0; i < 12; i++) {
+    await sleep(350);
+    const ps = Bun.spawnSync(['powershell.exe', '-NoProfile', '-Command', `$p = Get-Process -Id ${app.pid} -ErrorAction SilentlyContinue; if ($p) { 'alive' } else { 'gone' }`]);
+    closeState = String(ps.stdout?.toString?.() || '').trim();
+    if (closeState === 'gone') break;
   }
-  check('Close button hides the window on the first click', closeSetup && (closeHandle === '0' || closeHandle === 'gone'), `setup=${closeSetup} handle=${closeHandle}`);
+  check('Close button quits NEXUS completely on the first click', closeClicked && closeState === 'gone', `clicked=${closeClicked} state=${closeState}`);
 
   // 16. No uncaught JS errors.
   check('No JavaScript exceptions during the run', errors.length === 0, errors.slice(0, 3).join(' | '));

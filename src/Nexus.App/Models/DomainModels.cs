@@ -16,6 +16,8 @@ public sealed class AppSettings
     // Quiet background check that warns when archived replay files disappear.
     public bool ArchiveGuardEnabled { get; set; } = true;
     public List<string> ClipFolders { get; set; } = new();
+    // Chosen cover clip per clip folder name (folder name -> clip id). Empty = newest clip.
+    public Dictionary<string, string> ClipFolderCovers { get; set; } = new();
     public bool ClipsEnabled { get; set; }
     public bool ClipAutoLink { get; set; } = true;
     public int ClipAutoMatchWindowMinutes { get; set; } = 15;
@@ -285,6 +287,13 @@ public sealed class ClipRecord
     public string Tags { get; set; } = string.Empty;
     public string Notes { get; set; } = string.Empty;
     public string MediaUrl { get; set; } = string.Empty;
+}
+
+public sealed class ClipDuplicateGroup
+{
+    public string ContentHash { get; set; } = string.Empty;
+    public string PrimaryClipId { get; set; } = string.Empty;
+    public List<ClipRecord> Copies { get; set; } = new();
 }
 
 public sealed class PlacementPointRule

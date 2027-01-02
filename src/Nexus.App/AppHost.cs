@@ -36,9 +36,9 @@ public sealed class AppHost : IDisposable
     private bool _trayHintShown;
 
     // Game low-power mode: the window is closed while a tracked game runs so the
-    // WebView processes exit; it reopens by itself when the game closes.
+    // WebView processes exit. It NEVER reopens by itself; the user opens it from the tray.
     private string? _activeGame;
-    private bool _reopenAfterGame;
+    private bool _closedForGame;
     private bool _gameOverride;
 
     public DatabaseService Db => _db;
@@ -210,7 +210,7 @@ public sealed class AppHost : IDisposable
             show.Click += (_, _) =>
             {
                 _gameOverride = true;
-                _reopenAfterGame = false;
+                _closedForGame = false;
                 ShowMainWindow();
                 UpdateTrayText();
             };
@@ -249,8 +249,8 @@ public sealed class AppHost : IDisposable
         if (!string.IsNullOrEmpty(_activeGame))
         {
             _gameOverride = true;
-            _reopenAfterGame = false;
         }
+        _closedForGame = false;
         ShowMainWindow();
         UpdateTrayText();
     }
@@ -290,6 +290,7 @@ public sealed class AppHost : IDisposable
         }
 
         if (!string.IsNullOrEmpty(_activeGame)) _gameOverride = true;
+        _closedForGame = false;
         var win = new MainWindow(this);
         _window = win;
         win.Closed += (_, _) =>
@@ -324,33 +325,21 @@ public sealed class AppHost : IDisposable
         UpdateTrayText();
     }
 
-    /// <summary>Called by the window when the user tries to close it (X button, Alt+F4, close command).</summary>
+    /// <summary>Called by the window when the user closes it (X button, Alt+F4, close command).
+    /// Closing the window always quits NEXUS completely. NEXUS never reopens by itself.</summary>
     public void RequestClose(MainWindow window)
     {
         if (_quitting || _disposed) return;
-        var s = _settings.Current;
-        if (s.ClosePromptEnabled)
-        {
-            window.ShowClosePrompt();
-            return;
-        }
-        ApplyCloseChoice(window, toTray: s.CloseToTray, dontAsk: false);
+        Quit();
     }
 
-    /// <summary>Applies the choice from the close dialog (or the saved setting when the dialog is off).</summary>
+    /// <summary>Legacy entry point kept for the hidden close overlay. X now always quits.</summary>
     public void ApplyCloseChoice(MainWindow window, bool toTray, bool dontAsk)
     {
         if (_quitting || _disposed) return;
-        if (dontAsk)
-        {
-            var s = _settings.Current;
-            s.ClosePromptEnabled = false;
-            s.CloseToTray = toTray;
-            _settings.Save(s);
-            UpdateTrayText();
-        }
         if (toTray)
         {
+            _closedForGame = false;
             CloseWindowToTray(window);
         }
         else
@@ -400,18 +389,20 @@ public sealed class AppHost : IDisposable
             // A tracked game started. Free the WebView memory and keep only lightweight tracking.
             if (_window != null)
             {
+                _closedForGame = true;
                 CloseWindowToTray(_window);
-                _reopenAfterGame = true;
                 ShowBalloon("Low-power mode",
                     $"{gameName} is running. NEXUS closed the interface to free memory. Tracking continues in the tray.");
             }
         }
         else
         {
-            // The game closed: bring the interface back if NEXUS closed it for the game.
-            var reopen = _reopenAfterGame;
-            _reopenAfterGame = false;
-            if (reopen) ShowMainWindow();
+            // The game closed. Never reopen the window by itself; the user opens it from the tray.
+            if (_closedForGame)
+            {
+                _closedForGame = false;
+                ShowBalloon("Game closed", "NEXUS is still in the tray. Open it from the tray icon when you need it.");
+            }
         }
         UpdateTrayText();
     }

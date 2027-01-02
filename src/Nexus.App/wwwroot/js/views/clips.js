@@ -4,6 +4,35 @@ import { esc, fmtBytes, fmtDateTime, fmtDuration, emptyState, openModal, toast }
 import { hydrateClipThumbs } from '../clip-thumbs.js';
 import { openTopPlaysModal } from '../top-plays.js';
 import { openObsSettingsModal } from '../obs-settings.js';
+import { openMontageModal, openTrimModal, openClipShareModal, openHighlightsModal, openDuplicatesModal, openPlaylistModal } from '../clip-studio.js';
+
+const scissorsIcon = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.1 8.1 20 20M8.1 15.9 20 4"/></svg>';
+
+const folderOf = (c) => String(c?.folderGroup || '').trim() || 'Ungrouped';
+
+const extractCovers = (res) => {
+  if (!res || typeof res !== 'object' || Array.isArray(res)) return null;
+  const wrapped = res.covers && typeof res.covers === 'object' && !Array.isArray(res.covers);
+  const src = wrapped ? res.covers : res;
+  const out = {};
+  for (const [key, value] of Object.entries(src)) {
+    if (typeof value === 'string' && value.trim()) out[key] = value.trim();
+  }
+  if (wrapped) return out;
+  const keys = Object.keys(src);
+  if (keys.length === 0) return null;
+  if (keys.every((key) => ['ok', 'success', 'message', 'cancelled'].includes(key))) return null;
+  return out;
+};
+
+const formatDateRange = (times) => {
+  const dates = times.map((t) => new Date(t)).filter((d) => !Number.isNaN(d.getTime())).sort((a, b) => a - b);
+  if (dates.length === 0) return '';
+  const fmt = (d) => d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  const first = fmt(dates[0]);
+  const last = fmt(dates[dates.length - 1]);
+  return first === last ? first : `${first} – ${last}`;
+};
 
 const toLocalInputValue = (iso) => {
   if (!iso) return '';
@@ -33,10 +62,11 @@ const relationText = (c) => {
 };
 
 export async function renderClips(root, ctx, options = {}) {
-  let [clips, matches, obs] = await Promise.all([
+  let [clips, matches, obs, coversLoaded] = await Promise.all([
     invoke('clips:list'),
     invoke('matches:list'),
-    invoke('obs:status').catch(() => null)
+    invoke('obs:status').catch(() => null),
+    invoke('clips:folderCovers').catch(() => null)
   ]);
 
   let search = options?.search || '';
@@ -45,6 +75,11 @@ export async function renderClips(root, ctx, options = {}) {
   let scanning = false;
   let searchTimer = 0;
   let activeFolder = null;
+  let folderCovers = extractCovers(coversLoaded) || {};
+  let selectedIds = new Set();
+  let selectMode = false;
+  let bulkTagOpen = false;
+  let bulkConfirmRemove = false;
 
   const render = () => {
     const searchWasFocused = document.activeElement?.id === 'cl-search';
@@ -56,20 +91,31 @@ export async function renderClips(root, ctx, options = {}) {
     const isSuggested = (c) => !isLinked(c) && Boolean(c.suggestedMatchId || c.suggestedTrackedMatchId || c.suggestedSessionId);
     const allFolderMap = new Map();
     for (const c of clips) {
-      const key = String(c.folderGroup || '').trim() || 'Ungrouped';
+      const key = folderOf(c);
       if (!allFolderMap.has(key)) allFolderMap.set(key, []);
       allFolderMap.get(key).push(c);
     }
     if (activeFolder && !allFolderMap.has(activeFolder)) activeFolder = null;
     const folderEntries = [...allFolderMap.entries()]
-      .map(([folder, list]) => ({
-        folder,
-        clips: [...list].sort((a, b) => String(clipWhen(b)).localeCompare(String(clipWhen(a)))),
-        linked: list.filter(isLinked).length,
-        review: list.filter((c) => c.needsReview).length
-      }))
+      .map(([folder, list]) => {
+        const sorted = [...list].sort((a, b) => String(clipWhen(b)).localeCompare(String(clipWhen(a))));
+        const chosenId = String(folderCovers[folder] || '');
+        const cover = sorted.find((c) => String(c.id) === chosenId) || sorted[0];
+        const linked = list.filter(isLinked).length;
+        return {
+          folder,
+          clips: sorted,
+          cover,
+          linked,
+          unlinked: list.length - linked,
+          review: list.filter((c) => c.needsReview).length,
+          totalBytes: list.reduce((sum, c) => sum + (Number(c.fileSizeBytes) || 0), 0),
+          dateRange: formatDateRange(list.map(clipWhen).filter(Boolean))
+        };
+      })
       .sort((a, b) => a.folder.localeCompare(b.folder, undefined, { sensitivity: 'base' }));
-    const folderClips = activeFolder ? (allFolderMap.get(activeFolder) || []) : [];
+    const activeEntry = folderEntries.find((entry) => entry.folder === activeFolder) || null;
+    const folderClips = activeEntry ? activeEntry.clips : [];
     const filtered = folderClips.filter((c) => {
       if (favOnly && !c.isFavorite) return false;
       if (reviewOnly && !c.needsReview) return false;
@@ -82,12 +128,14 @@ export async function renderClips(root, ctx, options = {}) {
     });
     const suggestedCount = clips.filter(isSuggested).length;
     const reviewCount = clips.filter((c) => c.needsReview).length;
-    const activeFolderInfo = folderEntries.find((entry) => entry.folder === activeFolder) || null;
+    const activeFolderInfo = activeEntry;
     const summaryCount = activeFolder ? folderClips.length : clips.length;
     const summaryLinked = activeFolder ? (activeFolderInfo?.linked || 0) : clips.filter(isLinked).length;
+    const selectedCount = selectedIds.size;
+    const selectedInView = filtered.filter((c) => selectedIds.has(String(c.id)));
 
     root.innerHTML = `
-      <div class="stack-16 clips-page">
+      <div class="stack-16 clips-page ${selectMode && activeFolder ? 'is-selecting' : ''}">
         <div class="clips-overview">
           <div class="clips-summary">
             <span><strong>${summaryCount}</strong> clip${summaryCount === 1 ? '' : 's'}</span>
@@ -113,6 +161,11 @@ export async function renderClips(root, ctx, options = {}) {
               <button class="btn btn-sm ${favOnly ? 'btn-cyan' : ''}" id="cl-fav" type="button" aria-pressed="${favOnly}">${icon('star', 13)}<span>Favorites</span></button>
               <button class="btn btn-sm ${reviewOnly ? 'btn-cyan' : ''}" id="cl-review" type="button" aria-pressed="${reviewOnly}" title="Clips with weak file time or old automatic links that need a check">${icon('info', 13)}<span>Needs review (${activeFolderInfo?.review || 0})</span></button>
               ${suggestedCount > 0 ? `<button class="btn btn-sm btn-cyan" id="cl-autolink" type="button">${icon('link', 14)}<span>Auto-Link (${suggestedCount})</span></button>` : ''}
+              <span class="clip-toolbar-sep" aria-hidden="true"></span>
+              <button class="btn btn-sm ${selectMode ? 'btn-cyan' : ''}" id="cl-select-toggle" type="button" aria-pressed="${selectMode}" title="Select several clips">${icon('check', 13)}<span>Select</span></button>
+              <button class="btn btn-sm" id="cl-play-all" type="button" title="Play clips in a row">${icon('play', 13)}<span>${selectedCount > 0 ? `Play Selected (${selectedCount})` : 'Play All'}</span></button>
+              <button class="btn btn-sm" id="cl-montage" type="button" title="Join clips into one video">${icon('clips', 13)}<span>Montage</span></button>
+              <button class="btn btn-sm" id="cl-highlights" type="button" title="Rank the best clips">${icon('sparkles', 13)}<span>Highlights</span></button>
             </div>` : ''}
             <div class="row-wrap clips-toolbar-actions">
               <details class="clip-tools-menu" id="cl-more-menu">
@@ -120,6 +173,7 @@ export async function renderClips(root, ctx, options = {}) {
                 <div class="clip-tools-pop">
                   <button class="btn btn-sm" id="cl-recheck-links" type="button" title="Check automatic links against exact replay time">${icon('refresh', 14)}<span>Recheck Links</span></button>
                   <button class="btn btn-sm" id="clips-top-plays" type="button">${icon('star', 14)}<span>Top Plays</span></button>
+                  <button class="btn btn-sm" id="cl-duplicates" type="button" title="Find and clean duplicate copies in the index">${icon('copy', 14)}<span>Duplicate Cleaner</span></button>
                   <button class="btn btn-sm" id="clips-obs-settings" type="button" title="OBS Studio settings">${icon('settings', 14)}<span>OBS Settings</span></button>
                 </div>
               </details>
@@ -139,6 +193,23 @@ export async function renderClips(root, ctx, options = {}) {
             })
           : activeFolder
             ? `<section class="clip-folder-gallery" data-active-folder="${esc(activeFolder)}">
+                ${selectMode ? `<div class="clip-bulk-bar" id="cl-bulk-bar">
+                  <div class="clip-bulk-row">
+                    <span class="clip-bulk-count"><strong>${selectedCount}</strong> selected</span>
+                    <button class="btn btn-xs" id="cl-select-all" type="button">Select all</button>
+                    <button class="btn btn-xs btn-ghost" id="cl-bulk-clear" type="button" ${selectedCount === 0 ? 'disabled' : ''}>Clear</button>
+                    <span style="flex:1"></span>
+                    <div class="row-wrap" style="gap:6px">
+                      <button class="btn btn-xs" id="cl-bulk-fav" type="button" ${selectedCount === 0 ? 'disabled' : ''}>${icon('star', 12)}<span>Favorite</span></button>
+                      <button class="btn btn-xs" id="cl-bulk-tag" type="button" ${selectedCount === 0 ? 'disabled' : ''}>${icon('plus', 12)}<span>Add tag</span></button>
+                      <button class="btn btn-xs" id="cl-bulk-montage" type="button" ${selectedCount === 0 ? 'disabled' : ''}>${icon('clips', 12)}<span>Montage</span></button>
+                      <button class="btn btn-xs" id="cl-bulk-trim" type="button" ${selectedCount !== 1 ? 'disabled' : ''}>${scissorsIcon}<span>Trim</span></button>
+                      <button class="btn btn-xs btn-ghost clip-bulk-danger" id="cl-bulk-remove" type="button" ${selectedCount === 0 ? 'disabled' : ''}>${icon('trash', 12)}<span>Remove from index</span></button>
+                    </div>
+                  </div>
+                  ${bulkTagOpen ? `<div class="clip-bulk-inline" id="cl-bulk-tag-row"><input class="input" id="cl-bulk-tag-input" placeholder="Add tags, separate with commas" autocomplete="off" /><button class="btn btn-xs btn-primary" id="cl-bulk-tag-apply" type="button">${icon('check', 12)}<span>Apply</span></button><button class="btn btn-xs btn-ghost" id="cl-bulk-tag-cancel" type="button">Cancel</button></div>` : ''}
+                  ${bulkConfirmRemove ? `<div class="clip-bulk-inline clip-bulk-confirm" id="cl-bulk-remove-row"><span>Remove ${selectedCount} selected clip${selectedCount === 1 ? '' : 's'} from the NEXUS index? Files stay on disk.</span><button class="btn btn-xs" id="cl-bulk-remove-no" type="button">Cancel</button><button class="btn btn-xs btn-primary" id="cl-bulk-remove-yes" type="button">Remove from index</button></div>` : ''}
+                </div>` : ''}
                 ${filtered.length === 0
                   ? emptyState({
                       iconName: 'clips',
@@ -150,11 +221,17 @@ export async function renderClips(root, ctx, options = {}) {
                         const sourceLabel = timeSourceText(c);
                         const sourceClass = timeSourceClass(c);
                         const linkSourceText = c.linkSource === 'manual' ? 'Linked by hand' : c.linkSource ? 'Linked automatically' : 'Linked';
+                        const isCover = Boolean(activeFolder && String(folderCovers[activeFolder] || '') === String(c.id));
+                        const isSelected = selectedIds.has(String(c.id));
                         return `
-                        <article class="clip-card">
+                        <article class="clip-card ${isSelected ? 'is-selected' : ''}" data-card-id="${esc(c.id)}">
                           <div class="clip-thumb cl-play" data-id="${esc(c.id)}" data-clip-id="${esc(c.id)}" title="${esc(clipWhen(c) ? `Recorded: ${fmtDateTime(clipWhen(c))}${clipLength(c) ? ` · Length ${clipLength(c)}` : ''}` : '')}">
-                            ${(c.duplicateCount > 0 || c.isFavorite) ? `<div class="clip-thumb-top">
-                              ${c.duplicateCount > 0 ? `<span class="badge clip-dup-badge" title="${c.duplicateCount} other copy(ies) in other folders; counted once">${c.duplicateCount + 1} copies</span>` : ''}
+                            <label class="clip-select-box" title="Select clip"><input type="checkbox" data-clip-select="${esc(c.id)}" ${isSelected ? 'checked' : ''} aria-label="Select ${esc(c.fileName)}" /><span class="clip-select-mark">${icon('check', 11)}</span></label>
+                            ${(c.duplicateCount > 0 || c.isFavorite || isCover) ? `<div class="clip-thumb-top">
+                              <div class="row-wrap" style="gap:4px">
+                                ${isCover ? `<span class="badge badge-cover clip-cover-badge" title="Cover frame for this folder">${icon('image', 10)} Cover</span>` : ''}
+                                ${c.duplicateCount > 0 ? `<span class="badge clip-dup-badge" title="${c.duplicateCount} other copy(ies) in other folders; counted once">${c.duplicateCount + 1} copies</span>` : ''}
+                              </div>
                               ${c.isFavorite ? `<span class="badge badge-volt">${icon('star', 10)}</span>` : ''}
                             </div>` : ''}
                             <div class="clip-play-btn">${icon('play', 18)}</div>
@@ -176,7 +253,10 @@ export async function renderClips(root, ctx, options = {}) {
                                 ${c.needsReview ? `<span class="badge badge-warn clip-review-badge" title="${esc(c.reviewReason || 'Check this clip link and time')}">Needs review</span>` : ''}
                                 ${c.duplicateCount > 0 ? `<span class="badge clip-dup-inline" title="${c.duplicateCount} other copy(ies) in other folders; counted once">${c.duplicateCount} other cop${c.duplicateCount === 1 ? 'y' : 'ies'}</span>` : ''}
                               </div>
-                              <div class="row" style="gap:2px">
+                              <div class="row clip-card-tools" style="gap:1px">
+                                <button class="icon-btn cl-share" data-id="${esc(c.id)}" title="Make a clip share card" style="width:26px;height:26px">${icon('share', 13)}</button>
+                                <button class="icon-btn cl-trim" data-id="${esc(c.id)}" title="Trim and export a copy" style="width:26px;height:26px">${scissorsIcon}</button>
+                                <button class="icon-btn cl-cover-btn ${isCover ? 'is-cover' : ''}" data-id="${esc(c.id)}" title="${isCover ? 'This is the folder cover' : 'Set as folder cover'}" style="width:26px;height:26px" ${isCover ? 'disabled' : ''}>${icon('image', 13)}</button>
                                 <button class="icon-btn cl-reveal" data-path="${esc(c.filePath)}" title="Copy clip path" style="width:26px;height:26px">${icon('copy', 13)}</button>
                                 <button class="icon-btn cl-manage" data-id="${esc(c.id)}" title="Link match, time & edit details" style="width:26px;height:26px">${icon('edit', 13)}</button>
                               </div>
@@ -189,10 +269,11 @@ export async function renderClips(root, ctx, options = {}) {
               </section>`
             : `<div class="clip-folder-grid">
                 ${folderEntries.map((entry) => {
-                  const cover = entry.clips[0];
+                  const cover = entry.cover || entry.clips[0];
                   return `
                     <button class="clip-folder-card" type="button" data-clip-folder-open="${esc(entry.folder)}" title="Open ${esc(entry.folder)}">
-                      <div class="clip-folder-cover clip-thumb" data-clip-id="${esc(cover.id)}">
+                      <div class="clip-folder-cover clip-thumb" data-clip-id="${esc(cover.id)}" data-preview-src="${esc(cover.mediaUrl || '')}">
+                        <video class="clip-folder-preview" muted loop playsinline preload="none" data-preview-src="${esc(cover.mediaUrl || '')}" tabindex="-1" aria-hidden="true"></video>
                         <span class="clip-folder-cover-icon">${icon('folder', 19)}</span>
                         <span class="clip-folder-open-chip"><span>Open gallery</span>${icon('arrowRight', 12)}</span>
                       </div>
@@ -203,7 +284,12 @@ export async function renderClips(root, ctx, options = {}) {
                         </div>
                         <div class="clip-folder-meta">
                           <span>${entry.linked} linked</span>
-                          ${entry.review > 0 ? `<span class="clip-folder-review">${entry.review} need${entry.review === 1 ? 's' : ''} review</span>` : '<span>Folder</span>'}
+                          ${entry.unlinked > 0 ? `<span>${entry.unlinked} unlinked</span>` : ''}
+                          ${entry.review > 0 ? `<span class="clip-folder-review">${entry.review} need${entry.review === 1 ? 's' : ''} review</span>` : ''}
+                        </div>
+                        <div class="clip-folder-meta clip-folder-sub">
+                          ${entry.dateRange ? `<span>${esc(entry.dateRange)}</span>` : ''}
+                          <span>${esc(fmtBytes(entry.totalBytes))}</span>
                         </div>
                       </div>
                     </button>`;
@@ -236,6 +322,10 @@ export async function renderClips(root, ctx, options = {}) {
         search = '';
         favOnly = false;
         reviewOnly = false;
+        selectedIds = new Set();
+        selectMode = false;
+        bulkTagOpen = false;
+        bulkConfirmRemove = false;
         render();
         requestAnimationFrame(() => root.scrollIntoView({ block: 'start' }));
       });
@@ -245,9 +335,15 @@ export async function renderClips(root, ctx, options = {}) {
       search = '';
       favOnly = false;
       reviewOnly = false;
+      selectedIds = new Set();
+      selectMode = false;
+      bulkTagOpen = false;
+      bulkConfirmRemove = false;
       render();
       requestAnimationFrame(() => root.scrollIntoView({ block: 'start' }));
     });
+
+    bindFolderPreviews();
 
     const setScanUi = (text) => {
       root.querySelectorAll('#cl-rescan span:last-child, #cl-empty-scan span:last-child').forEach((span) => { span.textContent = text; });
@@ -280,12 +376,15 @@ export async function renderClips(root, ctx, options = {}) {
         if (p?.state === 'error') throw new Error(p.lastError || 'Could not scan clips.');
         setScanUi('Finishing...');
         clips = await invoke('clips:list');
+        try { const cov = extractCovers(await invoke('clips:folderCovers').catch(() => null)); if (cov) folderCovers = cov; } catch { }
         const changed = Number(p?.changed) || 0;
         const skipped = Number(p?.skipped) || 0;
         const failed = Number(p?.failed) || 0;
         toast(`Indexed ${clips.length} clip(s). Changed ${changed}, skipped ${skipped}${failed > 0 ? `, failed ${failed}` : ''}.`, failed > 0 ? 'warn' : 'ok');
         await ctx.refreshShellStatus();
         scanning = false;
+        const idsNow = new Set(clips.map((c) => String(c.id)));
+        selectedIds = new Set([...selectedIds].filter((id) => idsNow.has(id)));
         render();
       } catch (err) {
         toast(err.message || 'Could not scan clips. Check the clip folders in Settings.', 'error');
@@ -299,7 +398,7 @@ export async function renderClips(root, ctx, options = {}) {
     root.querySelector('#cl-empty-scan')?.addEventListener('click', doScan);
     root.querySelector('#clips-top-plays')?.addEventListener('click', () => {
       openTopPlaysModal({
-        playClip: (c) => openClipPlayerModal(c, matches, async () => { clips = await invoke('clips:list'); render(); })
+        playClip: (c) => openClipPlayerModal(c, matches, reloadClips)
       });
     });
     root.querySelector('#cl-empty-settings')?.addEventListener('click', () => ctx.navigate('settings'));
@@ -338,8 +437,7 @@ export async function renderClips(root, ctx, options = {}) {
       try {
         const r = await invoke('clips:recheckLinks');
         toast(`Kept ${Number(r?.kept) || 0}, fixed ${Number(r?.corrected) || 0}, moved ${Number(r?.flaggedForReview) || 0} to Needs review, manual links skipped ${Number(r?.manualSkipped) || 0}.`, (Number(r?.flaggedForReview) || 0) > 0 ? 'warn' : 'ok');
-        clips = await invoke('clips:list');
-        render();
+        await reloadClips();
       } catch (err) {
         toast(err.message || 'Could not recheck clip links.', 'error');
         if (btn) btn.disabled = false;
@@ -350,8 +448,7 @@ export async function renderClips(root, ctx, options = {}) {
       try {
         const r = await invoke('clips:autoLink');
         toast(`Linked ${r.linkedCount} clip(s) by matching timestamps.`, 'ok');
-        clips = await invoke('clips:list');
-        render();
+        await reloadClips();
       } catch (err) {
         toast(err.message || 'Could not auto-link clips.', 'error');
       }
@@ -371,8 +468,7 @@ export async function renderClips(root, ctx, options = {}) {
             notes: c.notes
           });
           toast(`Linked clip to ${c.suggestedMatchLabel}.`, 'ok');
-          clips = await invoke('clips:list');
-          render();
+          await reloadClips();
         } catch (err) {
           toast(err.message || 'Could not link the clip.', 'error');
           btn.disabled = false;
@@ -381,16 +477,188 @@ export async function renderClips(root, ctx, options = {}) {
     });
 
     root.querySelectorAll('.cl-play').forEach((el) => {
-      el.addEventListener('click', () => {
+      el.addEventListener('click', (e) => {
+        if (e.target.closest('.clip-select-box')) return;
         const c = clips.find((x) => x.id === el.dataset.id);
-        if (c) openClipPlayerModal(c, matches, async () => { clips = await invoke('clips:list'); render(); });
+        if (c) openClipPlayerModal(c, matches, reloadClips);
+      });
+    });
+
+    // ---------- Selection, studio tools and new gallery actions ----------
+    root.querySelectorAll('.clip-select-box').forEach((label) => {
+      label.addEventListener('click', (e) => e.stopPropagation());
+    });
+    root.querySelectorAll('[data-clip-select]').forEach((cb) => {
+      cb.addEventListener('click', (e) => e.stopPropagation());
+      cb.addEventListener('change', () => {
+        const id = String(cb.dataset.clipSelect || '');
+        if (cb.checked) selectedIds.add(id); else selectedIds.delete(id);
+        selectMode = true;
+        bulkConfirmRemove = false;
+        render();
+      });
+    });
+    root.querySelector('#cl-select-toggle')?.addEventListener('click', () => {
+      selectMode = !selectMode;
+      if (!selectMode) { selectedIds.clear(); bulkTagOpen = false; bulkConfirmRemove = false; }
+      render();
+    });
+    root.querySelector('#cl-select-all')?.addEventListener('click', () => {
+      filtered.forEach((c) => selectedIds.add(String(c.id)));
+      render();
+    });
+    root.querySelector('#cl-bulk-clear')?.addEventListener('click', () => {
+      selectedIds.clear(); bulkTagOpen = false; bulkConfirmRemove = false; render();
+    });
+    root.querySelector('#cl-bulk-fav')?.addEventListener('click', async () => {
+      const btn = root.querySelector('#cl-bulk-fav');
+      if (btn?.disabled) return;
+      const chosen = clips.filter((c) => selectedIds.has(String(c.id)));
+      if (chosen.length === 0) return;
+      if (btn) btn.disabled = true;
+      try {
+        for (const c of chosen) {
+          await invoke('clips:update', { id: c.id, matchId: c.matchId || null, isFavorite: true, tags: c.tags || '', notes: c.notes || '' });
+        }
+        toast(`Marked ${chosen.length} clip${chosen.length === 1 ? '' : 's'} as favorite.`, 'ok');
+        await reloadClips();
+      } catch (err) {
+        toast(err.message || 'Could not update the selected clips.', 'error');
+        if (btn) btn.disabled = false;
+      }
+    });
+    root.querySelector('#cl-bulk-tag')?.addEventListener('click', () => {
+      bulkTagOpen = !bulkTagOpen; bulkConfirmRemove = false; render();
+      requestAnimationFrame(() => root.querySelector('#cl-bulk-tag-input')?.focus());
+    });
+    root.querySelector('#cl-bulk-tag-cancel')?.addEventListener('click', () => { bulkTagOpen = false; render(); });
+    root.querySelector('#cl-bulk-tag-apply')?.addEventListener('click', async () => {
+      const btn = root.querySelector('#cl-bulk-tag-apply');
+      if (btn?.disabled) return;
+      const raw = root.querySelector('#cl-bulk-tag-input')?.value || '';
+      const incoming = raw.split(',').map((t) => t.trim()).filter(Boolean);
+      if (incoming.length === 0) { toast('Enter at least one tag.', 'warn'); return; }
+      const chosen = clips.filter((c) => selectedIds.has(String(c.id)));
+      if (chosen.length === 0) return;
+      if (btn) btn.disabled = true;
+      try {
+        for (const c of chosen) {
+          const current = String(c.tags || '').split(',').map((t) => t.trim()).filter(Boolean);
+          const seen = new Set(current.map((t) => t.toLowerCase()));
+          for (const tag of incoming) {
+            if (!seen.has(tag.toLowerCase())) { current.push(tag); seen.add(tag.toLowerCase()); }
+          }
+          await invoke('clips:update', { id: c.id, matchId: c.matchId || null, isFavorite: Boolean(c.isFavorite), tags: current.join(', '), notes: c.notes || '' });
+        }
+        toast(`Added tag${incoming.length === 1 ? '' : 's'} to ${chosen.length} clip${chosen.length === 1 ? '' : 's'}.`, 'ok');
+        bulkTagOpen = false;
+        await reloadClips();
+      } catch (err) {
+        toast(err.message || 'Could not add tags to the selected clips.', 'error');
+        if (btn) btn.disabled = false;
+      }
+    });
+    root.querySelector('#cl-bulk-montage')?.addEventListener('click', () => {
+      const chosen = clips.filter((c) => selectedIds.has(String(c.id)));
+      if (chosen.length === 0) { toast('Select clips for the montage first.', 'warn'); return; }
+      openMontageModal({
+        clips: activeFolder ? folderClips : clips,
+        selectedIds: chosen.map((c) => String(c.id)),
+        folderName: activeFolder || 'All clips',
+        onDone: reloadClips
+      });
+    });
+    root.querySelector('#cl-bulk-trim')?.addEventListener('click', () => {
+      const chosen = clips.filter((c) => selectedIds.has(String(c.id)));
+      if (chosen.length !== 1) { toast('Select exactly one clip to trim.', 'warn'); return; }
+      openTrimModal({ clip: chosen[0], onDone: reloadClips });
+    });
+    root.querySelector('#cl-bulk-remove')?.addEventListener('click', () => {
+      bulkConfirmRemove = true; bulkTagOpen = false; render();
+    });
+    root.querySelector('#cl-bulk-remove-no')?.addEventListener('click', () => { bulkConfirmRemove = false; render(); });
+    root.querySelector('#cl-bulk-remove-yes')?.addEventListener('click', async () => {
+      const btn = root.querySelector('#cl-bulk-remove-yes');
+      if (btn?.disabled) return;
+      const chosen = clips.filter((c) => selectedIds.has(String(c.id)));
+      if (chosen.length === 0) return;
+      if (btn) btn.disabled = true;
+      try {
+        for (const c of chosen) await invoke('clips:removeFromIndex', { id: c.id });
+        toast(`Removed ${chosen.length} clip${chosen.length === 1 ? '' : 's'} from the NEXUS index. Files stay on disk.`, 'ok');
+        selectedIds = new Set(); selectMode = false; bulkConfirmRemove = false; bulkTagOpen = false;
+        await reloadClips();
+      } catch (err) {
+        toast(err.message || 'Could not remove the selected clips from the index.', 'error');
+        if (btn) btn.disabled = false;
+      }
+    });
+    root.querySelector('#cl-play-all')?.addEventListener('click', () => {
+      const selected = selectedIds.size > 0 ? filtered.filter((c) => selectedIds.has(String(c.id))) : [];
+      const list = selected.length > 0 ? selected : filtered;
+      if (list.length === 0) { toast('No clips to play in this view.', 'warn'); return; }
+      openPlaylistModal({
+        clips: list,
+        startId: list[0]?.id,
+        title: activeFolder ? `Playlist · ${activeFolder}` : 'Playlist · All clips'
+      });
+    });
+    root.querySelector('#cl-montage')?.addEventListener('click', () => {
+      openMontageModal({
+        clips: activeFolder ? folderClips : clips,
+        selectedIds: [...selectedIds],
+        folderName: activeFolder || 'All clips',
+        onDone: reloadClips
+      });
+    });
+    root.querySelector('#cl-highlights')?.addEventListener('click', () => {
+      openHighlightsModal({
+        clips: activeFolder ? folderClips : clips,
+        matches: matches || [],
+        folderName: activeFolder || 'All clips',
+        playClip: (c) => openClipPlayerModal(c, matches, reloadClips),
+        onDone: reloadClips
+      });
+    });
+    root.querySelector('#cl-duplicates')?.addEventListener('click', () => {
+      openDuplicatesModal({ onChanged: reloadClips });
+    });
+    root.querySelectorAll('.cl-share').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const c = clips.find((x) => String(x.id) === String(btn.dataset.id));
+        if (c) openClipShareModal({ clip: c, matches: matches || [] });
+      });
+    });
+    root.querySelectorAll('.cl-trim').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const c = clips.find((x) => String(x.id) === String(btn.dataset.id));
+        if (c) openTrimModal({ clip: c, onDone: reloadClips });
+      });
+    });
+    root.querySelectorAll('.cl-cover-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (btn.disabled || !activeFolder) return;
+        const c = clips.find((x) => String(x.id) === String(btn.dataset.id));
+        if (!c) return;
+        btn.disabled = true;
+        try {
+          const res = await invoke('clips:setFolderCover', { folder: activeFolder, clipId: c.id });
+          const cov = extractCovers(res);
+          if (cov) folderCovers = cov;
+          else folderCovers = { ...folderCovers, [String(activeFolder)]: String(c.id) };
+          toast(`Set ${c.fileName} as the folder cover.`, 'ok');
+          render();
+        } catch (err) {
+          toast(err.message || 'Could not set the folder cover.', 'error');
+          btn.disabled = false;
+        }
       });
     });
 
     root.querySelectorAll('.cl-manage').forEach((btn) => {
       btn.addEventListener('click', () => {
         const c = clips.find((x) => x.id === btn.dataset.id);
-        if (c) openClipPlayerModal(c, matches, async () => { clips = await invoke('clips:list'); render(); });
+        if (c) openClipPlayerModal(c, matches, reloadClips);
       });
     });
 
@@ -402,6 +670,58 @@ export async function renderClips(root, ctx, options = {}) {
     });
 
     hydrateClipThumbs(root, activeFolder ? filtered : clips);
+  };
+
+  const bindFolderPreviews = () => {
+    if (activeFolder) return;
+    root.querySelectorAll('.clip-folder-card').forEach((card) => {
+      const video = card.querySelector('.clip-folder-preview');
+      const cover = card.querySelector('.clip-folder-cover');
+      if (!video || !cover) return;
+      const src = video.dataset.previewSrc || '';
+      if (!src) return;
+      let timer = 0;
+      const stop = () => {
+        clearTimeout(timer);
+        try { video.pause(); video.currentTime = 0; } catch { }
+        video.classList.remove('is-playing');
+        cover.classList.remove('preview-playing');
+      };
+      const start = () => {
+        clearTimeout(timer);
+        timer = setTimeout(async () => {
+          try {
+            if (!video.getAttribute('src')) { video.src = src; video.load(); }
+            video.currentTime = 0;
+            await video.play();
+            video.classList.add('is-playing');
+            cover.classList.add('preview-playing');
+          } catch { stop(); }
+        }, 260);
+      };
+      card.addEventListener('pointerenter', start);
+      card.addEventListener('pointerleave', stop);
+      card.addEventListener('focus', start);
+      card.addEventListener('blur', stop);
+    });
+  };
+
+  const reloadClips = async () => {
+    try { clips = await invoke('clips:list'); } catch { }
+    try {
+      const cov = extractCovers(await invoke('clips:folderCovers').catch(() => null));
+      if (cov) folderCovers = cov;
+    } catch { }
+    const ids = new Set(clips.map((c) => String(c.id)));
+    selectedIds = new Set([...selectedIds].filter((id) => ids.has(String(id))));
+    if (activeFolder && !clips.some((c) => folderOf(c) === activeFolder)) {
+      activeFolder = null;
+      selectedIds = new Set();
+      selectMode = false;
+      bulkTagOpen = false;
+      bulkConfirmRemove = false;
+    }
+    render();
   };
 
   render();

@@ -1,18 +1,47 @@
 import { invoke, on } from './bridge.js';
 import { icon } from './icons.js';
-import { esc, openModal, closeModal } from './ui.js';
+import { esc, openModal, closeModal, toast } from './ui.js';
 import { isTourOpen } from './tour.js';
 
 let pendingUpdate = null;
 let tourWaitTimer = null;
 
-// Called when the interface opens. Always checks GitHub. When a newer version
-// exists, the update window opens and cannot be dismissed. On the very first run
-// it waits until the tour is closed so two dialogs never stack.
+const AUTO_CHECK_KEY = 'nx-auto-update-check-v1';
+const AUTO_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000;
+
+function readLastAutoCheck() {
+  try {
+    const value = Number(localStorage.getItem(AUTO_CHECK_KEY) || 0);
+    return Number.isFinite(value) ? value : 0;
+  } catch { return 0; }
+}
+
+function markAutoCheck() {
+  try { localStorage.setItem(AUTO_CHECK_KEY, String(Date.now())); } catch { }
+}
+
+async function loadCurrentSettings() {
+  try {
+    const res = await invoke('settings:get');
+    return res?.settings || {};
+  } catch { return {}; }
+}
+
+// Called when the interface opens. Checks GitHub at most once every 12 hours.
+// A newer version shows an optional update window: close it with Later or Skip.
+// On the very first run it waits until the tour is closed so two dialogs never stack.
 export async function checkUpdatesOnStartup() {
+  const last = readLastAutoCheck();
+  if (last > 0 && Date.now() >= last && Date.now() - last < AUTO_CHECK_INTERVAL_MS) return;
+
   let r;
   try { r = await invoke('update:check'); } catch { return; }
-  if (!r?.ok || !r.hasUpdate) return;
+  if (!r?.ok) return;
+  markAutoCheck();
+  if (!r.hasUpdate) return;
+
+  const settings = await loadCurrentSettings();
+  if (r.latestVersion && String(settings.skippedUpdateVersion || '') === String(r.latestVersion)) return;
 
   if (isTourOpen()) {
     pendingUpdate = r;
@@ -74,7 +103,7 @@ export function showUpdateModal(info) {
           <div class="upd-sub">You have v${esc(info.currentVersion || '')} · ${esc(modeLabel)}</div>
         </div>
       </div>
-      <div class="notice-bar">${icon('shield', 15)}<span><strong>This update installs by itself.</strong> Choose <strong>Update now</strong>. NEXUS downloads the update, installs it and starts again automatically. Your settings and data stay safe; a backup is saved first.</span></div>
+      <div class="notice-bar">${icon('shield', 15)}<span><strong>This update is optional.</strong> Choose <strong>Update now</strong> to download and install it. You can also choose <strong>Later</strong> or close this window; nothing is installed unless you press Update now. Your settings and data stay safe; a backup is saved first.</span></div>
       <div class="upd-notes">${renderNotes(info.notes)}</div>
       <div id="upd-progress-wrap" class="upd-progress-wrap" style="display:none">
         <div class="upd-progress"><span id="upd-progress-bar"></span></div>
@@ -85,6 +114,8 @@ export function showUpdateModal(info) {
   const footerHtml = `
     <a class="btn btn-sm" id="upd-release-link" href="${esc(info.releaseUrl || 'https://github.com/giupyyy/nexus-v2/releases')}" target="_blank" rel="noopener noreferrer">Release page</a>
     <span style="flex:1"></span>
+    ${info.latestVersion ? `<button class="btn btn-sm btn-ghost" id="upd-skip" type="button" title="Do not ask again for this version">Skip this version</button>` : ''}
+    <button class="btn btn-sm" id="upd-later" type="button">Later</button>
     <button class="btn btn-primary" id="upd-install" type="button">${icon('download', 14)}<span>Update now</span></button>`;
 
   openModal({
@@ -92,14 +123,16 @@ export function showUpdateModal(info) {
     bodyHtml,
     footerHtml,
     size: 'wide',
-    dismissible: false,
-    onMount(container) {
+    dismissible: true,
+    onMount(container, close) {
       const installBtn = container.querySelector('#upd-install');
       const progressWrap = container.querySelector('#upd-progress-wrap');
       const progressBar = container.querySelector('#upd-progress-bar');
       const progressText = container.querySelector('#upd-progress-text');
       const errorEl = container.querySelector('#upd-error');
       const label = installBtn.querySelector('span');
+      const laterBtn = container.querySelector('#upd-later');
+      const skipBtn = container.querySelector('#upd-skip');
       let busy = false;
 
       // Loading progress from the native host (download %, backup, install start).
@@ -110,9 +143,30 @@ export function showUpdateModal(info) {
         progressText.textContent = p.message || 'Working…';
       });
 
+      laterBtn?.addEventListener('click', () => { if (!busy) close(); });
+      skipBtn?.addEventListener('click', async () => {
+        if (busy) return;
+        busy = true;
+        skipBtn.disabled = true;
+        try {
+          const settings = await loadCurrentSettings();
+          if (info.latestVersion) {
+            await invoke('settings:save', { ...settings, skippedUpdateVersion: info.latestVersion });
+          }
+          toast(`NEXUS will not ask about v${info.latestVersion} again.`, 'ok');
+          close();
+        } catch (err) {
+          busy = false;
+          skipBtn.disabled = false;
+          toast(err?.message || 'Could not save the skipped version.', 'error');
+        }
+      });
+
       installBtn.addEventListener('click', async () => {
         if (busy) return;
         busy = true;
+        if (laterBtn) laterBtn.disabled = true;
+        if (skipBtn) skipBtn.disabled = true;
         errorEl.style.display = 'none';
         installBtn.disabled = true;
         progressWrap.style.display = '';
@@ -133,6 +187,8 @@ export function showUpdateModal(info) {
           progressWrap.style.display = 'none';
           errorEl.style.display = '';
           errorEl.textContent = `${msg} Check your internet connection, then choose Update now again.`;
+          if (laterBtn) laterBtn.disabled = false;
+          if (skipBtn) skipBtn.disabled = false;
           installBtn.disabled = false;
           label.textContent = 'Update now';
         }
