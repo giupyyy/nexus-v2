@@ -1,3 +1,4 @@
+using System.Globalization;
 using Nexus.App.Models;
 
 namespace Nexus.App.Services;
@@ -16,13 +17,14 @@ public sealed class TournamentService
         var tournaments = _db.GetTournaments();
         var sessions = _db.GetSessions();
         var matches = _db.GetMatches();
+        var tracked = _db.GetTrackedMatchesForScoring();
 
         foreach (var t in tournaments)
         {
             var linkedSessions = sessions
                 .Where(s => string.Equals(s.TournamentId, t.Id, StringComparison.OrdinalIgnoreCase))
                 .ToList();
-            ComputeTournamentMetrics(t, linkedSessions, matches);
+            ComputeTournamentMetrics(t, linkedSessions, matches, tracked);
         }
 
         return tournaments;
@@ -35,7 +37,7 @@ public sealed class TournamentService
         var linkedSessions = _db.GetSessions()
             .Where(s => string.Equals(s.TournamentId, id, StringComparison.OrdinalIgnoreCase))
             .ToList();
-        ComputeTournamentMetrics(t, linkedSessions, _db.GetMatches());
+        ComputeTournamentMetrics(t, linkedSessions, _db.GetMatches(), _db.GetTrackedMatchesForScoring());
         return t;
     }
 
@@ -85,18 +87,46 @@ public sealed class TournamentService
         return Math.Round(total, 2);
     }
 
-    private static void ComputeTournamentMetrics(TournamentRecord t, List<SessionRecord> sessions, List<MatchRecord> allMatches)
+    /// <summary>Effective placement for a tracked match: stored placement, or #1 when the match was a win.</summary>
+    public static int? TrackedPlacement(TrackedMatch match) =>
+        match.Placement ?? (match.Win == true ? 1 : null);
+
+    /// <summary>Points for a tracked match (any game) under the tournament's optional scoring rules.</summary>
+    public static double CalculateTrackedMatchPoints(TrackedMatch match, TournamentScoringConfig scoring) =>
+        CalculateMatchPoints(new MatchRecord
+        {
+            Eliminations = match.Kills,
+            Placement = TrackedPlacement(match)
+        }, scoring);
+
+    private static void ComputeTournamentMetrics(
+        TournamentRecord t,
+        List<SessionRecord> sessions,
+        List<MatchRecord> allMatches,
+        List<TrackedMatch> allTracked)
     {
         var linkedSessionIds = new HashSet<string>(sessions.Select(s => s.Id), StringComparer.OrdinalIgnoreCase);
+
         // Archived matches linked directly to the tournament or through one of its sessions.
         var relevantMatches = allMatches
             .Where(m => string.Equals(m.TournamentId, t.Id, StringComparison.OrdinalIgnoreCase) ||
                         (!string.IsNullOrEmpty(m.SessionId) && linkedSessionIds.Contains(m.SessionId)))
-            .OrderBy(m => m.RecordedAtUtc)
+            .OrderBy(m => m.RecordedAtUtc, StringComparer.Ordinal)
             .ToList();
+
         // Matches assigned to the tournament without a linked session (legacy or manual links).
         var directMatches = relevantMatches
             .Where(m => string.IsNullOrEmpty(m.SessionId) || !linkedSessionIds.Contains(m.SessionId))
+            .ToList();
+
+        // Tracked matches from every linked session. Skip a tracked row when the same replay is archived
+        // in the session, so a match is never scored twice.
+        var archivedHashes = new HashSet<string>(
+            allMatches.Where(m => !string.IsNullOrWhiteSpace(m.FileHash)).Select(m => m.FileHash),
+            StringComparer.OrdinalIgnoreCase);
+        var trackedRelevant = allTracked
+            .Where(tm => !string.IsNullOrEmpty(tm.SessionId) && linkedSessionIds.Contains(tm.SessionId))
+            .Where(tm => string.IsNullOrWhiteSpace(tm.ExternalId) || !archivedHashes.Contains(tm.ExternalId))
             .ToList();
 
         // Session totals cover every game (tracked matches and archived replays) in the linked sessions.
@@ -105,13 +135,29 @@ public sealed class TournamentService
         t.TotalElims = sessions.Sum(s => s.TotalElims) + directMatches.Sum(m => m.Eliminations ?? 0);
         t.Wins = sessions.Sum(s => s.Wins) + directMatches.Count(m => m.Placement == 1);
 
-        // Scoring stays optional: it applies to archived matches that have placement or elimination stats.
-        var scored = t.Scoring.MaxGames > 0 ? relevantMatches.Take(t.Scoring.MaxGames).ToList() : relevantMatches;
-        t.TotalPoints = Math.Round(scored.Sum(m => CalculateMatchPoints(m, t.Scoring)), 2);
+        // Scoring stays optional and applies to archived replays and tracked matches alike.
+        var scored = relevantMatches
+            .Select(m => (At: ParseUtc(m.RecordedAtUtc), Points: CalculateMatchPoints(m, t.Scoring), Placement: m.Placement))
+            .Concat(trackedRelevant.Select(tm => (At: ParseUtc(tm.StartedAtUtc), Points: CalculateTrackedMatchPoints(tm, t.Scoring), Placement: TrackedPlacement(tm))))
+            .OrderBy(x => x.At)
+            .ToList();
+        if (t.Scoring.MaxGames > 0) scored = scored.Take(t.Scoring.MaxGames).ToList();
+        t.TotalPoints = Math.Round(scored.Sum(x => x.Points), 2);
         t.AvgPoints = scored.Count > 0 ? Math.Round(t.TotalPoints / scored.Count, 2) : null;
 
-        var placements = relevantMatches.Where(m => m.Placement.HasValue).Select(m => m.Placement!.Value).ToList();
+        var placements = relevantMatches.Where(m => m.Placement.HasValue).Select(m => m.Placement!.Value)
+            .Concat(trackedRelevant.Select(TrackedPlacement).Where(p => p.HasValue).Select(p => p!.Value))
+            .ToList();
         t.AvgPlacement = placements.Count > 0 ? Math.Round(placements.Average(), 1) : null;
+    }
+
+    private static DateTime ParseUtc(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return DateTime.MinValue;
+        return DateTime.TryParse(value, CultureInfo.InvariantCulture,
+            DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var dt)
+            ? dt
+            : DateTime.MinValue;
     }
 
     public TournamentRecord Save(TournamentRecord t)

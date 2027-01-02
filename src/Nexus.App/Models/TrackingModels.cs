@@ -89,6 +89,7 @@ public sealed class TrackedMatch
     public string Notes { get; set; } = string.Empty;
     public bool Corrected { get; set; }
     public string CreatedAtUtc { get; set; } = string.Empty;
+    public bool IsFavorite { get; set; }
 }
 
 public sealed class PendingTrackedMatch

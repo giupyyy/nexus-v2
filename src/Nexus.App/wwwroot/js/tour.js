@@ -14,7 +14,7 @@ const STEPS = [
     target: '.nav-item[data-nav="dashboard"]',
     icon: 'dashboard',
     title: 'Dashboard',
-    text: 'Your overview: the live session, recent matches, per-game tracked stats, recent clips and system telemetry. Every card links to its full view.'
+    text: 'Your overview: the live session, Your Games, Career & Goals with records and achievements, recent matches, clips and system telemetry. Every card links to its full view.'
   },
   {
     target: '.nav-item[data-nav="tracker"]',
@@ -44,7 +44,7 @@ const STEPS = [
     target: '.nav-item[data-nav="tournaments"]',
     icon: 'trophy',
     title: 'Tournaments',
-    text: 'Create an event, pick a scoring preset or set your own rules, link matches and follow your points across games.'
+    text: 'Create an event and store sessions from any game in it. Pick a scoring preset or set your own rules; tracked matches and archived replays both count for points.'
   },
   {
     target: '.nav-item[data-nav="clips"]',
@@ -68,7 +68,7 @@ const STEPS = [
     target: '#cmd-palette-trigger',
     icon: 'search',
     title: 'Find anything fast',
-    text: 'Press Ctrl+K to search views, actions, sessions, matches and tournaments. Press ? for all shortcuts: L toggles the theme, Alt+1…9 jumps to the first nine views.'
+    text: 'Press Ctrl+K to search views, actions, sessions, tournaments, tracked matches and clips. Press ? for all shortcuts: L toggles the theme, Alt+1…9 jumps to the first nine views.'
   },
   {
     target: null,

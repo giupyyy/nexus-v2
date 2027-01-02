@@ -168,6 +168,7 @@ public sealed class DatabaseService
                     corrected INTEGER NOT NULL DEFAULT 0,
                     created_at_utc TEXT NOT NULL,
                     extra_json TEXT NOT NULL DEFAULT '{}',
+                    is_favorite INTEGER NOT NULL DEFAULT 0,
                     UNIQUE(game, external_id)
                 );
 
@@ -201,6 +202,7 @@ public sealed class DatabaseService
             EnsureColumn(conn, "sessions", "game", "TEXT NOT NULL DEFAULT ''");
             EnsureColumn(conn, "sessions", "source", "TEXT NOT NULL DEFAULT 'manual'");
             EnsureColumn(conn, "tracked_matches", "extra_json", "TEXT NOT NULL DEFAULT '{}'");
+            EnsureColumn(conn, "tracked_matches", "is_favorite", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumn(conn, "matches", "deaths", "INTEGER NULL");
             using (var backfill = conn.CreateCommand())
             {
@@ -496,6 +498,39 @@ public sealed class DatabaseService
             cmd.Parameters.AddWithValue("$id", id);
             cmd.ExecuteNonQuery();
             return undoId;
+        }
+    }
+
+    /// <summary>Tracked matches that belong to a session, used for tournament scoring across all games.</summary>
+    public List<TrackedMatch> GetTrackedMatchesForScoring()
+    {
+        lock (_lock)
+        {
+            var list = new List<TrackedMatch>();
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT id, game, external_id, session_id, kills, placement, win, started_at_utc
+                FROM tracked_matches
+                WHERE session_id IS NOT NULL AND session_id <> ''
+                ORDER BY started_at_utc ASC
+                """;
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                list.Add(new TrackedMatch
+                {
+                    Id = r.GetString(0),
+                    Game = r.GetString(1),
+                    ExternalId = r.GetString(2),
+                    SessionId = r.IsDBNull(3) ? null : r.GetString(3),
+                    Kills = r.IsDBNull(4) ? null : r.GetInt32(4),
+                    Placement = r.IsDBNull(5) ? null : r.GetInt32(5),
+                    Win = r.IsDBNull(6) ? null : r.GetInt32(6) != 0,
+                    StartedAtUtc = r.GetString(7)
+                });
+            }
+            return list;
         }
     }
 

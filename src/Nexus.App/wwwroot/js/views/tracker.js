@@ -61,15 +61,24 @@ function detailText(m) {
 export async function renderTracker(root, ctx, options = {}) {
   let overview = null;
   let bundle = null;
+  let sessionList = [];
   let activeTab = options?.game || 'all';
   let disposed = false;
   let renderTimer = null;
+  let searchTimer = null;
+  let statSearch = options?.search || '';
+  let favOnly = false;
   let activePane = options?.pane === 'stats' ? 'stats' : 'games';
 
   const loadAll = async () => {
-    const [ov, st] = await Promise.all([invoke('tracking:overview'), invoke('tracking:stats', {})]);
+    const [ov, st, sessions] = await Promise.all([
+      invoke('tracking:overview'),
+      invoke('tracking:stats', {}),
+      invoke('sessions:list').catch(() => [])
+    ]);
     overview = ov;
     bundle = st;
+    sessionList = Array.isArray(sessions) ? sessions : [];
   };
 
   const summaryFor = (tab) => {
@@ -241,7 +250,14 @@ export async function renderTracker(root, ctx, options = {}) {
       kpi('Avg Duration', s.avgDurationSeconds !== null && s.avgDurationSeconds !== undefined ? fmtDuration(s.avgDurationSeconds) : 'N/A')
     ].join('');
 
-    const recent = (bundle.recent || []).filter((m) => activeTab === 'all' || m.game === activeTab).slice(0, 30);
+    const recentAll = (bundle.recent || []).filter((m) => activeTab === 'all' || m.game === activeTab);
+    const needle = statSearch.trim().toLowerCase();
+    const recent = recentAll.filter((m) => {
+      if (favOnly && !m.isFavorite) return false;
+      if (!needle) return true;
+      const hay = `${gameName(m.game)} ${m.map || ''} ${m.agent || ''} ${m.mode || ''} ${m.label || ''} ${m.notes || ''} ${resultLabel(m)} ${m.kills ?? ''} ${m.deaths ?? ''} ${m.assists ?? ''}`.toLowerCase();
+      return hay.includes(needle);
+    });
     const rows = recent.map((m) => {
       const kd = matchKd(m);
       return `
@@ -257,6 +273,7 @@ export async function renderTracker(root, ctx, options = {}) {
           <td class="mono num" data-sort-value="${m.damage ?? ''}">${esc(nOrNa(m.damage))}</td>
           <td class="mono num" data-sort-value="${m.durationSeconds ?? ''}">${m.durationSeconds ? esc(fmtDuration(m.durationSeconds)) : 'N/A'}</td>
           <td class="tr-actions">
+            <button class="icon-btn tr-fav-btn ${m.isFavorite ? 'is-fav' : ''}" type="button" data-fav-match="${esc(m.id)}" title="${m.isFavorite ? 'Remove from favorites' : 'Add to favorites'}" aria-pressed="${m.isFavorite ? 'true' : 'false'}">${icon('star', 14)}</button>
             <button class="icon-btn" type="button" data-edit-match="${esc(m.id)}" title="Correct stats">${icon('edit', 14)}</button>
             <button class="icon-btn" type="button" data-delete-match="${esc(m.id)}" title="Delete match">${icon('trash', 14)}</button>
           </td>
@@ -278,6 +295,12 @@ export async function renderTracker(root, ctx, options = {}) {
           </div>` : ''}
         </div>
         <div class="row-wrap" style="gap:6px">${tabs}</div>
+        <div class="tracker-stat-tools">
+          <input class="input tracker-stat-search" id="tracker-stat-search" value="${esc(statSearch)}" placeholder="Search map, agent, mode, notes…" autocomplete="off" spellcheck="false" />
+          <button class="btn btn-sm ${favOnly ? 'btn-cyan' : ''}" id="tracker-fav-toggle" type="button" aria-pressed="${favOnly ? 'true' : 'false'}" title="Show favorites only">${icon('star', 13)}<span>Favorites</span></button>
+          <span class="tracker-stat-count">${recent.length} of ${recentAll.length}</span>
+          <button class="btn btn-sm" id="tracker-export-csv" type="button" title="Export tracked matches to CSV">${icon('external', 13)}<span>Export CSV</span></button>
+        </div>
         <div class="tracker-kpi-grid">${kpis}</div>
         ${hasTrend ? `
           <div class="tracker-chart-wrap">
@@ -294,7 +317,7 @@ export async function renderTracker(root, ctx, options = {}) {
                 <th class="num" data-sort="damage" data-sort-type="num">Damage</th><th class="num" data-sort="duration" data-sort-type="num">Duration</th><th></th>
               </tr>
             </thead>
-            <tbody>${rows || '<tr><td colspan="11" class="tr-empty">No matches for this filter.</td></tr>'}</tbody>
+            <tbody>${rows || '<tr><td colspan="11" class="tr-empty">No matches match your search or favorites filter.</td></tr>'}</tbody>
           </table>
         </div>
       </div>
@@ -350,9 +373,22 @@ export async function renderTracker(root, ctx, options = {}) {
   const paintStats = () => {
     const holder = root.querySelector('#tracker-pane-stats');
     if (!holder) return;
+    const activeEl = document.activeElement;
+    const wasSearch = activeEl?.id === 'tracker-stat-search';
+    const caret = wasSearch ? { start: activeEl.selectionStart, end: activeEl.selectionEnd } : null;
     holder.innerHTML = statsHtml();
     makeTableSortable(holder.querySelector('#tracker-stats-table'));
     bindStats();
+    if (wasSearch) {
+      const el = holder.querySelector('#tracker-stat-search');
+      if (el) {
+        el.focus({ preventScroll: true });
+        const len = el.value.length;
+        const start = Math.min(caret?.start ?? len, len);
+        const end = Math.min(caret?.end ?? len, len);
+        try { el.setSelectionRange(start, end); } catch { }
+      }
+    }
   };
 
   const applyPane = () => {
@@ -382,6 +418,48 @@ export async function renderTracker(root, ctx, options = {}) {
         activeTab = el.dataset.tab;
         root.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('active', b === el));
         paintStats();
+      });
+    });
+    const searchEl = root.querySelector('#tracker-stat-search');
+    searchEl?.addEventListener('input', (e) => {
+      statSearch = e.target.value;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => {
+        searchTimer = null;
+        if (!disposed && ctx.appState?.route === 'tracker') paintStats();
+      }, 140);
+    });
+    root.querySelector('#tracker-fav-toggle')?.addEventListener('click', () => {
+      favOnly = !favOnly;
+      paintStats();
+    });
+    root.querySelector('#tracker-export-csv')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      if (btn.disabled) return;
+      btn.disabled = true;
+      try {
+        const r = await invoke('tracking:exportCsv');
+        if (r?.ok) toast(`Exported ${r.count} tracked match${r.count === 1 ? '' : 'es'} to CSV.`, 'ok');
+      } catch (err) {
+        toast(err.message || 'Could not export tracked matches.', 'error');
+      }
+      btn.disabled = false;
+    });
+    root.querySelectorAll('[data-fav-match]').forEach((el) => {
+      el.addEventListener('click', async () => {
+        const m = (bundle.recent || []).find((x) => x.id === el.dataset.favMatch);
+        if (!m) return;
+        el.disabled = true;
+        const next = !m.isFavorite;
+        try {
+          await invoke('tracking:updateMatch', { id: m.id, isFavorite: next });
+          m.isFavorite = next;
+          paintStats();
+          toast(next ? 'Added to favorites.' : 'Removed from favorites.', 'ok');
+        } catch (err) {
+          toast(err.message || 'Could not update the match.', 'error');
+          el.disabled = false;
+        }
       });
     });
     root.querySelectorAll('[data-edit-match]').forEach((el) => {
@@ -890,6 +968,12 @@ export async function renderTracker(root, ctx, options = {}) {
           <div class="field"><label class="field-label" for="em-mode">Mode</label><input class="input" id="em-mode" value="${esc(m.mode || '')}" /></div>
           <div class="field"><label class="field-label" for="em-map">Map</label><input class="input" id="em-map" value="${esc(m.map || '')}" /></div>
           <div class="field"><label class="field-label" for="em-agent">Agent / Champion / Hero</label><input class="input" id="em-agent" value="${esc(m.agent || '')}" /></div>
+          <div class="field"><label class="field-label" for="em-session">Session</label>
+            <select class="select" id="em-session">
+              <option value="" ${!m.sessionId ? 'selected' : ''}>No session</option>
+              ${sessionList.map((s) => `<option value="${esc(s.id)}" ${s.id === m.sessionId ? 'selected' : ''}>${esc(s.name)}${s.tournamentName ? ` · ${esc(s.tournamentName)}` : ''}</option>`).join('')}
+            </select>
+          </div>
         </div>
         <div class="field"><label class="field-label" for="em-notes">Notes</label><textarea class="textarea" id="em-notes">${esc(m.notes || '')}</textarea></div>
       `,
@@ -917,10 +1001,12 @@ export async function renderTracker(root, ctx, options = {}) {
               mode: el.querySelector('#em-mode')?.value.trim() || '',
               map: el.querySelector('#em-map')?.value.trim() || '',
               agent: el.querySelector('#em-agent')?.value.trim() || '',
-              notes: el.querySelector('#em-notes')?.value || ''
+              notes: el.querySelector('#em-notes')?.value || '',
+              sessionId: el.querySelector('#em-session')?.value || null
             });
             close();
             toast('Match correction saved.', 'ok');
+            if (typeof ctx.refreshShellStatus === 'function') await ctx.refreshShellStatus();
             await refreshAll();
           } catch (err) {
             toast(err.message, 'error');
@@ -983,6 +1069,14 @@ export async function renderTracker(root, ctx, options = {}) {
   paintStats();
   applyPane();
 
+  if (options?.matchId) {
+    const row = root.querySelector(`[data-match-row="${CSS.escape(String(options.matchId))}"]`);
+    if (row) {
+      row.classList.add('tr-highlight');
+      try { row.scrollIntoView({ block: 'center' }); } catch { }
+    }
+  }
+
   const offStatus = on('tracking:status', (ov) => {
     if (disposed) return;
     overview = ov;
@@ -993,6 +1087,7 @@ export async function renderTracker(root, ctx, options = {}) {
   return () => {
     disposed = true;
     clearTimeout(renderTimer);
+    clearTimeout(searchTimer);
     offStatus?.();
     offMatch?.();
   };

@@ -198,7 +198,7 @@ export async function renderTournaments(root, ctx, options = {}) {
                 <div class="tour-section">
                   <div class="tour-section-head">
                     <div class="card-title">${icon('star', 14)}<span>Scoring</span></div>
-                    <span class="tour-muted">${hasScoring(selected) ? `Top ${selected.scoring.maxGames || '∞'} archived games count` : 'Optional'}</span>
+                    <span class="tour-muted">${hasScoring(selected) ? `Top ${selected.scoring.maxGames || '∞'} matches count · archived + tracked` : 'Optional'}</span>
                   </div>
                   ${hasScoring(selected)
                     ? `<div class="row-wrap">
@@ -208,7 +208,7 @@ export async function renderTournaments(root, ctx, options = {}) {
                           `<span class="badge">Top ${r.placement}: +${r.points}</span>`
                         ).join('')}
                       </div>
-                      ${selected.avgPlacement || selected.avgPoints ? `<div class="tour-muted" style="margin-top:8px">Avg placement ${selected.avgPlacement ? `#${selected.avgPlacement}` : '—'} · Avg points ${selected.avgPoints ?? '—'} (archived replays with stats)</div>` : ''}`
+                      ${selected.avgPlacement || selected.avgPoints ? `<div class="tour-muted" style="margin-top:8px">Avg placement ${selected.avgPlacement ? `#${selected.avgPlacement}` : '—'} · Avg points ${selected.avgPoints ?? '—'} (archived replays + tracked matches)</div>` : ''}`
                     : `<div class="tour-muted">No points rules. Sessions and matches count without points — add rules in Edit if you want a points table.</div>`}
                 </div>
 
@@ -409,7 +409,7 @@ function openTournamentModal(existing, onSaved) {
       </div>
       <div class="t-form-section">
         <div class="t-form-section-title">Scoring (optional)</div>
-        <div class="field-hint" style="margin-top:-4px">Sessions and matches are grouped either way. Add rules only if you want points from archived replay stats.</div>
+        <div class="field-hint" style="margin-top:-4px">Sessions and matches are grouped either way. Add rules only if you want points. Points count archived replays and tracked matches from linked sessions.</div>
         <div class="form-grid-3">
           <div class="field"><label class="field-label" for="tm-elim-pts">Points per elimination</label><input class="input mono" type="number" step="0.5" min="0" id="tm-elim-pts" value="${draft.scoring?.pointsPerElimination ?? 0}" /></div>
           <div class="field"><label class="field-label" for="tm-elim-cap">Max elim points</label><input class="input mono" type="number" step="1" min="0" id="tm-elim-cap" value="${draft.scoring?.maxEliminationPoints ?? ''}" placeholder="Unlimited" /></div>

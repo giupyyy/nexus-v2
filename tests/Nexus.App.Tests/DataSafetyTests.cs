@@ -342,7 +342,8 @@ public class DataSafetyTests : IDisposable
         Assert.Equal(4, linked.MatchCount);
         Assert.Equal(63, linked.TotalElims);
         Assert.Equal(3, linked.Wins);
-        Assert.Equal(8.0, linked.TotalPoints);
+        // Tracked matches from linked sessions score too (55 kills + 8 archived kills at 1 pt each).
+        Assert.Equal(63.0, linked.TotalPoints);
     }
 
     [Fact]

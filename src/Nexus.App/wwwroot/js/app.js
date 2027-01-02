@@ -559,16 +559,29 @@ function openShortcutsModal() {
 
 async function loadPaletteData() {
   try {
-    const [matches, sessions, tournaments] = await Promise.all([
+    const [matches, sessions, tournaments, trackedStats, clips] = await Promise.all([
       invoke('matches:list'),
       invoke('sessions:list'),
-      invoke('tournaments:list')
+      invoke('tournaments:list'),
+      invoke('tracking:stats', {}).catch(() => ({ recent: [] })),
+      invoke('clips:list').catch(() => [])
     ]);
-    return { matches: matches || [], sessions: sessions || [], tournaments: tournaments || [] };
+    return {
+      matches: matches || [],
+      sessions: sessions || [],
+      tournaments: tournaments || [],
+      tracked: Array.isArray(trackedStats?.recent) ? trackedStats.recent : [],
+      clips: clips || []
+    };
   } catch {
-    return { matches: [], sessions: [], tournaments: [] };
+    return { matches: [], sessions: [], tournaments: [], tracked: [], clips: [] };
   }
 }
+
+const PALETTE_GAME_NAMES = {
+  fortnite: 'Fortnite', valorant: 'Valorant', cs2: 'Counter-Strike 2', lol: 'League of Legends',
+  dota2: 'Dota 2', pubg: 'PUBG: Battlegrounds', rocketleague: 'Rocket League'
+};
 
 function openCommandPalette() {
   const actions = [
@@ -622,7 +635,7 @@ function openCommandPalette() {
       const list = el.querySelector('#cmd-list');
       let results = [];
       let selected = 0;
-      let data = { matches: [], sessions: [], tournaments: [] };
+      let data = { matches: [], sessions: [], tournaments: [], tracked: [], clips: [] };
       let dataLoaded = false;
 
       const matchesNeedle = (text, needle) => String(text || '').toLowerCase().includes(needle);
@@ -663,6 +676,30 @@ function openCommandPalette() {
                 run: () => navigate('tournaments', { selectedId: t.id })
               });
               if (hits.filter((h) => h.hint === 'Tournament').length >= 4) break;
+            }
+          }
+          for (const m of data.tracked) {
+            const gname = PALETTE_GAME_NAMES[m.game] || m.game || 'Game';
+            const result = m.win === true ? 'Win' : m.win === false ? 'Loss' : m.placement ? `#${m.placement}` : '';
+            const hay = `${gname} ${m.map || ''} ${m.agent || ''} ${m.mode || ''} ${m.label || ''} ${m.notes || ''} ${result}`;
+            if (matchesNeedle(hay, needle)) {
+              const bits = [m.map, m.agent, m.mode].filter(Boolean).join(' · ') || 'Match';
+              hits.push({
+                label: `${gname} · ${bits}${m.kills !== null && m.kills !== undefined ? ` · ${m.kills}K` : ''}${result ? ` · ${result}` : ''}`,
+                hint: 'Tracked', icon: 'radar',
+                run: () => navigate('tracker', { pane: 'stats', game: m.game, matchId: m.id })
+              });
+              if (hits.filter((h) => h.hint === 'Tracked').length >= 5) break;
+            }
+          }
+          for (const c of data.clips) {
+            const hay = `${c.fileName} ${c.folderGroup || ''} ${c.tags || ''} ${c.notes || ''} ${c.matchLabel || ''}`;
+            if (matchesNeedle(hay, needle)) {
+              hits.push({
+                label: c.fileName, hint: 'Clip', icon: 'clips',
+                run: () => navigate('clips', { search: (q || '').trim() })
+              });
+              if (hits.filter((h) => h.hint === 'Clip').length >= 4) break;
             }
           }
           items.push(...hits);

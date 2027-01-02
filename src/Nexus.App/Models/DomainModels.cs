@@ -26,6 +26,9 @@ public sealed class AppSettings
     // When true, enabled games are detected and recorded without a session (NEXUS starts/ends sessions by itself).
     // When false (default), NEXUS records only while a session is open.
     public bool TrackAllGamesWhenEnabled { get; set; }
+    // Weekly targets shown in the Career & Goals widget. 0 = no goal.
+    public int WeeklyMatchGoal { get; set; }
+    public int WeeklyWinGoal { get; set; }
     // True after the first-run tour has been completed or dismissed once.
     public bool TourCompleted { get; set; }
     // Check GitHub for a newer version when NEXUS opens and show the update window.
@@ -73,8 +76,8 @@ public sealed class CustomizationSettings
     public bool AnimPulse { get; set; } = true;
     public bool AnimBackground { get; set; } = true;
     public bool PauseWhenUnfocused { get; set; } = true;
-    // Version 2 = multi-game dashboard defaults. Older layouts reset once to the new defaults.
-    public int DashboardVersion { get; set; } = 2;
+    // Version 3 = multi-game dashboard defaults with Career & Goals. Older layouts reset once to the new defaults.
+    public int DashboardVersion { get; set; } = 3;
     public string BackgroundImagePath { get; set; } = string.Empty;
     public int BackgroundDim { get; set; } = 55; // 0..90 percent
     public int BackgroundBlur { get; set; } = 0; // 0..24 px
@@ -89,6 +92,7 @@ public sealed class CustomizationSettings
     {
         ("hero", 2, true),
         ("games", 2, true),
+        ("career", 2, true),
         ("recentMatches", 2, true),
         ("telemetry", 1, true),
         ("trackingStatus", 1, true),

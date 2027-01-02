@@ -2,6 +2,23 @@
 
 Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 
+## [0.11.0] - 2027-01-02
+
+### Added
+
+- **Career & Goals dashboard widget.** Shows all-time records (most eliminations, best K/D, most played game, best day), current and best win streaks, total play time, a 16-week activity heatmap, 12 unlockable achievements and weekly match/win goals. Set goals with **Set Goals**; progress bars show this week's matches and wins.
+- **Favorite tracked matches.** Star any tracked match in Auto Tracking → History & stats, then filter with **Favorites**. Stars also show in Recent Matches on the Dashboard.
+- **Search in tracked stats.** Search tracked matches by game, map, agent, mode, notes or result, and see how many rows match. Older matches (up to 400) are no longer cut off at 30.
+- **Move tracked matches to another session.** The match details dialog now has a Session picker, so a match can join a session (and its tournament) later.
+- **Export tracked matches to CSV.** New **Export CSV** button in History & stats exports every tracked match with date, game, session, result, K/D/A, damage, placement, duration, favorite and notes.
+- **Smarter command palette.** Ctrl+K now also finds tracked matches and clips. Opening a tracked match jumps to History & stats and highlights it; clips open filtered.
+
+### Improved
+
+- **Tournament scoring now counts tracked matches from every game.** Points, average points and average placement use archived replays and tracked matches from linked sessions (a win counts as placement #1; eliminations score per kill; the same replay is never counted twice). Session point totals include tracked points too.
+- Your Games, Career, tracker search and full tables stay quick with lighter layout and hover states.
+- Tour steps, README and widget descriptions describe Career & Goals, tracked scoring and command palette search.
+
 ## [0.10.0] - 2027-01-02
 
 ### Added

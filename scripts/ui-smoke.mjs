@@ -170,18 +170,21 @@ async function main() {
     check('Tour completion is saved in settings', false, err.message);
   }
 
-  // 2b. Dashboard is multi-game first and has no Weekly Goals.
+  // 2b. Dashboard is multi-game first and includes the Career & Goals widget.
   const dashState = await evaluate(`(() => {
     const root = document.getElementById('view-root');
+    const career = root.querySelector('[data-widget="career"]');
     return {
       widgets: [...root.querySelectorAll('[data-widget]')].map((e) => e.dataset.widget),
-      hasGoals: root.innerText.includes('Weekly Goals'),
+      hasCareer: !!career,
+      careerCells: career?.querySelectorAll('.career-heat-cell').length || 0,
+      careerAch: career?.querySelectorAll('.career-ach').length || 0,
       heroHasFortnite: (root.querySelector('.hero-card')?.innerText || '').includes('Fortnite'),
       hasTrackerBtn: !!document.getElementById('dash-open-tracker')
     };
   })()`);
-  check('Dashboard defaults to multi-game widgets (no Weekly Goals)',
-    JSON.stringify(dashState.widgets) === JSON.stringify(['hero', 'games', 'recentMatches', 'telemetry', 'trackingStatus']) && !dashState.hasGoals && !dashState.heroHasFortnite && dashState.hasTrackerBtn,
+  check('Dashboard defaults to multi-game widgets with Career & Goals',
+    JSON.stringify(dashState.widgets) === JSON.stringify(['hero', 'games', 'career', 'recentMatches', 'telemetry', 'trackingStatus']) && dashState.hasCareer && dashState.heroHasFortnite === false && dashState.hasTrackerBtn,
     JSON.stringify(dashState));
 
   // 2b-2. Sidebar order: Info sits directly below Settings, with no pinned bottom button.
@@ -253,6 +256,7 @@ async function main() {
     cards: document.querySelectorAll('.widget-card').length,
     mockWidgets: document.querySelectorAll('.dash-mock-w').length,
     hasGoalCard: !!document.querySelector('[data-widget-row="goals"]'),
+    hasCareerCard: !!document.querySelector('[data-widget-row="career"]'),
     mock: !!document.querySelector('.dash-mock'),
     sidebarTab: !!document.querySelector('[data-tab="sidebar"]'),
     arrows: document.querySelectorAll('[data-w-up], [data-w-down], .widget-move').length,
@@ -260,7 +264,7 @@ async function main() {
     addBtn: !!document.getElementById('cust-add-widget')
   })`);
   check('Layout studio has draggable preview widgets, minus buttons and Add widget (no arrows)',
-    studio.cards === 9 && studio.mockWidgets === 5 && studio.hideBtns === 5 && studio.addBtn && studio.arrows === 0 && !studio.hasGoalCard && studio.mock && !studio.sidebarTab,
+    studio.cards === 10 && studio.mockWidgets === 6 && studio.hideBtns === 6 && studio.addBtn && studio.arrows === 0 && !studio.hasGoalCard && studio.hasCareerCard && studio.mock && !studio.sidebarTab,
     JSON.stringify(studio));
   const studioCols = await evaluate(`(() => {
     const ed = document.querySelector('.layout-editor-card')?.getBoundingClientRect();
@@ -275,7 +279,7 @@ async function main() {
   await evaluate(`document.querySelector('[data-w-vis="hero"]')?.click()`);
   await sleep(600);
   const shownMock = await evaluate(`document.querySelectorAll('.dash-mock-w').length`);
-  check('Layout studio visibility updates the live preview', hiddenMock === 4 && shownMock === 5, `${hiddenMock} -> ${shownMock}`);
+  check('Layout studio visibility updates the live preview', hiddenMock === 5 && shownMock === 6, `${hiddenMock} -> ${shownMock}`);
 
   // Minus button on a preview widget hides it; Add widget adds it back.
   await evaluate(`document.querySelector('[data-w-hide="hero"]')?.click()`);
@@ -290,7 +294,7 @@ async function main() {
   await click('#add-widget-close');
   await sleep(300);
   check('Minus hides a preview widget and Add widget adds it back',
-    hiddenByMinus.mock === 4 && hiddenByMinus.rowHidden && hiddenByMinus.heroSwitch === false && addModal.open && addModal.rows === 5 && addModal.heroRow && addedBack.mock === 5 && addedBack.hiddenRows === 4 && addedBack.heroShown === true,
+    hiddenByMinus.mock === 5 && hiddenByMinus.rowHidden && hiddenByMinus.heroSwitch === false && addModal.open && addModal.rows === 5 && addModal.heroRow && addedBack.mock === 6 && addedBack.hiddenRows === 4 && addedBack.heroShown === true,
     JSON.stringify({ hiddenByMinus, addModal, addedBack }));
 
   // Drag a preview widget onto another to reorder; the dashboard follows the new order.
@@ -314,13 +318,13 @@ async function main() {
   await sleep(800);
   const afterDrag = await evaluate(`({ preview: [...document.querySelectorAll('.dash-mock-w')].map((n) => n.dataset.widgetId), ghost: document.querySelectorAll('.mock-drag-ghost').length })`);
   check('Dragging a preview widget moves it',
-    dragResult.before.join(',') === 'hero,games,recentMatches,telemetry,trackingStatus' && dragResult.after.join(',') === 'games,recentMatches,hero,telemetry,trackingStatus' && afterDrag.preview.join(',') === 'games,recentMatches,hero,telemetry,trackingStatus' && afterDrag.ghost === 0,
+    dragResult.before.join(',') === 'hero,games,career,recentMatches,telemetry,trackingStatus' && dragResult.after.join(',') === 'games,career,hero,recentMatches,telemetry,trackingStatus' && afterDrag.preview.join(',') === 'games,career,hero,recentMatches,telemetry,trackingStatus' && afterDrag.ghost === 0,
     JSON.stringify({ dragResult, afterDrag }));
 
   await click('#cust-open-dashboard');
-  const dashboardFollowed = await waitFor(`document.querySelectorAll('#view-root [data-widget]').length === 5`, 5000);
+  const dashboardFollowed = await waitFor(`document.querySelectorAll('#view-root [data-widget]').length === 6`, 5000);
   const dashOrder = await evaluate(`[...document.querySelectorAll('#view-root [data-widget]')].map((n) => n.dataset.widget)`);
-  check('Dashboard uses the new widget order', dashboardFollowed && dashOrder.join(',') === 'games,recentMatches,hero,telemetry,trackingStatus', dashOrder.join(','));
+  check('Dashboard uses the new widget order', dashboardFollowed && dashOrder.join(',') === 'games,career,hero,recentMatches,telemetry,trackingStatus', dashOrder.join(','));
 
   await nav('customization');
   await sleep(500);
@@ -329,7 +333,7 @@ async function main() {
   await click('#cust-reset-layout');
   await sleep(700);
   const resetOrder = await evaluate(`[...document.querySelectorAll('.dash-mock-w')].map((n) => n.dataset.widgetId)`);
-  check('Reset layout restores the default widget order', resetOrder.join(',') === 'hero,games,recentMatches,telemetry,trackingStatus', resetOrder.join(','));
+  check('Reset layout restores the default widget order', resetOrder.join(',') === 'hero,games,career,recentMatches,telemetry,trackingStatus', resetOrder.join(','));
   await click('[data-tab="appearance"]');
   await sleep(400);
 
@@ -592,6 +596,54 @@ async function main() {
   } else {
     check('Tracker table sorts ascending and descending', false, 'no rows');
   }
+
+  // 6a. Tracker tools: favorite, favorites filter, search and CSV export button.
+  const favTargetId = await evaluate(`document.querySelector('#tracker-stats-table tbody tr[data-match-row]')?.dataset.matchRow || ''`);
+  await evaluate(`document.querySelector('#tracker-stats-table [data-fav-match]')?.click()`);
+  await sleep(800);
+  const favState = await evaluate(`({ active: document.querySelectorAll('.tr-fav-btn.is-fav').length, rows: document.querySelectorAll('#tracker-stats-table tbody tr[data-match-row]').length })`);
+  const favDb = (() => {
+    try {
+      const d = new Database(join(dataDir, 'nexus.db'), { readonly: true });
+      const row = d.query('SELECT is_favorite, corrected FROM tracked_matches WHERE id = ?').get(favTargetId);
+      d.close();
+      return { fav: row?.is_favorite, corrected: row?.corrected };
+    } catch { return {}; }
+  })();
+  await click('#tracker-fav-toggle');
+  await sleep(450);
+  const favFilterRows = await evaluate(`document.querySelectorAll('#tracker-stats-table tbody tr[data-match-row]').length`);
+  await click('#tracker-fav-toggle');
+  await sleep(450);
+  await evaluate(`(() => { const el = document.getElementById('tracker-stat-search'); if (el) { el.value = 'zzzz-no-match'; el.dispatchEvent(new Event('input', { bubbles: true })); } return true; })()`);
+  await sleep(450);
+  const searchNone = await evaluate(`({ rows: document.querySelectorAll('#tracker-stats-table tbody tr[data-match-row]').length, empty: document.querySelector('#tracker-stats-table .tr-empty')?.textContent || '' })`);
+  await evaluate(`(() => { const el = document.getElementById('tracker-stat-search'); if (el) { el.value = 'Ascent'; el.dispatchEvent(new Event('input', { bubbles: true })); } return true; })()`);
+  await sleep(450);
+  const searchOne = await evaluate(`({ rows: [...document.querySelectorAll('#tracker-stats-table tbody tr[data-match-row]')].map(r => r.innerText), hasInput: !!document.getElementById('tracker-stat-search'), exportBtn: !!document.getElementById('tracker-export-csv'), count: document.querySelector('.tracker-stat-count')?.textContent?.trim() || '' })`);
+  check('Tracker favorites, favorites filter and search work',
+    favState.active === 1 && favState.rows === statRows && favDb.fav === 1 && favDb.corrected === 0 && favFilterRows === 1 && searchNone.rows === 0 && /No matches/i.test(searchNone.empty) && searchOne.rows.length === 1 && /Ascent/.test(searchOne.rows[0]) && searchOne.hasInput && searchOne.exportBtn,
+    JSON.stringify({ favState, favDb, favFilterRows, searchNone, searchOne: { rows: searchOne.rows.length, hasInput: searchOne.hasInput, exportBtn: searchOne.exportBtn, count: searchOne.count } }));
+  await evaluate(`(() => { const el = document.getElementById('tracker-stat-search'); if (el) { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); } return true; })()`);
+  await sleep(450);
+
+  // 6a-2. Command palette finds tracked matches and clips; opening a tracked match highlights it.
+  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))`);
+  await waitFor(`!!document.getElementById('cmd-search')`, 3000);
+  await sleep(600);
+  await evaluate(`(() => { const el = document.getElementById('cmd-search'); el.value = 'smoke-clip'; el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  await sleep(350);
+  const palClip = await evaluate(`[...document.querySelectorAll('.cmd-item')].some(el => /Clip/.test(el.innerText) && /smoke-clip/.test(el.innerText))`);
+  await evaluate(`(() => { const el = document.getElementById('cmd-search'); el.value = 'Ascent'; el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  await sleep(350);
+  const palTrackedItems = await evaluate(`[...document.querySelectorAll('.cmd-item')].filter(el => /Tracked/.test(el.innerText) && /Ascent/.test(el.innerText)).length`);
+  await evaluate(`(() => { const el = [...document.querySelectorAll('.cmd-item')].find(x => /Tracked/.test(x.innerText) && /Ascent/.test(x.innerText)); el?.click(); return !!el; })()`);
+  const palOpened = await waitFor(`!!document.querySelector('.tracker-table tr.tr-highlight')`, 5000);
+  const palResult = await evaluate(`({ row: document.querySelector('.tracker-table tr.tr-highlight')?.innerText || '', pane: document.querySelector('.tracker-tab.active[data-pane]')?.dataset.pane || '', tab: document.querySelector('.tracker-tab.active[data-tab]')?.dataset.tab || '' })`);
+  check('Command palette finds tracked matches and clips and opens the match',
+    palClip && palTrackedItems >= 1 && palOpened && /Ascent/.test(palResult.row) && palResult.pane === 'stats' && palResult.tab === 'valorant',
+    JSON.stringify({ palClip, palTrackedItems, palOpened, palResult: { ...palResult, row: palResult.row.slice(0, 80) } }));
+
   await evaluate(`document.querySelector('#tracker-stats-table [data-edit-match]')?.click()`);
   await sleep(400);
   const editDetails = await evaluate(`document.querySelector('#modal-container')?.innerText || ''`);
@@ -639,6 +691,38 @@ async function main() {
     dashGames.segs.length === 3 && dashGames.legend.length === 3 && dashGames.legend.every(t => /33%/.test(t)) &&
     !dashGames.hasUnplayed && dashGames.supportedVisible === 0,
     JSON.stringify(dashGames));
+
+  await waitFor(`document.querySelectorAll('[data-widget="career"] .career-heat-cell').length === 112`, 5000);
+  const careerState = await evaluate(`(() => {
+    const w = document.querySelector('[data-widget="career"]');
+    if (!w) return null;
+    return {
+      kpis: [...w.querySelectorAll('.career-kpi')].map(k => [k.querySelector('span')?.textContent?.trim(), k.querySelector('strong')?.textContent?.trim()]),
+      records: w.querySelector('.career-records')?.innerText?.replace(/\\s+/g, ' ') || '',
+      heatCells: w.querySelectorAll('.career-heat-cell').length,
+      heatFilled: w.querySelectorAll('.career-heat-cell:not(.lvl-0)').length,
+      ach: w.querySelectorAll('.career-ach').length,
+      achUnlocked: w.querySelectorAll('.career-ach.unlocked').length,
+      hasFirstMatch: [...w.querySelectorAll('.career-ach.unlocked')].some(a => /First Match/i.test(a.innerText)),
+      achText: w.querySelector('.career-ach-grid')?.innerText?.replace(/\\s+/g, ' ') || '',
+      goalsBtn: !!document.getElementById('dash-career-goals'),
+      favStar: !!w.parentElement?.parentElement?.querySelector('.dash-fav-star') || !!document.querySelector('.dash-fav-star')
+    };
+  })()`);
+  check('Career & Goals shows records, activity heatmap and achievements',
+    !!careerState && careerState.kpis.length === 4 && /Most eliminations/i.test(careerState.records) && /22/.test(careerState.records) && /Best K\/D/i.test(careerState.records) && /Most played game/i.test(careerState.records) && /Valorant/i.test(careerState.records) && careerState.heatCells === 112 && careerState.heatFilled >= 1 && careerState.ach === 12 && careerState.achUnlocked >= 2 && careerState.hasFirstMatch && /Legend|Unstoppable|Centurion/i.test(careerState.achText) && careerState.goalsBtn,
+    JSON.stringify(careerState).slice(0, 500));
+
+  // Weekly goals modal saves targets and the widget shows progress bars.
+  await click('#dash-career-goals');
+  await waitFor(`!!document.getElementById('goal-matches')`, 3000);
+  await evaluate(`(() => { document.getElementById('goal-matches').value = '8'; document.getElementById('goal-wins').value = '4'; document.getElementById('goal-save').click(); return true; })()`);
+  await waitFor(`document.querySelectorAll('[data-widget="career"] .career-goal').length === 2`, 5000);
+  const goalsAfter = await evaluate(`(() => { const w = document.querySelector('[data-widget="career"]'); return { bars: w?.querySelectorAll('.career-goal').length || 0, text: (w?.querySelector('.career-goals')?.innerText || '').replace(/\\s+/g, ' ') }; })()`);
+  const goalsSaved = readSetting('app_settings_v1') || {};
+  check('Weekly goals save and show progress in Career & Goals',
+    goalsAfter.bars === 2 && /\/ 8/.test(goalsAfter.text) && /\/ 4/.test(goalsAfter.text) && goalsSaved.weeklyMatchGoal === 8 && goalsSaved.weeklyWinGoal === 4,
+    JSON.stringify({ goalsAfter, goalsSaved: { m: goalsSaved.weeklyMatchGoal, w: goalsSaved.weeklyWinGoal } }));
 
   // 6d. Clips page is always available and free of Rewind branding.
   await nav('clips');
@@ -974,11 +1058,11 @@ async function main() {
     pickCount: document.querySelector('.t-pick.active .tour-pick-count')?.textContent?.trim() || '',
     presetChips: document.querySelectorAll('.t-preset-chip').length
   })`);
-  check('Tournament stores linked sessions with multi-game totals',
+  check('Tournament stores linked sessions with multi-game totals and tracked scoring',
     tourSessionsStart.addBtn && tourSessionsStart.startBtn && tourSessionsStart.noShare &&
     tourLinked.rows.length === 2 && tourLinked.rows.some(r => /Valorant/.test(r)) && tourLinked.rows.some(r => /Fortnite/.test(r)) &&
     tourLinked.stats.Sessions === '2' && tourLinked.stats.Matches === '4' && tourLinked.stats.Wins === '2' && tourLinked.stats.Eliminations === '59' &&
-    tourLinked.stats.Points === '20' && /^2\s*sessions$/i.test(tourLinked.pickCount) && tourLinked.presetChips === 0,
+    tourLinked.stats.Points === '188' && /^2\s*sessions$/i.test(tourLinked.pickCount) && tourLinked.presetChips === 0,
     JSON.stringify({ tourSessionsStart, tourLinked }));
 
   await click('#t-del-btn');
@@ -1042,13 +1126,25 @@ async function main() {
   await click('[data-pane="stats"]');
   await sleep(800);
   const trackRowsBefore = await evaluate(`document.querySelectorAll('#tracker-stats-table tbody tr[data-match-row]').length`);
+  const editRowId = await evaluate(`document.querySelector('#tracker-stats-table tbody tr[data-match-row]')?.dataset.matchRow || ''`);
   await evaluate(`document.querySelector('#tracker-stats-table [data-edit-match]')?.click()`);
   await waitFor(`!!document.getElementById('em-k')`, 3000);
-  await evaluate(`(() => { document.getElementById('em-k').value = '99'; return true; })()`);
+  const editModalTools = await evaluate(`({ sessionSelect: !!document.getElementById('em-session'), sessionOptions: document.getElementById('em-session')?.options.length || 0 })`);
+  await evaluate(`(() => { document.getElementById('em-k').value = '99'; const s = document.getElementById('em-session'); if (s) { s.value = 'smoke-sess-cs2'; s.dispatchEvent(new Event('change', { bubbles: true })); } return true; })()`);
   await click('#em-save');
   await sleep(1000);
   const trackedEdited = await evaluate(`(() => { const rows = [...document.querySelectorAll('#tracker-stats-table tbody tr[data-match-row]')]; const r = rows.find(x => x.innerText.includes('CORRECTED')); return { text: r?.innerText?.replace(/\\s+/g, ' ') || '', rows: rows.length } })()`);
-  check('Tracked match correction saves and marks the row', trackedEdited.rows === trackRowsBefore && trackedEdited.text.includes('99') && trackedEdited.text.includes('CORRECTED'), JSON.stringify(trackedEdited));
+  const movedDb = (() => {
+    try {
+      const d = new Database(join(dataDir, 'nexus.db'), { readonly: true });
+      const row = d.query('SELECT session_id, corrected FROM tracked_matches WHERE id = ?').get(editRowId);
+      d.close();
+      return { session: row?.session_id, corrected: row?.corrected };
+    } catch { return {}; }
+  })();
+  check('Tracked match correction saves, marks the row and can move it to another session',
+    editModalTools.sessionSelect && editModalTools.sessionOptions >= 5 && trackedEdited.rows === trackRowsBefore && trackedEdited.text.includes('99') && trackedEdited.text.includes('CORRECTED') && movedDb.session === 'smoke-sess-cs2' && movedDb.corrected === 1,
+    JSON.stringify({ editModalTools, trackedEdited, movedDb }));
 
   await evaluate(`document.querySelector('#tracker-stats-table [data-delete-match]')?.click()`);
   await waitFor(`!!document.getElementById('dm-yes')`, 3000);

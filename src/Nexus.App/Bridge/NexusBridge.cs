@@ -27,6 +27,7 @@ public sealed class NexusBridge : IDisposable
     private readonly TournamentService _tournaments;
     private readonly ReplayWatcherService _watcher;
     private readonly AutoTrackingService _tracking;
+    private readonly CareerService _career;
     private readonly ClipLibraryService _clips;
     private readonly SystemMonitorService _monitor;
     private readonly DataSafetyService _dataSafety;
@@ -60,6 +61,7 @@ public sealed class NexusBridge : IDisposable
         _tournaments = tournaments;
         _watcher = watcher;
         _tracking = tracking;
+        _career = new CareerService(db, tracking.Store);
         _clips = clips;
         _monitor = monitor;
         _dataSafety = dataSafety;
@@ -159,7 +161,10 @@ public sealed class NexusBridge : IDisposable
                 "tracking:stats" => _tracking.GetStats(GetStringOrNull(p, "game")),
                 "tracking:updateMatch" => UpdateTrackedMatch(p),
                 "tracking:deleteMatch" => DeleteTrackedMatch(GetString(p, "id")),
+                "tracking:exportCsv" => ExportTrackedCsv(),
                 "tracking:cfg" => TrackingCfgAction(p),
+                "stats:career" => _career.GetCareer(_settings.Current),
+                "goals:save" => SaveGoals(p),
                 // Window chrome
                 "window:minimize" => InvokeUi(() => { (_window as MainWindow)?.MinimizeWindow(); return true; }),
                 "window:maximize" => InvokeUi(() =>
@@ -587,25 +592,71 @@ public sealed class NexusBridge : IDisposable
         var m = _tracking.Store.GetTrackedMatchById(id);
         if (m == null) return null;
 
-        if (p?.ContainsKey("mode") == true) m.Mode = GetString(p, "mode").Trim();
-        if (p?.ContainsKey("map") == true) m.Map = GetString(p, "map").Trim();
-        if (p?.ContainsKey("agent") == true) m.Agent = GetString(p, "agent").Trim();
-        if (p?.ContainsKey("kills") == true) m.Kills = GetInt(p, "kills");
-        if (p?.ContainsKey("deaths") == true) m.Deaths = GetInt(p, "deaths");
-        if (p?.ContainsKey("assists") == true) m.Assists = GetInt(p, "assists");
-        if (p?.ContainsKey("damage") == true) m.Damage = GetInt(p, "damage");
-        if (p?.ContainsKey("placement") == true) m.Placement = GetInt(p, "placement");
-        if (p?.ContainsKey("durationSeconds") == true) m.DurationSeconds = GetInt(p, "durationSeconds");
+        // Editing a stat marks the row as corrected. Favorite, notes and session changes do not.
+        var statsChanged = false;
+        if (p?.ContainsKey("sessionId") == true) m.SessionId = GetStringOrNull(p, "sessionId");
+        if (p?.ContainsKey("mode") == true) { m.Mode = GetString(p, "mode").Trim(); statsChanged = true; }
+        if (p?.ContainsKey("map") == true) { m.Map = GetString(p, "map").Trim(); statsChanged = true; }
+        if (p?.ContainsKey("agent") == true) { m.Agent = GetString(p, "agent").Trim(); statsChanged = true; }
+        if (p?.ContainsKey("kills") == true) { m.Kills = GetInt(p, "kills"); statsChanged = true; }
+        if (p?.ContainsKey("deaths") == true) { m.Deaths = GetInt(p, "deaths"); statsChanged = true; }
+        if (p?.ContainsKey("assists") == true) { m.Assists = GetInt(p, "assists"); statsChanged = true; }
+        if (p?.ContainsKey("damage") == true) { m.Damage = GetInt(p, "damage"); statsChanged = true; }
+        if (p?.ContainsKey("placement") == true) { m.Placement = GetInt(p, "placement"); statsChanged = true; }
+        if (p?.ContainsKey("durationSeconds") == true) { m.DurationSeconds = GetInt(p, "durationSeconds"); statsChanged = true; }
         if (p?.ContainsKey("notes") == true) m.Notes = GetString(p, "notes");
+        if (p?.ContainsKey("isFavorite") == true) m.IsFavorite = GetBool(p, "isFavorite") ?? false;
         if (p?.ContainsKey("win") == true)
         {
             if (p["win"] == null) m.Win = null;
             else m.Win = GetBool(p, "win");
+            statsChanged = true;
         }
-        m.Corrected = true;
+        if (statsChanged) m.Corrected = true;
         _tracking.Store.UpdateTrackedMatch(m);
         _tracking.RefreshOverview();
         return _tracking.Store.GetTrackedMatchById(id);
+    }
+
+    private object ExportTrackedCsv()
+    {
+        return InvokeUi(() =>
+        {
+            var sfd = new SaveFileDialog
+            {
+                Title = "Export Tracked Matches to CSV",
+                Filter = "CSV files (*.csv)|*.csv",
+                FileName = $"NEXUS-tracked-matches-{DateTime.Now:yyyy-MM-dd}.csv"
+            };
+            if (sfd.ShowDialog(_window) != true) return (object)new { ok = false, cancelled = true };
+
+            var tracked = _tracking.Store.GetTrackedMatches(null, 5000);
+            var sessionNames = _db.GetSessions().ToDictionary(s => s.Id, s => s.Name, StringComparer.OrdinalIgnoreCase);
+            var sb = new StringBuilder();
+            sb.AppendLine("DateUTC,Game,Session,Mode,Map,Agent,Result,Kills,Deaths,Assists,KD,Damage,Placement,Score,DurationSec,Favorite,Notes");
+            foreach (var m in tracked)
+            {
+                string kd = m.Kills.HasValue && m.Deaths.HasValue
+                    ? (m.Deaths.Value == 0
+                        ? m.Kills.Value.ToString("0.##", CultureInfo.InvariantCulture)
+                        : (m.Kills.Value / (double)m.Deaths.Value).ToString("0.00", CultureInfo.InvariantCulture))
+                    : string.Empty;
+                string result = m.Win == true ? "Win" : m.Win == false ? "Loss" : m.Placement.HasValue ? "#" + m.Placement.Value.ToString(CultureInfo.InvariantCulture) : string.Empty;
+                string session = m.SessionId != null && sessionNames.TryGetValue(m.SessionId, out var sn) ? sn : string.Empty;
+                sb.AppendLine(string.Join(",",
+                    Csv(m.StartedAtUtc), Csv(m.Game), Csv(session), Csv(m.Mode), Csv(m.Map), Csv(m.Agent), Csv(result),
+                    m.Kills?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+                    m.Deaths?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+                    m.Assists?.ToString(CultureInfo.InvariantCulture) ?? string.Empty, kd,
+                    m.Damage?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+                    m.Placement?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+                    m.Score?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+                    m.DurationSeconds?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+                    m.IsFavorite ? "Yes" : "No", Csv(m.Notes)));
+            }
+            File.WriteAllText(sfd.FileName, sb.ToString(), Encoding.UTF8);
+            return new { ok = true, path = sfd.FileName, count = tracked.Count };
+        });
     }
 
     private object DeleteTrackedMatch(string id)
@@ -724,10 +775,33 @@ public sealed class NexusBridge : IDisposable
             .GroupBy(m => m.SessionId!)
             .ToDictionary(g => g.Key, g => Math.Round(g.Sum(m => m.ComputedPoints), 2));
 
+        // Tracked matches in a tournament session earn points too (every game, not only archived replays).
+        var tournamentById = tournaments.ToDictionary(t => t.Id, t => t, StringComparer.OrdinalIgnoreCase);
+        var archivedHashesBySession = matches
+            .Where(m => !string.IsNullOrEmpty(m.SessionId))
+            .GroupBy(m => m.SessionId!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                g => g.Key,
+                g => new HashSet<string>(g.Where(m => !string.IsNullOrWhiteSpace(m.FileHash)).Select(m => m.FileHash), StringComparer.OrdinalIgnoreCase),
+                StringComparer.OrdinalIgnoreCase);
+        var trackedBySession = _tracking.Store.GetTrackedMatches(null, 5000)
+            .Where(tm => !string.IsNullOrEmpty(tm.SessionId))
+            .GroupBy(tm => tm.SessionId!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+
         foreach (var s in sessions)
         {
-            if (ptsBySession.TryGetValue(s.Id, out var pts))
-                s.TotalPoints = pts;
+            double pts = ptsBySession.TryGetValue(s.Id, out var archivedPts) ? archivedPts : 0;
+            if (!string.IsNullOrEmpty(s.TournamentId) &&
+                tournamentById.TryGetValue(s.TournamentId, out var tournament) &&
+                trackedBySession.TryGetValue(s.Id, out var tracked))
+            {
+                archivedHashesBySession.TryGetValue(s.Id, out var hashes);
+                pts += tracked
+                    .Where(tm => string.IsNullOrWhiteSpace(tm.ExternalId) || hashes == null || !hashes.Contains(tm.ExternalId))
+                    .Sum(tm => TournamentService.CalculateTrackedMatchPoints(tm, tournament.Scoring));
+            }
+            s.TotalPoints = Math.Round(pts, 2);
         }
         return sessions;
     }
@@ -1178,6 +1252,15 @@ public sealed class NexusBridge : IDisposable
 
     private AppSettings CloneSettings() =>
         JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(_settings.Current, JsonOpts), JsonOpts) ?? new AppSettings();
+
+    private object SaveGoals(JsonObject? p)
+    {
+        var copy = CloneSettings();
+        copy.WeeklyMatchGoal = Math.Clamp(GetInt(p, "weeklyMatchGoal") ?? 0, 0, 500);
+        copy.WeeklyWinGoal = Math.Clamp(GetInt(p, "weeklyWinGoal") ?? 0, 0, 500);
+        var saved = _settings.Save(copy);
+        return new { ok = true, weeklyMatchGoal = saved.WeeklyMatchGoal, weeklyWinGoal = saved.WeeklyWinGoal };
+    }
 
     private object SaveSettings(JsonObject? p)
     {

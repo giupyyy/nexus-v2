@@ -327,6 +327,15 @@ export async function renderCustomization(root, ctx) {
             <div class="dw-game"><span class="dw-game-dot soft"></span><div><strong>Rocket League</strong><small>100% WR · 2 goals</small></div></div>
           </div>
         </div>`;
+      case 'career':
+        return `<div class="dw-widget">
+          <div class="dw-w-head"><span>Career &amp; Goals</span><span class="dw-chip">5 / 12</span></div>
+          <div class="dw-telemetry three">
+            <div class="dw-stat"><small>Streak</small><strong>W3</strong><span class="dw-track"><span style="width:72%"></span></span></div>
+            <div class="dw-stat"><small>Best</small><strong>5W</strong><span class="dw-track accent"><span style="width:90%"></span></span></div>
+            <div class="dw-stat"><small>Play time</small><strong>12h</strong><span class="dw-track cyan"><span style="width:46%"></span></span></div>
+          </div>
+        </div>`;
       case 'recentMatches':
         return `<div class="dw-widget">
           <div class="dw-w-head"><span>Recent Matches</span><span class="dw-chip">All games</span></div>

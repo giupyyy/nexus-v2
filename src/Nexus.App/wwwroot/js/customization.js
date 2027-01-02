@@ -93,7 +93,7 @@ export const DEFAULT_CUSTOMIZATION = {
   cornerRadius: 11,
   transparency: 0,
   animations: true,
-  dashboardVersion: 2,
+  dashboardVersion: 3,
   backgroundImagePath: '',
   backgroundImageUrl: '',
   backgroundDim: 55,
@@ -102,19 +102,21 @@ export const DEFAULT_CUSTOMIZATION = {
   dashboardWidgets: [
     { id: 'hero', visible: true, span: 2, order: 0 },
     { id: 'games', visible: true, span: 2, order: 1 },
-    { id: 'recentMatches', visible: true, span: 2, order: 2 },
-    { id: 'telemetry', visible: true, span: 1, order: 3 },
-    { id: 'trackingStatus', visible: true, span: 1, order: 4 },
-    { id: 'recentSessions', visible: false, span: 1, order: 5 },
-    { id: 'tournaments', visible: false, span: 1, order: 6 },
-    { id: 'insights', visible: false, span: 2, order: 7 },
-    { id: 'recentClips', visible: false, span: 1, order: 8 }
+    { id: 'career', visible: true, span: 2, order: 2 },
+    { id: 'recentMatches', visible: true, span: 2, order: 3 },
+    { id: 'telemetry', visible: true, span: 1, order: 4 },
+    { id: 'trackingStatus', visible: true, span: 1, order: 5 },
+    { id: 'recentSessions', visible: false, span: 1, order: 6 },
+    { id: 'tournaments', visible: false, span: 1, order: 7 },
+    { id: 'insights', visible: false, span: 2, order: 8 },
+    { id: 'recentClips', visible: false, span: 1, order: 9 }
   ]
 };
 
 export const WIDGET_META = {
   hero: { label: 'Overview Hero', desc: 'Greeting, live tracking status and quick actions', icon: 'dashboard' },
   games: { label: 'Your Games', desc: 'Per-game matches, win rate and K/D across all tracked games', icon: 'radar' },
+  career: { label: 'Career & Goals', desc: 'All-time records, streaks, weekly goals, activity heatmap and achievements', icon: 'sparkles' },
   recentMatches: { label: 'Recent Matches', desc: 'Latest tracked matches from every game', icon: 'matches' },
   telemetry: { label: 'System Monitor', desc: 'Compact CPU, RAM, network & GPU widget', icon: 'monitor' },
   trackingStatus: { label: 'Tracking Status', desc: 'Which games are armed, off or recording', icon: 'shield' },
@@ -191,8 +193,8 @@ export function sanitizeCustomization(input = {}) {
   };
   const hex = (v, fb) => (/^#[0-9a-fA-F]{6}$/.test(v || '') ? v.toUpperCase() : fb);
 
-  // Layouts saved before dashboard version 2 reset once to the new multi-game defaults.
-  const useSavedLayout = (Number(input.dashboardVersion) || 0) >= 2;
+  // Layouts saved before dashboard version 3 reset once to the new multi-game defaults.
+  const useSavedLayout = (Number(input.dashboardVersion) || 0) >= 3;
   const incomingWidgets = new Map(
     (useSavedLayout && Array.isArray(input.dashboardWidgets) ? input.dashboardWidgets : [])
       .filter((w) => w && WIDGET_META[w.id])
@@ -237,7 +239,7 @@ export function sanitizeCustomization(input = {}) {
     backgroundDim: hasImage ? Math.max(25, dim) : dim,
     backgroundBlur: clamp(input.backgroundBlur, 0, 24, 0),
     adaptiveBackground: input.adaptiveBackground !== false,
-    dashboardVersion: 2,
+    dashboardVersion: 3,
     dashboardWidgets: widgets
   };
 }

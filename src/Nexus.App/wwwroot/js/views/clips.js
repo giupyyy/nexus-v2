@@ -3,14 +3,14 @@ import { icon } from '../icons.js';
 import { esc, fmtBytes, fmtDateTime, emptyState, openModal, toast } from '../ui.js';
 import { hydrateClipThumbs } from '../clip-thumbs.js';
 
-export async function renderClips(root, ctx) {
+export async function renderClips(root, ctx, options = {}) {
   let [clips, matches] = await Promise.all([
     invoke('clips:list'),
     invoke('matches:list')
   ]);
 
   let folderFilter = 'ALL';
-  let search = '';
+  let search = options?.search || '';
   let favOnly = false;
   let searchTimer = 0;
 

@@ -103,7 +103,7 @@ public sealed class TrackingRepository
     // ---------- Tracked matches ----------
 
     private const string MatchColumns =
-        "id, game, external_id, session_id, mode, map, agent, kills, deaths, assists, damage, placement, score, win, duration_seconds, started_at_utc, ended_at_utc, source, label, notes, corrected, created_at_utc, extra_json";
+        "id, game, external_id, session_id, mode, map, agent, kills, deaths, assists, damage, placement, score, win, duration_seconds, started_at_utc, ended_at_utc, source, label, notes, corrected, created_at_utc, extra_json, is_favorite";
 
     private static TrackedMatch ReadMatch(SqliteDataReader r) => new()
     {
@@ -129,7 +129,8 @@ public sealed class TrackingRepository
         Notes = r.GetString(19),
         Corrected = r.GetInt32(20) != 0,
         CreatedAtUtc = r.GetString(21),
-        Extra = ParseExtra(r.IsDBNull(22) ? null : r.GetString(22))
+        Extra = ParseExtra(r.IsDBNull(22) ? null : r.GetString(22)),
+        IsFavorite = r.GetInt32(23) != 0
     };
 
     private static Dictionary<string, double> ParseExtra(string? json)
@@ -155,7 +156,7 @@ public sealed class TrackingRepository
             using var cmd = conn.CreateCommand();
             cmd.CommandText = $"""
                 INSERT INTO tracked_matches ({MatchColumns})
-                VALUES ($id, $game, $ext, $sid, $mode, $map, $agent, $k, $d, $a, $dmg, $pl, $score, $win, $dur, $start, $end, $src, $label, $notes, $corr, $created, $extra)
+                VALUES ($id, $game, $ext, $sid, $mode, $map, $agent, $k, $d, $a, $dmg, $pl, $score, $win, $dur, $start, $end, $src, $label, $notes, $corr, $created, $extra, $fav)
                 ON CONFLICT(game, external_id) DO NOTHING
                 """;
             cmd.Parameters.AddWithValue("$id", string.IsNullOrWhiteSpace(m.Id) ? Guid.NewGuid().ToString("N") : m.Id);
@@ -181,6 +182,7 @@ public sealed class TrackingRepository
             cmd.Parameters.AddWithValue("$corr", m.Corrected ? 1 : 0);
             cmd.Parameters.AddWithValue("$created", string.IsNullOrWhiteSpace(m.CreatedAtUtc) ? DateTime.UtcNow.ToString("O") : m.CreatedAtUtc);
             cmd.Parameters.AddWithValue("$extra", JsonSerializer.Serialize(m.Extra ?? new Dictionary<string, double>()));
+            cmd.Parameters.AddWithValue("$fav", m.IsFavorite ? 1 : 0);
             return cmd.ExecuteNonQuery() > 0;
         }
     }
@@ -240,14 +242,15 @@ public sealed class TrackingRepository
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 UPDATE tracked_matches SET
-                    mode = $mode, map = $map, agent = $agent,
+                    session_id = $sid, mode = $mode, map = $map, agent = $agent,
                     kills = $k, deaths = $d, assists = $a, damage = $dmg,
                     placement = $pl, score = $score, win = $win,
                     duration_seconds = $dur, label = $label, notes = $notes, corrected = $corr,
-                    extra_json = $extra
+                    extra_json = $extra, is_favorite = $fav
                 WHERE id = $id
                 """;
             cmd.Parameters.AddWithValue("$id", m.Id);
+            cmd.Parameters.AddWithValue("$sid", string.IsNullOrWhiteSpace(m.SessionId) ? DBNull.Value : m.SessionId);
             cmd.Parameters.AddWithValue("$mode", m.Mode ?? string.Empty);
             cmd.Parameters.AddWithValue("$map", m.Map ?? string.Empty);
             cmd.Parameters.AddWithValue("$agent", m.Agent ?? string.Empty);
@@ -263,6 +266,7 @@ public sealed class TrackingRepository
             cmd.Parameters.AddWithValue("$notes", m.Notes ?? string.Empty);
             cmd.Parameters.AddWithValue("$corr", m.Corrected ? 1 : 0);
             cmd.Parameters.AddWithValue("$extra", JsonSerializer.Serialize(m.Extra ?? new Dictionary<string, double>()));
+            cmd.Parameters.AddWithValue("$fav", m.IsFavorite ? 1 : 0);
             cmd.ExecuteNonQuery();
         }
     }
