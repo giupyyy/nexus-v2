@@ -16,6 +16,7 @@ const GAME_META = {
 };
 const gameIdOf = (s) => String(s?.game || 'general').toLowerCase();
 const gameMetaOf = (id) => GAME_META[id] || { name: id ? String(id).replace(/^\w/, (c) => c.toUpperCase()) : 'Other', icon: 'sessions' };
+const baseName = (p) => String(p || '').split(/[\\/]/).pop();
 
 export async function renderSessions(root, ctx, options = {}) {
   const [sessions, tournaments, dash] = await Promise.all([
@@ -172,7 +173,7 @@ export async function renderSessions(root, ctx, options = {}) {
                     iconName: 'shield',
                     title: 'No matches in this session yet',
                     desc: ['fortnite', 'general'].includes(gameIdOf(detail.session))
-                      ? 'Play an enabled game during this session and finished matches appear here. Finished .replay files are copied as Game 1, Game 2, … Or import existing replays now.'
+                      ? 'Play an enabled game during this session and finished matches appear here. Finished .replay files are copied into the session folder and named after the session when it ends. Or import existing replays now.'
                       : 'Play a tracked match for this game. NEXUS adds it to this session automatically.',
                     actionHtml: ['fortnite', 'general'].includes(gameIdOf(detail.session))
                       ? `<button class="btn btn-sm" id="ses-empty-import" type="button">${icon('download', 14)}<span>Import Existing Replays</span></button>`
@@ -209,7 +210,7 @@ export async function renderSessions(root, ctx, options = {}) {
                                     <span style="font-weight:700">${esc(m.label)}</span>
                                     ${m.isEncrypted ? `<span class="badge" title="Encrypted replay internals">${icon('lock', 10)} Enc</span>` : ''}
                                   </div>
-                                  <div class="mono" style="font-size:10.5px;color:var(--text-muted)">${esc(m.originalFileName)}</div>
+                                  <div class="mono ses-archive-file" title="${esc(baseName(m.archivedFilePath) || m.originalFileName)} · Original file: ${esc(m.originalFileName)}">${esc(baseName(m.archivedFilePath) || m.originalFileName)}</div>
                                 </td>
                                 <td style="font-size:12px;color:var(--text-secondary);white-space:nowrap">${fmtDateTime(m.recordedAtUtc)}</td>
                                 <td class="mono">${fmtDuration(m.durationSeconds)}</td>
@@ -325,7 +326,7 @@ export async function renderSessions(root, ctx, options = {}) {
       openModal({
         title: 'Edit Session',
         bodyHtml: `
-          <div class="field"><label class="field-label">Name</label><input class="input" id="es-name" value="${esc(detail.session.name)}" /></div>
+          <div class="field"><label class="field-label">Name</label><input class="input" id="es-name" value="${esc(detail.session.name)}" /><div class="field-hint" style="margin-top:5px">Archived replay files in this session are named after the session. Renaming updates the folder and file names.</div></div>
           <div class="form-grid-2">
             <div class="field"><label class="field-label">Mode</label><input class="input" id="es-mode" value="${esc(detail.session.mode)}" /></div>
             <div class="field"><label class="field-label">Tournament</label>
@@ -343,8 +344,9 @@ export async function renderSessions(root, ctx, options = {}) {
           el.querySelector('#es-save').addEventListener('click', async () => {
             const name = el.querySelector('#es-name').value.trim();
             if (!name) { toast('Session name cannot be empty.', 'error'); return; }
+            let res;
             try {
-              await invoke('sessions:update', {
+              res = await invoke('sessions:update', {
                 id: detail.session.id,
                 name,
                 mode: el.querySelector('#es-mode').value.trim(),
@@ -356,7 +358,8 @@ export async function renderSessions(root, ctx, options = {}) {
               return;
             }
             close();
-            toast('Session updated.', 'ok');
+            const renamed = Number(res?.renamedReplayCount) || 0;
+            toast(renamed > 0 ? `Session updated. ${renamed} replay file${renamed === 1 ? '' : 's'} renamed.` : 'Session updated.', 'ok');
             ctx.refreshShellStatus();
             ctx.navigate('sessions', { selectedId: detail.session.id });
           });

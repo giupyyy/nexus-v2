@@ -33,9 +33,8 @@ public sealed class CareerService
         public string Detail { get; init; } = string.Empty;
     }
 
-    public CareerStats GetCareer(AppSettings? settings = null)
+    public CareerStats GetCareer()
     {
-        settings ??= new AppSettings();
         var tracked = _store.GetTrackedMatches(null, 5000);
         var archived = _db.GetMatches();
         var sessions = _db.GetSessions().ToDictionary(s => s.Id, s => s, StringComparer.OrdinalIgnoreCase);
@@ -144,12 +143,6 @@ public sealed class CareerService
         }
         var bestDay = dayCounts.OrderByDescending(kv => kv.Value.matches).ThenByDescending(kv => kv.Key).FirstOrDefault();
 
-        // Current week starts on Monday 00:00 UTC.
-        var weekStart = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
-        var weekEvents = ordered.Where(e => e.AtUtc != DateTime.MinValue && e.AtUtc >= weekStart && e.AtUtc < weekStart.AddDays(7)).ToList();
-        int weekMatches = weekEvents.Count;
-        int weekWins = weekEvents.Count(e => e.Win == true);
-
         var games = events
             .GroupBy(e => e.Game, StringComparer.OrdinalIgnoreCase)
             .Select(g =>
@@ -198,10 +191,6 @@ public sealed class CareerService
             BestDayMatches = bestDay.Value.matches,
             BestDayDate = bestDay.Value.matches > 0 ? bestDay.Key.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : string.Empty,
             TopGame = games.FirstOrDefault()?.Game,
-            WeeklyMatchGoal = Math.Max(0, settings.WeeklyMatchGoal),
-            WeeklyWinGoal = Math.Max(0, settings.WeeklyWinGoal),
-            WeekMatches = weekMatches,
-            WeekWins = weekWins,
             Games = games,
             Activity = activity,
             MostElims = mostElims == null ? null : new CareerRecord

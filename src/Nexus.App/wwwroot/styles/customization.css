@@ -722,25 +722,8 @@ body.glow-on .status-dot.live {
 .tracker-toggle-text .tracker-field-hint { margin-top: 0; }
 input[type="checkbox"] { accent-color: var(--accent); }
 
-/* ---------- Career & Goals widget ---------- */
+/* ---------- Career widget ---------- */
 .career-card { overflow: hidden; }
-.career-top { display: grid; grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.45fr); gap: 12px; align-items: stretch; }
-@media (max-width: 960px) { .career-top { grid-template-columns: 1fr; } }
-.career-goals {
-  display: flex; flex-direction: column; gap: 12px; padding: 13px 14px;
-  border: 1px solid var(--border-subtle); border-radius: var(--radius-md);
-  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 7%, var(--bg-surface-2)), var(--bg-surface-2) 62%);
-}
-.career-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.career-week-record { font-size: 11.5px; font-weight: 650; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
-.career-goal { display: flex; flex-direction: column; gap: 6px; }
-.career-goal-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; color: var(--text-secondary); }
-.career-goal-head strong { font-size: 13px; color: var(--text-primary); font-variant-numeric: tabular-nums; }
-.career-goal-head small { font-weight: 500; color: var(--text-muted); }
-.career-goal-track { height: 8px; border-radius: 999px; background: color-mix(in srgb, var(--bg-surface) 70%, var(--bg-surface-2)); overflow: hidden; border: 1px solid var(--border-subtle); }
-.career-goal-track > span { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); box-shadow: 0 0 12px -3px var(--accent); transition: width 0.35s ease; }
-.career-goal-track > span.done { background: linear-gradient(90deg, var(--ok), var(--accent)); }
-.career-goal-hint { font-size: 12px; color: var(--text-muted); line-height: 1.5; }
 .career-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 @media (max-width: 720px) { .career-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .career-kpi { display: flex; flex-direction: column; gap: 3px; padding: 11px 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--bg-surface-2); min-width: 0; }

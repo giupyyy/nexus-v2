@@ -116,7 +116,7 @@ export const DEFAULT_CUSTOMIZATION = {
 export const WIDGET_META = {
   hero: { label: 'Overview Hero', desc: 'Greeting, live tracking status and quick actions', icon: 'dashboard' },
   games: { label: 'Your Games', desc: 'Per-game matches, win rate and K/D across all tracked games', icon: 'radar' },
-  career: { label: 'Career & Goals', desc: 'All-time records, streaks, weekly goals, activity heatmap and achievements', icon: 'sparkles' },
+  career: { label: 'Career', desc: 'All-time records, streaks, activity heatmap and achievements', icon: 'sparkles' },
   recentMatches: { label: 'Recent Matches', desc: 'Latest tracked matches from every game', icon: 'matches' },
   telemetry: { label: 'System Monitor', desc: 'Compact CPU, RAM, network & GPU widget', icon: 'monitor' },
   trackingStatus: { label: 'Tracking Status', desc: 'Which games are armed, off or recording', icon: 'shield' },

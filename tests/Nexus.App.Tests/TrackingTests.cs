@@ -295,6 +295,82 @@ public class TrackingTests
         }
     }
 
+    [Fact]
+    public void Replay_Files_Are_Renamed_After_Session_And_On_Rename()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "nexus-watcher-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var watcher = (ReplayWatcherService?)null;
+        try
+        {
+            var db = new DatabaseService(dir);
+            var settings = new SettingsService(db);
+            var s = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(settings.Current))!;
+            s.ReplaySourceFolder = "";
+            s.ArchiveFolder = Path.Combine(dir, "Replays");
+            settings.Save(s);
+            watcher = new ReplayWatcherService(db, settings, new TournamentService(db));
+
+            var session = watcher.StartSession("Friday Ranked", "Competitive", null, "", "valorant");
+            Directory.CreateDirectory(session.ArchivePath);
+            var oldFile = Path.Combine(session.ArchivePath, "Game 01 - source.replay");
+            File.WriteAllBytes(oldFile, new byte[] { 1, 2, 3, 4 });
+            var now = DateTime.UtcNow.ToString("O");
+            db.InsertMatch(new MatchRecord
+            {
+                Id = "m-rename",
+                SessionId = session.Id,
+                GameNumber = 1,
+                Label = "Game 1",
+                OriginalFileName = "source.replay",
+                OriginalFilePath = Path.Combine(dir, "source.replay"),
+                ArchivedFilePath = oldFile,
+                FileHash = "rename-hash",
+                FileSizeBytes = 4,
+                RecordedAtUtc = now,
+                CreatedAtUtc = now
+            });
+
+            // Stopping the session renames the archived replay after the session.
+            var stopped = watcher.StopSession()!;
+            var stoppedPath = Path.Combine(session.ArchivePath, "Friday Ranked - Game 01.replay");
+            Assert.True(File.Exists(stoppedPath));
+            Assert.False(File.Exists(oldFile));
+            Assert.Equal(stoppedPath, db.GetMatchById("m-rename")!.ArchivedFilePath);
+            Assert.Equal(1, stopped.RenamedReplayCount);
+
+            // Renaming the session also renames its archive folder and replay files.
+            var stored = db.GetSessionById(session.Id)!;
+            stored.Name = "Ranked: Night / Finals?";
+            db.UpdateSession(stored);
+            var renamedCount = watcher.ReorganizeSessionArchive(session.Id);
+            var updatedSession = db.GetSessionById(session.Id)!;
+            var updatedMatch = db.GetMatchById("m-rename")!;
+            Assert.Equal(1, renamedCount);
+            Assert.True(Directory.Exists(updatedSession.ArchivePath));
+            Assert.NotEqual(session.ArchivePath, updatedSession.ArchivePath);
+            Assert.Contains("Ranked_ Night _ Finals_", updatedSession.ArchivePath);
+            Assert.Equal("Ranked_ Night _ Finals_ - Game 01.replay", Path.GetFileName(updatedMatch.ArchivedFilePath));
+            Assert.True(File.Exists(updatedMatch.ArchivedFilePath));
+            Assert.Equal(updatedSession.ArchivePath, Path.GetDirectoryName(updatedMatch.ArchivedFilePath));
+
+            // Imported replays are named after their imported session right away.
+            var importSource = Path.Combine(dir, "import-me.replay");
+            File.WriteAllBytes(importSource, new byte[] { 9, 8, 7, 6, 5 });
+            var imported = watcher.ImportReplays(new List<string> { importSource });
+            Assert.Single(imported);
+            var importName = Path.GetFileName(imported[0].ArchivedFilePath);
+            Assert.StartsWith("Imported ", importName);
+            Assert.EndsWith(" - Game 01.replay", importName);
+            Assert.True(File.Exists(imported[0].ArchivedFilePath));
+        }
+        finally
+        {
+            try { watcher?.Dispose(); } catch { }
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
     private sealed class TestHost : IDisposable
     {
         private readonly string _dir;

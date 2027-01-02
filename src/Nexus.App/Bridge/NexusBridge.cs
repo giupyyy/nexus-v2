@@ -163,8 +163,7 @@ public sealed class NexusBridge : IDisposable
                 "tracking:deleteMatch" => DeleteTrackedMatch(GetString(p, "id")),
                 "tracking:exportCsv" => ExportTrackedCsv(),
                 "tracking:cfg" => TrackingCfgAction(p),
-                "stats:career" => _career.GetCareer(_settings.Current),
-                "goals:save" => SaveGoals(p),
+                "stats:career" => _career.GetCareer(),
                 // Window chrome
                 "window:minimize" => InvokeUi(() => { (_window as MainWindow)?.MinimizeWindow(); return true; }),
                 "window:maximize" => InvokeUi(() =>
@@ -1072,8 +1071,14 @@ public sealed class NexusBridge : IDisposable
         if (p?.ContainsKey("tournamentId") == true) existing.TournamentId = GetStringOrNull(p, "tournamentId");
         if (p?.ContainsKey("notes") == true) existing.Notes = GetString(p, "notes");
         _db.UpdateSession(existing);
+        // Keep archived replay folder and file names in step with the session name.
+        var renamed = _watcher.ReorganizeSessionArchive(id);
         var updated = _db.GetSessionById(id);
-        if (updated != null) _watcher.SyncActiveSession(updated);
+        if (updated != null)
+        {
+            updated.RenamedReplayCount = renamed;
+            _watcher.SyncActiveSession(updated);
+        }
         _tracking.RefreshOverview();
         return updated;
     }
@@ -1248,18 +1253,6 @@ public sealed class NexusBridge : IDisposable
         if (p == null) throw new ArgumentException("Missing profile payload.");
         var model = p.Deserialize<ProfileInfo>(JsonOpts) ?? throw new ArgumentException("Invalid profile data.");
         return _customization.SaveProfile(model);
-    }
-
-    private AppSettings CloneSettings() =>
-        JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(_settings.Current, JsonOpts), JsonOpts) ?? new AppSettings();
-
-    private object SaveGoals(JsonObject? p)
-    {
-        var copy = CloneSettings();
-        copy.WeeklyMatchGoal = Math.Clamp(GetInt(p, "weeklyMatchGoal") ?? 0, 0, 500);
-        copy.WeeklyWinGoal = Math.Clamp(GetInt(p, "weeklyWinGoal") ?? 0, 0, 500);
-        var saved = _settings.Save(copy);
-        return new { ok = true, weeklyMatchGoal = saved.WeeklyMatchGoal, weeklyWinGoal = saved.WeeklyWinGoal };
     }
 
     private object SaveSettings(JsonObject? p)

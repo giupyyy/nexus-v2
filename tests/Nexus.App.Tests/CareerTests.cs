@@ -112,7 +112,7 @@ public class CareerTests : IDisposable
     }
 
     [Fact]
-    public void Career_Computes_Records_Streaks_Goals_And_Achievements()
+    public void Career_Computes_Records_Streaks_And_Achievements()
     {
         var db = new DatabaseService(_dir);
         var store = new TrackingRepository(db);
@@ -147,7 +147,7 @@ public class CareerTests : IDisposable
         store.InsertTrackedMatch(new TrackedMatch { Id = "t-win1", Game = "valorant", ExternalId = "v2", Kills = 15, Deaths = 5, Win = true, StartedAtUtc = Iso(weekStart.AddHours(3)) });
         store.InsertTrackedMatch(new TrackedMatch { Id = "t-best", Game = "valorant", ExternalId = "v3", Kills = 20, Deaths = 10, Win = true, StartedAtUtc = Iso(weekStart.AddHours(4)) });
 
-        var career = service.GetCareer(new AppSettings { WeeklyMatchGoal = 10, WeeklyWinGoal = 5 });
+        var career = service.GetCareer();
 
         Assert.Equal(6, career.TotalMatches);
         Assert.Equal(5, career.Wins);
@@ -157,10 +157,6 @@ public class CareerTests : IDisposable
         Assert.Equal(64, career.TotalElims); // 6 + 8 + 5 + 10 + 15 + 20
         Assert.Equal(3, career.BestWinStreak);
         Assert.Equal(2, career.CurrentStreak);
-        Assert.Equal(4, career.WeekMatches);
-        Assert.Equal(3, career.WeekWins);
-        Assert.Equal(10, career.WeeklyMatchGoal);
-        Assert.Equal(5, career.WeeklyWinGoal);
         Assert.Equal(3, career.ActiveDays);
         Assert.Equal(4, career.BestDayMatches);
         Assert.Equal(weekStart.ToString("yyyy-MM-dd"), career.BestDayDate);

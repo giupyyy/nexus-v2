@@ -1,5 +1,6 @@
 using System.IO;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using Nexus.App.Models;
 using Nexus.App.Services.Tracking;
 
@@ -16,6 +17,7 @@ public sealed class ReplayWatcherService : IDisposable
     private readonly SettingsService _settings;
     private readonly TournamentService _tournaments;
     private readonly object _sync = new();
+    private readonly object _archiveSync = new();
     private FileSystemWatcher? _watcher;
     private Timer? _pollTimer;
     private SessionRecord? _activeSession;
@@ -80,10 +82,8 @@ public sealed class ReplayWatcherService : IDisposable
         {
             if (_activeSession != null)
             {
-                // Complete previous active session gracefully
-                _activeSession.Status = "completed";
-                _activeSession.EndedAtUtc = DateTime.UtcNow.ToString("O");
-                _db.UpdateSession(_activeSession);
+                // Complete previous active session gracefully and finalize its replay names.
+                CompleteActiveSessionLocked();
             }
 
             var safeName = SanitizeFolderName(string.IsNullOrWhiteSpace(name) ? $"Session {DateTime.Now:yyyy-MM-dd HH-mm}" : name.Trim());
@@ -131,6 +131,8 @@ public sealed class ReplayWatcherService : IDisposable
             _activeSession.Mode = updated.Mode;
             _activeSession.TournamentId = updated.TournamentId;
             _activeSession.Notes = updated.Notes;
+            _activeSession.Game = updated.Game;
+            _activeSession.ArchivePath = updated.ArchivePath;
         }
     }
 
@@ -144,7 +146,9 @@ public sealed class ReplayWatcherService : IDisposable
             _activeSession.Status = "completed";
             _activeSession.EndedAtUtc = DateTime.UtcNow.ToString("O");
             _db.UpdateSession(_activeSession);
-            stopped = _db.GetSessionById(_activeSession.Id);
+            OrganizeSessionArchiveCore(_activeSession);
+            stopped = _db.GetSessionById(_activeSession.Id) ?? _activeSession;
+            stopped.RenamedReplayCount = _activeSession.RenamedReplayCount;
             _activeSession = null;
             _pendingFiles.Clear(); _settledSourcePaths.Clear();
         }
@@ -199,10 +203,7 @@ public sealed class ReplayWatcherService : IDisposable
                 if (_activeSession != null)
                 {
                     // A session for another game is active: complete it first.
-                    _activeSession.Status = "completed";
-                    _activeSession.EndedAtUtc = DateTime.UtcNow.ToString("O");
-                    _db.UpdateSession(_activeSession);
-                    _activeSession = null;
+                    CompleteActiveSessionLocked();
                 }
 
                 var name = $"{gameName} · {DateTime.Now:MMM dd · HH:mm}";
@@ -248,13 +249,133 @@ public sealed class ReplayWatcherService : IDisposable
             _activeSession.Status = "completed";
             _activeSession.EndedAtUtc = DateTime.UtcNow.ToString("O");
             _db.UpdateSession(_activeSession);
-            stopped = _db.GetSessionById(_activeSession.Id);
+            OrganizeSessionArchiveCore(_activeSession);
+            stopped = _db.GetSessionById(_activeSession.Id) ?? _activeSession;
+            stopped.RenamedReplayCount = _activeSession.RenamedReplayCount;
             _activeSession = null;
             _pendingFiles.Clear(); _settledSourcePaths.Clear();
         }
 
         NotifyStatus();
         return stopped;
+    }
+
+    /// <summary>
+    /// Renames archived replay files and the session folder to match the session name and game.
+    /// Returns the number of archived replay files that were renamed.
+    /// </summary>
+    public int ReorganizeSessionArchive(string sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId)) return 0;
+        lock (_sync)
+        {
+            var session = _db.GetSessionById(sessionId);
+            if (session == null) return 0;
+            var renamed = OrganizeSessionArchiveCore(session);
+            if (_activeSession != null && string.Equals(_activeSession.Id, session.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                _activeSession.Name = session.Name;
+                _activeSession.Game = session.Game;
+                _activeSession.ArchivePath = session.ArchivePath;
+                _activeSession.RenamedReplayCount = renamed;
+            }
+            return renamed;
+        }
+    }
+
+    private void CompleteActiveSessionLocked()
+    {
+        if (_activeSession == null) return;
+        _activeSession.Status = "completed";
+        _activeSession.EndedAtUtc = DateTime.UtcNow.ToString("O");
+        _db.UpdateSession(_activeSession);
+        OrganizeSessionArchiveCore(_activeSession);
+        _activeSession = null;
+    }
+
+    private int OrganizeSessionArchiveCore(SessionRecord session)
+    {
+        lock (_archiveSync)
+        {
+            var currentDir = session.ArchivePath ?? string.Empty;
+            var targetDir = currentDir;
+            var originalDir = Directory.Exists(currentDir) ? currentDir : null;
+            if (originalDir != null)
+            {
+                var parent = Path.GetDirectoryName(originalDir);
+                var gameRoot = parent != null ? Path.GetDirectoryName(parent) : null;
+                if (!string.IsNullOrWhiteSpace(parent) && !string.IsNullOrWhiteSpace(gameRoot))
+                {
+                    var folderName = Path.GetFileName(originalDir);
+                    var prefixMatch = Regex.Match(folderName, @"^(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})_");
+                    var prefix = prefixMatch.Success ? prefixMatch.Groups[1].Value : DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
+                    var desiredName = $"{prefix}_{SafeNameForPath(session.Name, 80)}";
+                    var desiredDir = Path.Combine(gameRoot, GameFolderName(session.Game), desiredName);
+                    if (!PathEquals(originalDir, desiredDir))
+                    {
+                        try
+                        {
+                            Directory.CreateDirectory(Path.GetDirectoryName(desiredDir)!);
+                            var dest = Directory.Exists(desiredDir) ? UniqueDirectoryPath(desiredDir) : desiredDir;
+                            Directory.Move(originalDir, dest);
+                            targetDir = dest;
+                        }
+                        catch
+                        {
+                            targetDir = originalDir;
+                        }
+                    }
+                }
+            }
+
+            if (!PathEquals(session.ArchivePath ?? string.Empty, targetDir))
+            {
+                session.ArchivePath = targetDir;
+                _db.UpdateSession(session);
+            }
+
+            var moved = 0;
+            if (!Directory.Exists(targetDir))
+            {
+                session.RenamedReplayCount = 0;
+                return 0;
+            }
+
+            foreach (var match in _db.GetMatches(sessionId: session.Id))
+            {
+                if (string.IsNullOrWhiteSpace(match.ArchivedFilePath)) continue;
+                var oldPath = match.ArchivedFilePath;
+                var source = oldPath;
+                if (!File.Exists(source) && originalDir != null && !PathEquals(originalDir, targetDir) && IsUnder(oldPath, originalDir))
+                {
+                    var relocated = Path.Combine(targetDir, Path.GetFileName(oldPath));
+                    if (File.Exists(relocated)) source = relocated;
+                }
+                if (!File.Exists(source)) continue;
+
+                var targetPath = Path.Combine(targetDir, BuildArchivedFileName(session.Name, match.GameNumber));
+                if (!PathEquals(source, targetPath))
+                {
+                    if (File.Exists(targetPath)) targetPath = UniqueFilePath(targetPath);
+                    try
+                    {
+                        File.Move(source, targetPath);
+                        moved++;
+                    }
+                    catch
+                    {
+                        continue;
+                    }
+                }
+                if (!PathEquals(oldPath, targetPath))
+                {
+                    _db.UpdateMatchArchivePath(match.Id, targetPath);
+                }
+            }
+
+            session.RenamedReplayCount = moved;
+            return moved;
+        }
     }
 
     private void StartWatchingInternal()
@@ -561,6 +682,14 @@ public sealed class ReplayWatcherService : IDisposable
 
     private MatchRecord? ArchiveReplayFile(string sourcePath, SessionRecord session, out bool wasDuplicate)
     {
+        lock (_archiveSync)
+        {
+            return ArchiveReplayFileCore(sourcePath, session, out wasDuplicate);
+        }
+    }
+
+    private MatchRecord? ArchiveReplayFileCore(string sourcePath, SessionRecord session, out bool wasDuplicate)
+    {
         wasDuplicate = false;
         var hash = ComputeSha256(sourcePath);
         if (_db.MatchHashExists(hash))
@@ -580,8 +709,12 @@ public sealed class ReplayWatcherService : IDisposable
         Directory.CreateDirectory(archiveDir);
 
         var safeOrigName = Path.GetFileName(sourcePath);
-        var destName = $"Game {gameNumber:D2} - {safeOrigName}";
+        // Active sessions keep simple working names; once a session is finished its replays take the session name.
+        var destName = string.Equals(session.Status, "completed", StringComparison.OrdinalIgnoreCase)
+            ? BuildArchivedFileName(session.Name, gameNumber)
+            : $"Game {gameNumber:D2} - {safeOrigName}";
         var destPath = Path.Combine(archiveDir, destName);
+        if (File.Exists(destPath)) destPath = UniqueFilePath(destPath);
 
         // Read-only stream copy to atomic .part file, then rename — the original replay is never modified or deleted
         var partPath = destPath + ".part";
@@ -644,11 +777,74 @@ public sealed class ReplayWatcherService : IDisposable
         _ => SanitizeFolderName(string.IsNullOrWhiteSpace(game) ? "Other" : game)
     };
 
-    private static string SanitizeFolderName(string name)
+    private static string BuildArchivedFileName(string sessionName, int gameNumber) =>
+        $"{SafeNameForPath(sessionName, 70)} - Game {Math.Max(1, gameNumber):D2}.replay";
+
+    private static string SanitizeFolderName(string name) => SafeNameForPath(name, 90);
+
+    private static string SafeNameForPath(string? name, int maxLength)
     {
         var invalid = Path.GetInvalidFileNameChars();
-        var cleaned = new string(name.Select(ch => invalid.Contains(ch) ? '_' : ch).ToArray()).Trim();
+        var cleaned = new string((name ?? string.Empty).Trim()
+            .Select(ch => invalid.Contains(ch) || char.IsControl(ch) ? '_' : ch)
+            .ToArray());
+        cleaned = cleaned.Trim().TrimEnd('.', ' ');
+        if (cleaned.Length > maxLength) cleaned = cleaned[..maxLength].Trim().TrimEnd('.', ' ');
         return string.IsNullOrWhiteSpace(cleaned) ? "Session" : cleaned;
+    }
+
+    private static bool PathEquals(string a, string b)
+    {
+        if (string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b))
+            return string.Equals(a ?? string.Empty, b ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        try
+        {
+            var fa = Path.GetFullPath(a).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var fb = Path.GetFullPath(b).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return string.Equals(fa, fb, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private static bool IsUnder(string path, string directory)
+    {
+        try
+        {
+            var full = Path.GetFullPath(path);
+            var root = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                       + Path.DirectorySeparatorChar;
+            return full.StartsWith(root, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string UniqueFilePath(string path)
+    {
+        var dir = Path.GetDirectoryName(path) ?? string.Empty;
+        var name = Path.GetFileNameWithoutExtension(path);
+        var ext = Path.GetExtension(path);
+        for (int i = 2; i < 1000; i++)
+        {
+            var candidate = Path.Combine(dir, $"{name} ({i}){ext}");
+            if (!File.Exists(candidate)) return candidate;
+        }
+        return Path.Combine(dir, $"{name} ({Guid.NewGuid():N}){ext}");
+    }
+
+    private static string UniqueDirectoryPath(string path)
+    {
+        for (int i = 2; i < 1000; i++)
+        {
+            var candidate = $"{path} ({i})";
+            if (!Directory.Exists(candidate)) return candidate;
+        }
+        return $"{path} ({Guid.NewGuid():N})";
     }
 
     private void NotifyStatus() => StatusChanged?.Invoke(GetStatus());

@@ -2,7 +2,7 @@
 // It runs with a temporary data folder (NEXUS_DATA_DIR), so real user data is never touched.
 // Usage: bun scripts/ui-smoke.mjs [path-to-NEXUS.exe]
 import { Database } from 'bun:sqlite';
-import { mkdtempSync, rmSync, existsSync, copyFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -170,7 +170,7 @@ async function main() {
     check('Tour completion is saved in settings', false, err.message);
   }
 
-  // 2b. Dashboard is multi-game first and includes the Career & Goals widget.
+  // 2b. Dashboard is multi-game first and includes the Career widget (no weekly goals).
   const dashState = await evaluate(`(() => {
     const root = document.getElementById('view-root');
     const career = root.querySelector('[data-widget="career"]');
@@ -179,12 +179,13 @@ async function main() {
       hasCareer: !!career,
       careerCells: career?.querySelectorAll('.career-heat-cell').length || 0,
       careerAch: career?.querySelectorAll('.career-ach').length || 0,
+      hasGoalsUi: !!document.getElementById('dash-career-goals') || /Weekly Goals|Set Goals/i.test(root.innerText || ''),
       heroHasFortnite: (root.querySelector('.hero-card')?.innerText || '').includes('Fortnite'),
       hasTrackerBtn: !!document.getElementById('dash-open-tracker')
     };
   })()`);
-  check('Dashboard defaults to multi-game widgets with Career & Goals',
-    JSON.stringify(dashState.widgets) === JSON.stringify(['hero', 'games', 'career', 'recentMatches', 'telemetry', 'trackingStatus']) && dashState.hasCareer && dashState.heroHasFortnite === false && dashState.hasTrackerBtn,
+  check('Dashboard defaults to multi-game widgets with Career and no weekly goals',
+    JSON.stringify(dashState.widgets) === JSON.stringify(['hero', 'games', 'career', 'recentMatches', 'telemetry', 'trackingStatus']) && dashState.hasCareer && !dashState.hasGoalsUi && dashState.heroHasFortnite === false && dashState.hasTrackerBtn,
     JSON.stringify(dashState));
 
   // 2b-2. Sidebar order: Info sits directly below Settings, with no pinned bottom button.
@@ -243,12 +244,12 @@ async function main() {
 
   const custAppearance = await evaluate(`({
     sidebarTab: !!document.querySelector('[data-tab="sidebar"]'),
-    goals: (document.querySelector('.np-app')?.innerText || '').includes('Weekly Goals'),
+    noGoals: !/Weekly Goals|Career & Goals|Set Goals/i.test(document.querySelector('.np-app')?.innerText || ''),
     previewGames: (document.querySelector('.np-app')?.innerText || '').includes('Your Games'),
     ranges: document.querySelectorAll('.cust-range').length,
     rangeHeight: Math.round(parseFloat(getComputedStyle(document.querySelector('.cust-range') || document.body).height))
   })`);
-  check('Customization preview is game-neutral and sliders are styled', !custAppearance.sidebarTab && !custAppearance.goals && custAppearance.previewGames && custAppearance.ranges === 5 && custAppearance.rangeHeight >= 20, JSON.stringify(custAppearance));
+  check('Customization preview is game-neutral and sliders are styled', !custAppearance.sidebarTab && custAppearance.noGoals && custAppearance.previewGames && custAppearance.ranges === 5 && custAppearance.rangeHeight >= 20, JSON.stringify(custAppearance));
 
   await click('[data-tab="layout"]');
   await sleep(500);
@@ -697,6 +698,7 @@ async function main() {
     const w = document.querySelector('[data-widget="career"]');
     if (!w) return null;
     return {
+      title: w.querySelector('.card-title')?.innerText?.trim() || '',
       kpis: [...w.querySelectorAll('.career-kpi')].map(k => [k.querySelector('span')?.textContent?.trim(), k.querySelector('strong')?.textContent?.trim()]),
       records: w.querySelector('.career-records')?.innerText?.replace(/\\s+/g, ' ') || '',
       heatCells: w.querySelectorAll('.career-heat-cell').length,
@@ -705,24 +707,21 @@ async function main() {
       achUnlocked: w.querySelectorAll('.career-ach.unlocked').length,
       hasFirstMatch: [...w.querySelectorAll('.career-ach.unlocked')].some(a => /First Match/i.test(a.innerText)),
       achText: w.querySelector('.career-ach-grid')?.innerText?.replace(/\\s+/g, ' ') || '',
-      goalsBtn: !!document.getElementById('dash-career-goals'),
+      hasGoalsUi: !!document.getElementById('dash-career-goals') || /Weekly Goals|Set Goals|This week/i.test(w.innerText || ''),
       favStar: !!w.parentElement?.parentElement?.querySelector('.dash-fav-star') || !!document.querySelector('.dash-fav-star')
     };
   })()`);
-  check('Career & Goals shows records, activity heatmap and achievements',
-    !!careerState && careerState.kpis.length === 4 && /Most eliminations/i.test(careerState.records) && /22/.test(careerState.records) && /Best K\/D/i.test(careerState.records) && /Most played game/i.test(careerState.records) && /Valorant/i.test(careerState.records) && careerState.heatCells === 112 && careerState.heatFilled >= 1 && careerState.ach === 12 && careerState.achUnlocked >= 2 && careerState.hasFirstMatch && /Legend|Unstoppable|Centurion/i.test(careerState.achText) && careerState.goalsBtn,
+  check('Career shows records, activity heatmap and achievements without goals',
+    !!careerState && careerState.title === 'Career' && careerState.kpis.length === 4 && /Most eliminations/i.test(careerState.records) && /22/.test(careerState.records) && /Best K\/D/i.test(careerState.records) && /Most played game/i.test(careerState.records) && /Valorant/i.test(careerState.records) && careerState.heatCells === 112 && careerState.heatFilled >= 1 && careerState.ach === 12 && careerState.achUnlocked >= 2 && careerState.hasFirstMatch && /Legend|Unstoppable|Centurion/i.test(careerState.achText) && !careerState.hasGoalsUi,
     JSON.stringify(careerState).slice(0, 500));
 
-  // Weekly goals modal saves targets and the widget shows progress bars.
-  await click('#dash-career-goals');
-  await waitFor(`!!document.getElementById('goal-matches')`, 3000);
-  await evaluate(`(() => { document.getElementById('goal-matches').value = '8'; document.getElementById('goal-wins').value = '4'; document.getElementById('goal-save').click(); return true; })()`);
-  await waitFor(`document.querySelectorAll('[data-widget="career"] .career-goal').length === 2`, 5000);
-  const goalsAfter = await evaluate(`(() => { const w = document.querySelector('[data-widget="career"]'); return { bars: w?.querySelectorAll('.career-goal').length || 0, text: (w?.querySelector('.career-goals')?.innerText || '').replace(/\\s+/g, ' ') }; })()`);
-  const goalsSaved = readSetting('app_settings_v1') || {};
-  check('Weekly goals save and show progress in Career & Goals',
-    goalsAfter.bars === 2 && /\/ 8/.test(goalsAfter.text) && /\/ 4/.test(goalsAfter.text) && goalsSaved.weeklyMatchGoal === 8 && goalsSaved.weeklyWinGoal === 4,
-    JSON.stringify({ goalsAfter, goalsSaved: { m: goalsSaved.weeklyMatchGoal, w: goalsSaved.weeklyWinGoal } }));
+  const careerApi = await evaluate(`(async () => {
+    const c = await window.__nexusInvoke('stats:career');
+    let goalsRoute = 'ok';
+    try { await window.__nexusInvoke('goals:save', { weeklyMatchGoal: 1, weeklyWinGoal: 1 }); } catch (e) { goalsRoute = 'rejected'; }
+    return { goalsFields: ['weeklyMatchGoal', 'weeklyWinGoal', 'weekMatches', 'weekWins'].filter(k => k in c), goalsRoute };
+  })()`);
+  check('Career API has no weekly goals', careerApi.goalsFields.length === 0 && careerApi.goalsRoute === 'rejected', JSON.stringify(careerApi));
 
   // 6d. Clips page is always available and free of Rewind branding.
   await nav('clips');
@@ -1193,6 +1192,45 @@ async function main() {
   await click('#share-close');
   await sleep(350);
 
+  // 14e-1. Renaming a session renames its archived folder and replay files.
+  const fnArchiveDir = join(dataDir, 'Replays', 'Fortnite', '2026-12-31_20-00-00_Smoke Archive');
+  mkdirSync(fnArchiveDir, { recursive: true });
+  const fnArchiveOldFile = join(fnArchiveDir, 'Game 01 - demo.replay');
+  writeFileSync(fnArchiveOldFile, 'demo-replay');
+  {
+    const adb = new Database(join(dataDir, 'nexus.db'));
+    adb.exec('PRAGMA busy_timeout = 4000;');
+    adb.prepare("UPDATE sessions SET archive_path = ? WHERE id = 'smoke-sess-fn'").run(fnArchiveDir);
+    adb.prepare("UPDATE matches SET archived_file_path = ? WHERE id = 'smoke-arch-fn-1'").run(fnArchiveOldFile);
+    adb.close();
+  }
+  await click('.ses-pick[data-id="smoke-sess-fn"]');
+  await sleep(700);
+  const beforeRenameUi = await evaluate(`(document.querySelector('#ses-archive-table')?.innerText || '').includes('Game 01 - demo.replay')`);
+  await click('#ses-edit-btn');
+  await waitFor(`!!document.getElementById('es-name')`, 3000);
+  const editSessionHint = await evaluate(`(document.getElementById('modal-container')?.innerText || '').includes('named after the session')`);
+  await evaluate(`(() => { document.getElementById('es-name').value = 'Smoke Archive Renamed'; return true; })()`);
+  await click('#es-save');
+  const renameSynced = await waitFor(`(document.querySelector('#ses-archive-table')?.innerText || '').includes('Smoke Archive Renamed - Game 01.replay')`, 5000);
+  await sleep(250);
+  const archiveRenameUi = await evaluate(`({ detail: (document.querySelector('#view-root')?.innerText || '').includes('Smoke Archive Renamed'), file: (document.querySelector('#ses-archive-table')?.innerText || '').includes('Smoke Archive Renamed - Game 01.replay'), toast: [...document.querySelectorAll('.toast.ok')].some(t => /replay file.*renamed/i.test(t.textContent || '')) })`);
+  const archiveRenameDb = (() => {
+    const d = new Database(join(dataDir, 'nexus.db'), { readonly: true });
+    const s = d.query("SELECT name, archive_path FROM sessions WHERE id = 'smoke-sess-fn'").get();
+    const m = d.query("SELECT archived_file_path FROM matches WHERE id = 'smoke-arch-fn-1'").get();
+    d.close();
+    const expected = s ? join(s.archive_path, 'Smoke Archive Renamed - Game 01.replay') : '';
+    return {
+      name: s?.name || '', folder: s?.archive_path || '', path: m?.archived_file_path || '',
+      expected: (m?.archived_file_path || '') === expected, exists: !!m && existsSync(m.archived_file_path),
+      oldExists: existsSync(fnArchiveOldFile), folderRenamed: (s?.archive_path || '').endsWith('2026-12-31_20-00-00_Smoke Archive Renamed')
+    };
+  })();
+  check('Renaming a session renames its archive folder and replay files',
+    beforeRenameUi && editSessionHint && renameSynced && archiveRenameUi.detail && archiveRenameUi.file && archiveRenameUi.toast && archiveRenameDb.name === 'Smoke Archive Renamed' && archiveRenameDb.folderRenamed && archiveRenameDb.expected && archiveRenameDb.exists && !archiveRenameDb.oldExists,
+    JSON.stringify({ beforeRenameUi, editSessionHint, renameSynced, archiveRenameUi, archiveRenameDb }));
+
   await click('#ses-start-btn');
   await waitFor(`!!document.getElementById('ss-name')`, 4000);
   const startPicker = await evaluate(`({
@@ -1220,13 +1258,51 @@ async function main() {
   await click('#es-save');
   await sleep(1000);
   const editedSes = await evaluate(`({ picked: [...document.querySelectorAll('.ses-pick')].some(e => e.innerText.includes('Smoke Live Edited')), detail: (document.getElementById('view-root')?.innerText || '').includes('Smoke Live Edited') })`);
+
+  // Put an archived replay into the live session folder so stopping the session renames it.
+  const liveArchive = (() => {
+    const d = new Database(join(dataDir, 'nexus.db'));
+    d.exec('PRAGMA busy_timeout = 4000;');
+    const s = d.query("SELECT id, archive_path FROM sessions WHERE status = 'active' AND name = 'Smoke Live Edited'").get();
+    if (!s) { d.close(); return null; }
+    mkdirSync(s.archive_path, { recursive: true });
+    const oldPath = join(s.archive_path, 'Game 01 - live-replay.replay');
+    writeFileSync(oldPath, 'live-demo');
+    const nowIso = new Date().toISOString();
+    d.prepare(`INSERT OR REPLACE INTO matches (id, session_id, tournament_id, game_number, label, original_file_name, original_file_path, archived_file_path, file_hash, file_size_bytes, recorded_at_utc, duration_seconds, changelist, is_encrypted, mode, placement, eliminations, deaths, assists, damage_dealt, damage_taken, drop_spot, tags, notes, created_at_utc) VALUES ('smoke-live-arch', ?, NULL, 1, 'Game 1', 'live-replay.replay', '', ?, 'smoke-live-arch-hash', 9, ?, 600, NULL, 0, 'Competitive', 1, 5, 2, 1, 1200, NULL, '', '', '', ?)`).run(s.id, oldPath, nowIso, nowIso);
+    d.close();
+    return { id: s.id, folder: s.archive_path, oldPath };
+  })();
+
   await click('#ses-stop-btn');
   await waitFor(`!!document.getElementById('stop-confirm')`, 3000);
   const stopModal = await evaluate(`!!document.getElementById('stop-keep')`);
   await click('#stop-confirm');
-  await sleep(1100);
-  const stopped = await evaluate(`({ badge: document.getElementById('nav-badge-session')?.className || '', hasStop: !!document.getElementById('ses-stop-btn'), hasStart: !!document.getElementById('ses-start-btn'), keptEdit: [...document.querySelectorAll('.ses-pick')].some(e => e.innerText.includes('Smoke Live Edited')) })`);
+  let liveRenamedOnDisk = false;
+  for (let i = 0; i < 30 && liveArchive; i++) {
+    if (existsSync(join(liveArchive.folder, 'Smoke Live Edited - Game 01.replay'))) { liveRenamedOnDisk = true; break; }
+    await sleep(150);
+  }
+  await sleep(500);
+  const stopped = await evaluate(`({ badge: document.getElementById('nav-badge-session')?.className || '', hasStop: !!document.getElementById('ses-stop-btn'), hasStart: !!document.getElementById('ses-start-btn'), keptEdit: [...document.querySelectorAll('.ses-pick')].some(e => e.innerText.includes('Smoke Live Edited')), toast: [...document.querySelectorAll('.toast.ok')].some(t => /replay file.*renamed/i.test(t.textContent || '')) })`);
   check('Session start, edit and stop work', liveState.stopBtn && liveState.badge.includes('live') && liveState.stopLabel === 'Stop Session' && /Valorant/.test(liveState.gameBadge) && editedSes.picked && editedSes.detail && stopModal && stopped.hasStart && !stopped.hasStop && stopped.badge.includes('hidden') && stopped.keptEdit, JSON.stringify({ liveState, editedSes, stopModal, stopped }));
+
+  const liveRename = (() => {
+    const d = new Database(join(dataDir, 'nexus.db'), { readonly: true });
+    const m = d.query("SELECT archived_file_path FROM matches WHERE id = 'smoke-live-arch'").get();
+    const s = liveArchive ? d.query('SELECT archive_path, name, status FROM sessions WHERE id = ?').get(liveArchive.id) : null;
+    d.close();
+    const expected = liveArchive ? join(liveArchive.folder, 'Smoke Live Edited - Game 01.replay') : '';
+    return {
+      path: m?.archived_file_path || '', expected,
+      expectedOk: !!m && m.archived_file_path === expected, exists: !!m && existsSync(m.archived_file_path),
+      oldExists: !!liveArchive && existsSync(liveArchive.oldPath), name: s?.name || '', status: s?.status || '',
+      folderSame: !!liveArchive && s?.archive_path === liveArchive.folder
+    };
+  })();
+  check('Stopping a session renames its archived replay after the session',
+    !!liveArchive && liveRenamedOnDisk && liveRename.expectedOk && liveRename.exists && !liveRename.oldExists && liveRename.name === 'Smoke Live Edited' && liveRename.status === 'completed' && liveRename.folderSame && stopped.toast,
+    JSON.stringify({ liveArchive, liveRenamedOnDisk, liveRename, stoppedToast: stopped.toast }));
 
   await evaluate(`(() => { const b = [...document.querySelectorAll('.ses-pick')].find(e => e.innerText.includes('Smoke Live Edited')); b?.click(); return !!b; })()`);
   await waitFor(`!!document.getElementById('ses-delete-btn')`, 4000);

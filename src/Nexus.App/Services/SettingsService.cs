@@ -76,8 +76,6 @@ public sealed class SettingsService
                 loaded.ArchiveFolder = Path.Combine(_db.DataDirectory, "Replays");
             Directory.CreateDirectory(loaded.ArchiveFolder);
             loaded.ClipAutoMatchWindowMinutes = Math.Clamp(loaded.ClipAutoMatchWindowMinutes, 1, 180);
-            loaded.WeeklyMatchGoal = Math.Clamp(loaded.WeeklyMatchGoal, 0, 500);
-            loaded.WeeklyWinGoal = Math.Clamp(loaded.WeeklyWinGoal, 0, 500);
             return loaded;
         }
         catch
@@ -94,8 +92,6 @@ public sealed class SettingsService
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
         settings.ClipAutoMatchWindowMinutes = Math.Clamp(settings.ClipAutoMatchWindowMinutes, 1, 180);
-        settings.WeeklyMatchGoal = Math.Clamp(settings.WeeklyMatchGoal, 0, 500);
-        settings.WeeklyWinGoal = Math.Clamp(settings.WeeklyWinGoal, 0, 500);
 
         // Clips are always on. Without a valid folder the clip library stays empty.
         settings.ClipsEnabled = true;

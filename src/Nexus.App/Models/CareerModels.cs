@@ -1,6 +1,6 @@
 namespace Nexus.App.Models;
 
-/// <summary>Career totals, records, weekly goal progress, activity and achievements for one player.</summary>
+/// <summary>Career totals, records, activity and achievements for one player.</summary>
 public sealed class CareerStats
 {
     public int TotalMatches { get; set; }
@@ -18,11 +18,6 @@ public sealed class CareerStats
     public int BestDayMatches { get; set; }
     public string BestDayDate { get; set; } = string.Empty;
     public string? TopGame { get; set; }
-    // Weekly goals (0 = off) and the current week (Monday 00:00 UTC) progress.
-    public int WeeklyMatchGoal { get; set; }
-    public int WeeklyWinGoal { get; set; }
-    public int WeekMatches { get; set; }
-    public int WeekWins { get; set; }
     public List<CareerGameStat> Games { get; set; } = new();
     public CareerRecord? MostElims { get; set; }
     public CareerRecord? BestKd { get; set; }

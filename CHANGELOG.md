@@ -2,6 +2,19 @@
 
 Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 
+## [0.12.0] - 2027-01-02
+
+### Added
+
+- **Replay files are renamed after the session.** Finished `.replay` copies now get clear names that match the session (for example `Friday Ranked - Game 01.replay`) and live in the session folder under its game. Imported replays are named after their imported session right away.
+- **Renaming a session renames its replays and folder.** Edit a session name and NEXUS moves the archive folder and every archived replay file to the new name, then updates the library. Session details show the archived file name, with the original file name in the tooltip.
+- Stop and edit notifications say when replay files were renamed.
+
+### Changed
+
+- **Weekly goals are removed.** The Career widget no longer has goals, the goals dialog and `goals:save` command are gone, and goal fields were removed from settings and the Career API. The widget is now called **Career** and shows records, streaks, play time, the 16-week activity heatmap and achievements.
+- Dashboard layout preview, tour text, README and UI smoke tests match the new Career widget.
+
 ## [0.11.0] - 2027-01-02
 
 ### Added

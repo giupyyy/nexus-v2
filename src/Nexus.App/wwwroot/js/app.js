@@ -489,7 +489,8 @@ async function completeStopActiveSession() {
     const stopped = await invoke('sessions:stop');
     appState.activeSession = null;
     if (stopped) {
-      toast(`Stopped "${stopped.name}" (${stopped.matchCount} match(es)).`, 'ok');
+      const renamed = Number(stopped.renamedReplayCount) || 0;
+      toast(`Stopped "${stopped.name}" (${stopped.matchCount} match(es)).${renamed > 0 ? ` ${renamed} replay file${renamed === 1 ? '' : 's'} renamed.` : ''}`, 'ok');
     }
     await refreshShellStatus();
     if (appState.route === 'dashboard' || appState.route === 'sessions' || appState.route === 'tracker') navigate(appState.route);

@@ -1,13 +1,13 @@
 import { invoke, on } from '../bridge.js';
 import { icon } from '../icons.js';
 import { drawSparkline } from '../charts.js';
-import { esc, fmtBytes, fmtKbps, fmtElapsed, fmtRelative, fmtDuration, emptyState, openModal, toast } from '../ui.js';
+import { esc, fmtBytes, fmtKbps, fmtElapsed, fmtRelative, fmtDuration, emptyState, toast } from '../ui.js';
 import { hydrateClipThumbs } from '../clip-thumbs.js';
 
 const WIDGET_LABELS = {
   hero: 'Overview',
   games: 'Your Games',
-  career: 'Career & Goals',
+  career: 'Career',
   recentMatches: 'Recent Matches',
   telemetry: 'System Monitor',
   trackingStatus: 'Tracking Status',
@@ -48,38 +48,6 @@ const fmtPlayTime = (seconds) => {
   if (s <= 0) return '0m';
   return s >= 3600 ? fmtDuration(s) : `${Math.floor(s / 60)}m`;
 };
-
-function openWeeklyGoalsModal(career, ctx) {
-  openModal({
-    title: 'Weekly Goals',
-    bodyHtml: `
-      <div class="field-hint" style="margin-bottom:10px">Set a target for each week (Monday to Sunday). Enter 0 to turn a goal off. Goals count your tracked matches and archived replays.</div>
-      <div class="form-grid-2">
-        <div class="field"><label class="field-label" for="goal-matches">Matches per week</label><input class="input mono" id="goal-matches" type="number" min="0" max="500" value="${Math.max(0, Number(career?.weeklyMatchGoal) || 0)}" /></div>
-        <div class="field"><label class="field-label" for="goal-wins">Wins per week</label><input class="input mono" id="goal-wins" type="number" min="0" max="500" value="${Math.max(0, Number(career?.weeklyWinGoal) || 0)}" /></div>
-      </div>
-    `,
-    footerHtml: `<button class="btn btn-ghost" id="goal-cancel" type="button">Cancel</button><button class="btn btn-primary" id="goal-save" type="button">${icon('check', 14)}<span>Save Goals</span></button>`,
-    onMount: (el, close) => {
-      el.querySelector('#goal-cancel')?.addEventListener('click', close);
-      el.querySelector('#goal-save')?.addEventListener('click', async () => {
-        const btn = el.querySelector('#goal-save');
-        if (btn.disabled) return;
-        btn.disabled = true;
-        const goalVal = (sel) => Math.max(0, Math.min(500, Math.round(Number(el.querySelector(sel)?.value) || 0)));
-        try {
-          await invoke('goals:save', { weeklyMatchGoal: goalVal('#goal-matches'), weeklyWinGoal: goalVal('#goal-wins') });
-          close();
-          toast('Weekly goals saved.', 'ok');
-          ctx.navigate('dashboard');
-        } catch (err) {
-          toast(err.message || 'Could not save weekly goals.', 'error');
-          btn.disabled = false;
-        }
-      });
-    }
-  });
-}
 
 function computeInsights(matches) {
   const withStats = matches.filter((m) => m.placement !== null && m.placement !== undefined);
@@ -297,18 +265,6 @@ export async function renderDashboard(root, ctx) {
       const streakFoot = curStreak > 0 ? 'Win streak' : curStreak < 0 ? 'Loss streak' : 'No decided games yet';
       const topGame = Array.isArray(career.games) ? career.games[0] : null;
       const topMeta = topGame ? gameMeta(topGame.game) : null;
-      const goals = [];
-      if (Number(career.weeklyMatchGoal) > 0) goals.push({ label: 'Matches', value: Number(career.weekMatches || 0), goal: Number(career.weeklyMatchGoal) });
-      if (Number(career.weeklyWinGoal) > 0) goals.push({ label: 'Wins', value: Number(career.weekWins || 0), goal: Number(career.weeklyWinGoal) });
-      const goalsHtml = goals.length > 0
-        ? goals.map((g) => {
-            const pct = Math.min(100, Math.round((g.value / g.goal) * 100));
-            return `<div class="career-goal">
-              <div class="career-goal-head"><span>${esc(g.label)}</span><strong>${g.value} <small>/ ${g.goal}</small></strong></div>
-              <div class="career-goal-track"><span class="${g.value >= g.goal ? 'done' : ''}" style="width:${pct}%"></span></div>
-            </div>`;
-          }).join('')
-        : '<div class="career-goal-hint">No weekly goals yet. Set a match or win target and watch your progress here.</div>';
       const recordCard = (iconName, label, value, sub) => `<div class="career-record">
         <span class="career-record-ic">${icon(iconName, 14)}</span>
         <div class="career-record-body">
@@ -326,51 +282,40 @@ export async function renderDashboard(root, ctx) {
         const tip = `${shortDay(day.date)} · ${count} match${count === 1 ? '' : 'es'}${Number(day.wins) > 0 ? ` · ${day.wins} win${Number(day.wins) === 1 ? '' : 's'}` : ''}`;
         return `<span class="career-heat-cell lvl-${lvl}" data-heat-date="${esc(day.date)}" data-heat-count="${count}" title="${esc(tip)}"></span>`;
       }).join('');
-      const weekDecided = Math.max(0, Number(career.weekMatches || 0) - Number(career.weekWins || 0));
       return `
       <div class="card career-card stack-12" id="dash-career-widget">
         <div class="card-header" style="margin-bottom:0;flex-wrap:wrap;gap:10px">
           <div>
-            <div class="card-title">${icon('sparkles', 15)}<span>Career &amp; Goals</span></div>
+            <div class="card-title">${icon('sparkles', 15)}<span>Career</span></div>
             <div class="card-sub">${totalMatches > 0
               ? `${totalMatches} match${totalMatches === 1 ? '' : 'es'} recorded · ${career.activeDays || 0} active day${Number(career.activeDays) === 1 ? '' : 's'} · ${unlockedAch} / ${achList.length} achievements`
-              : 'Your all-time records, streak and weekly goals in one place'}</div>
+              : 'Your all-time records, streak and achievements in one place'}</div>
           </div>
           <div class="row-wrap">
-            <button class="btn btn-xs" id="dash-career-goals" type="button">${icon('target', 12)}<span>Set Goals</span></button>
-            <button class="btn btn-xs btn-ghost" id="dash-career-stats" type="button">Open Stats</button>
+            <button class="btn btn-xs" id="dash-career-stats" type="button">${icon('trendUp', 12)}<span>Open Stats</span></button>
           </div>
         </div>
 
-        <div class="career-top">
-          <div class="career-goals">
-            <div class="career-panel-head">
-              <span class="eyebrow">This week</span>
-              <span class="career-week-record">${Number(career.weekWins || 0)}W · ${weekDecided}L</span>
-            </div>
-            ${goalsHtml}
+        <div class="career-kpis">
+          <div class="career-kpi">
+            <span>Current streak</span>
+            <strong class="${curStreak > 0 ? 'is-win' : curStreak < 0 ? 'is-loss' : ''}">${streakVal}</strong>
+            <small>${streakFoot}</small>
           </div>
-          <div class="career-kpis">
-            <div class="career-kpi">
-              <span>Current streak</span>
-              <strong class="${curStreak > 0 ? 'is-win' : curStreak < 0 ? 'is-loss' : ''}">${streakVal}</strong>
-              <small>${streakFoot}</small>
-            </div>
-            <div class="career-kpi">
-              <span>Best win streak</span>
-              <strong>${Number(career.bestWinStreak) > 0 ? `${career.bestWinStreak}W` : '—'}</strong>
-              <small>${Number(career.bestWinStreak) > 0 ? 'Wins in a row' : 'Win 2 to start'}</small>
-            </div>
-            <div class="career-kpi">
-              <span>Play time</span>
-              <strong>${fmtPlayTime(career.totalDurationSeconds)}</strong>
-              <small>${Number(career.totalElims) > 0 ? `${Number(career.totalElims).toLocaleString('en-US')} eliminations` : 'Across all games'}</small>
-            </div>
-            <div class="career-kpi">
-              <span>Total matches</span>
-              <strong>${totalMatches}</strong>
-              <small>${hasNum(career.winRate) ? `${Math.round(Number(career.winRate))}% win rate` : 'No decided games yet'}</small>
-            </div>
+          <div class="career-kpi">
+            <span>Best win streak</span>
+            <strong>${Number(career.bestWinStreak) > 0 ? `${career.bestWinStreak}W` : '—'}</strong>
+            <small>${Number(career.bestWinStreak) > 0 ? 'Wins in a row' : 'Win 2 to start'}</small>
+          </div>
+          <div class="career-kpi">
+            <span>Play time</span>
+            <strong>${fmtPlayTime(career.totalDurationSeconds)}</strong>
+            <small>${Number(career.totalElims) > 0 ? `${Number(career.totalElims).toLocaleString('en-US')} eliminations` : 'Across all games'}</small>
+          </div>
+          <div class="career-kpi">
+            <span>Total matches</span>
+            <strong>${totalMatches}</strong>
+            <small>${hasNum(career.winRate) ? `${Math.round(Number(career.winRate))}% win rate` : 'No decided games yet'}</small>
           </div>
         </div>
 
@@ -719,7 +664,6 @@ export async function renderDashboard(root, ctx) {
   root.querySelector('#dash-open-tracker')?.addEventListener('click', () => ctx.navigate('tracker'));
   root.querySelector('#dash-open-compare')?.addEventListener('click', () => ctx.navigate('compare'));
   root.querySelector('#dash-all-tracker')?.addEventListener('click', () => ctx.navigate('tracker', { pane: 'stats' }));
-  root.querySelector('#dash-career-goals')?.addEventListener('click', () => openWeeklyGoalsModal(careerRes, ctx));
   root.querySelector('#dash-career-stats')?.addEventListener('click', () => ctx.navigate('tracker', { pane: 'stats' }));
   root.querySelector('#dash-games-setup')?.addEventListener('click', () => ctx.navigate('tracker'));
   root.querySelector('#dash-start-session')?.addEventListener('click', () => ctx.navigate('sessions'));

@@ -685,6 +685,7 @@ public sealed class DatabaseService
                     tournament_id = $tid,
                     ended_at_utc = $ended,
                     status = $status,
+                    archive_path = $archive,
                     notes = $notes,
                     game = $game,
                     source = $source
@@ -698,7 +699,21 @@ public sealed class DatabaseService
             cmd.Parameters.AddWithValue("$tid", (object?)s.TournamentId ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$ended", (object?)s.EndedAtUtc ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$status", s.Status);
+            cmd.Parameters.AddWithValue("$archive", s.ArchivePath ?? string.Empty);
             cmd.Parameters.AddWithValue("$notes", s.Notes ?? string.Empty);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public void UpdateMatchArchivePath(string id, string archivedFilePath)
+    {
+        lock (_lock)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE matches SET archived_file_path = $apath WHERE id = $id";
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.Parameters.AddWithValue("$apath", archivedFilePath ?? string.Empty);
             cmd.ExecuteNonQuery();
         }
     }

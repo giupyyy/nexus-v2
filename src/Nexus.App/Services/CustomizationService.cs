@@ -224,7 +224,7 @@ public sealed class CustomizationService
         result.BackgroundImageUrl = BackgroundImageUrlFor(result.BackgroundImagePath);
 
         // Dashboard widgets: keep canonical set, apply user order/span/visibility.
-        // Layouts saved before dashboard version 3 reset once to the current defaults (adds Career & Goals).
+        // Layouts saved before dashboard version 3 reset once to the current defaults (adds Career).
         result.DashboardVersion = 3;
         var useSavedLayout = input.DashboardVersion >= 3;
         var widgetMap = useSavedLayout
