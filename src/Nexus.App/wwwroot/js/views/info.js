@@ -9,6 +9,8 @@ function hostOf(url) {
 const POINTS = [
   ['radar', 'Automatic tracking', 'Turn on a game once. NEXUS detects it, records each finished match and ends the session by itself.'],
   ['compare', 'Compare one game at a time', 'Pick two sessions or two matches for the same game and share the result as a PNG.'],
+  ['folder', 'Replay Copies', 'Archived replays go to Documents\\Nexus Replays\\<Game>\\<session>. Replays only, one folder per game.'],
+  ['shield', 'Health check and off-PC backup', 'Check the database, archive, replay copies, tracking, clips and backups, then save a verified backup to a USB drive or OneDrive.'],
   ['shield', 'Your data stays local', 'Matches, sessions, settings and backups stay on this PC. Original replays are never changed.']
 ];
 

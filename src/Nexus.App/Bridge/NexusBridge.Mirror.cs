@@ -29,7 +29,14 @@ public sealed partial class NexusBridge
         var autoSync = GetBool(p, "autoSync");
         if (autoSync.HasValue) s.ReplayMirrorAutoSync = autoSync.Value;
         _settings.Save(s);
+        try { Mirror.RefreshWatching(); } catch { }
         return Mirror.GetStatus();
+    }
+
+    private object MirrorRemoveOrphansAction(JsonObject? p)
+    {
+        var paths = ReadStringArray(p, "paths");
+        return Mirror.RemoveOrphans(paths);
     }
 
     private object MirrorOpenFolderAction()

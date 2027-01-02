@@ -10,18 +10,28 @@ export async function renderData(root, ctx) {
   let data = null;
   let health = null;
   let storage = null;
+  let fullHealth = null;
   let repairResult = null;
+  let offPcResult = null;
+  let offPcFolder = '';
+  try { offPcFolder = localStorage.getItem('nexus-offpc-folder') || ''; } catch { }
+
+  const saveOffPcFolder = () => {
+    try { if (offPcFolder) localStorage.setItem('nexus-offpc-folder', offPcFolder); else localStorage.removeItem('nexus-offpc-folder'); } catch { }
+  };
 
   const load = async () => {
     try {
-      const [diag, scan, store] = await Promise.all([
+      const [diag, scan, store, full] = await Promise.all([
         invoke('data:diagnostics'),
         invoke('archive:health').catch(() => null),
-        invoke('storage:overview').catch(() => null)
+        invoke('storage:overview').catch(() => null),
+        invoke('health:check').catch(() => null)
       ]);
       data = diag;
       health = scan;
       storage = store;
+      fullHealth = full;
     } catch (err) {
       root.innerHTML = `<div class="notice-bar warn">${icon('info', 16)}<span>Could not load data diagnostics: ${esc(err.message)}</span></div>`;
       return;
@@ -89,6 +99,8 @@ export async function renderData(root, ctx) {
     const deleted = data.deleted || [];
     const crash = data.crashLog || {};
     const autoCount = backups.filter((b) => b.kind === 'auto').length;
+    const hc = fullHealth;
+    const hcChecks = hc?.checks || [];
 
     root.innerHTML = `
       <div class="stack-16 data-page">
@@ -106,8 +118,64 @@ export async function renderData(root, ctx) {
           <div class="stat-tile"><b>${autoCount}/${data.autoBackupKeep ?? 7}</b><span>Auto backups kept</span></div>
         </div>
 
+        <!-- Full health check -->
+        <section class="card stack-12" id="health-check-card">
+          <div class="card-header" style="margin-bottom:4px">
+            <div>
+              <div class="card-title">${icon('shield', 15)}<span>Full Health Check</span></div>
+              <div class="card-sub">${hc ? `Checked ${esc(fmtRelative(hc.checkedAtUtc))} · ${esc(hc.summary || '')}` : 'One check over the database, replay archive, replay copies, tracking, clips, backups, disk space and app data.'}</div>
+            </div>
+            <span class="badge ${hc?.overall === 'ok' ? 'badge-ok' : hc?.overall === 'fail' ? 'badge-danger' : hc ? 'badge-warn' : ''}" id="health-overall-badge">${!hc ? 'Not checked' : hc.overall === 'ok' ? 'All healthy' : hc.overall === 'fail' ? 'Needs repair' : 'Warnings'}</span>
+          </div>
+          ${!hc
+            ? `<div class="mini-empty">${icon('shield', 15)}<span>Press “Run Health Check” to check everything.</span></div>`
+            : `<div class="notice-bar ${hc.overall === 'ok' ? '' : 'warn'}" id="health-overall-bar">${icon(hc.overall === 'ok' ? 'check' : 'info', 15)}<span>${esc(hc.summary || '')}${hc.overall === 'ok' ? '' : ' Review the flagged checks below and use Fix or open the related page.'}</span></div>
+              <div class="data-list" id="health-check-list">
+                ${hcChecks.map((c) => `
+                  <div class="data-row health-check-row" data-check="${esc(c.id)}" data-status="${esc(c.status)}">
+                    <div class="data-row-main">
+                      <div class="data-row-title">${esc(c.title || c.id)} <span class="badge ${c.status === 'ok' ? 'badge-ok' : c.status === 'fail' ? 'badge-danger' : 'badge-warn'}">${c.status === 'ok' ? 'OK' : c.status === 'warn' ? 'Warning' : 'Failed'}</span></div>
+                      <div class="data-row-sub">${esc(c.summary || '')}${c.detail ? ` · ${esc(c.detail)}` : ''}</div>
+                    </div>
+                    <div class="row-wrap" style="gap:6px;justify-content:flex-end">
+                      ${c.fixable ? `<button class="btn btn-sm btn-primary health-fix-btn" data-id="${esc(c.fixId || c.id)}" type="button">${icon('refresh', 13)}<span>${esc(c.fixLabel || 'Fix')}</span></button>` : ''}
+                      ${c.route && c.status !== 'ok' ? `<button class="btn btn-sm health-open-route" data-route="${esc(c.route)}" type="button">${icon('external', 13)}<span>Open</span></button>` : ''}
+                    </div>
+                  </div>`).join('')}
+              </div>`}
+          <div class="row-wrap">
+            <button class="btn btn-sm btn-primary" id="health-recheck" type="button">${icon('refresh', 14)}<span>Run Health Check</span></button>
+          </div>
+        </section>
+
         <div class="grid-12 settings-grid">
           <div class="col-span-7 stack-16">
+            <!-- Off-PC backup -->
+            <section class="card stack-12" id="offpc-backup-card">
+              <div class="card-header" style="margin-bottom:4px">
+                <div>
+                  <div class="card-title">${icon('hardDrive', 15)}<span>Off-PC Backup</span></div>
+                  <div class="card-sub">Save a verified copy of your NEXUS database to a USB drive, OneDrive or another folder. Older copies are never deleted.</div>
+                </div>
+                <span class="badge">Verified copy</span>
+              </div>
+              <div class="field">
+                <label class="field-label" for="offpc-folder">Off-PC folder</label>
+                <div class="input-group">
+                  <input class="input mono" id="offpc-folder" value="${esc(offPcFolder)}" placeholder="USB drive, OneDrive or another folder" spellcheck="false" />
+                  <button class="btn btn-sm" id="offpc-browse" type="button">${icon('folder', 14)}<span>Choose Folder…</span></button>
+                </div>
+                <div class="field-hint" style="margin-top:5px">Choose a folder outside this PC's NEXUS data folder. NEXUS checks the new backup and records its SHA-256 checksum.</div>
+              </div>
+              <div class="row-wrap">
+                <button class="btn btn-sm btn-primary" id="offpc-export" type="button">${icon('download', 14)}<span>Export Backup</span></button>
+                <button class="btn btn-sm" id="offpc-test" type="button">${icon('check', 14)}<span>Test Restore</span></button>
+              </div>
+              ${offPcResult
+                ? `<div class="notice-bar ${offPcResult.ok ? '' : 'warn'}" id="offpc-result">${icon(offPcResult.ok ? 'check' : 'info', 15)}<span>${esc(offPcResult.message || '')}${offPcResult.path ? ` · <span class="mono">${esc(offPcResult.path)}</span>` : ''}${offPcResult.sizeBytes ? ` · ${fmtBytes(offPcResult.sizeBytes)}` : ''}</span></div>`
+                : `<div class="data-row-sub" id="offpc-result">Export a backup to a USB drive or OneDrive, then use Test Restore to check the copy.</div>`}
+            </section>
+
             <!-- Automatic backups -->
             <section class="card stack-12">
               <div class="card-header" style="margin-bottom:4px">
@@ -294,6 +362,92 @@ export async function renderData(root, ctx) {
         </div>
       </div>
     `;
+
+    root.querySelector('#health-recheck')?.addEventListener('click', async () => {
+      const btn = root.querySelector('#health-recheck');
+      if (!btn || btn.disabled) return;
+      btn.disabled = true;
+      try {
+        await load();
+        toast(fullHealth?.overall === 'ok' ? 'Health check finished. Everything is healthy.' : 'Health check finished. Review the flagged items.', fullHealth?.overall === 'ok' ? 'ok' : 'warn');
+      } catch (err) {
+        toast(err.message || 'Could not run the health check.', 'error');
+        btn.disabled = false;
+      }
+    });
+
+    root.querySelectorAll('.health-fix-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (btn.disabled) return;
+        btn.disabled = true;
+        try {
+          const res = await invoke('health:fix', { id: btn.dataset.id || '' });
+          toast(res?.message || 'Fix finished.', res?.ok ? 'ok' : 'warn');
+          await ctx.refreshShellStatus?.();
+          await load();
+        } catch (err) {
+          toast(err.message || 'Could not finish the fix.', 'error');
+          btn.disabled = false;
+        }
+      });
+    });
+
+    root.querySelectorAll('.health-open-route').forEach((btn) => {
+      btn.addEventListener('click', () => { if (btn.dataset.route) ctx.navigate(btn.dataset.route); });
+    });
+
+    root.querySelector('#offpc-folder')?.addEventListener('input', (e) => {
+      offPcFolder = e.target.value.trim();
+      saveOffPcFolder();
+    });
+
+    root.querySelector('#offpc-browse')?.addEventListener('click', async () => {
+      try {
+        const picked = await invoke('dialog:pickFolder', { title: 'Select off-PC backup folder' });
+        if (picked) {
+          offPcFolder = picked;
+          saveOffPcFolder();
+          const input = root.querySelector('#offpc-folder');
+          if (input) input.value = picked;
+        }
+      } catch (err) { toast(err.message || 'Could not open the folder picker.', 'error'); }
+    });
+
+    root.querySelector('#offpc-export')?.addEventListener('click', async () => {
+      const btn = root.querySelector('#offpc-export');
+      if (!btn || btn.disabled) return;
+      const inputFolder = root.querySelector('#offpc-folder')?.value.trim() || '';
+      offPcFolder = inputFolder;
+      saveOffPcFolder();
+      if (!offPcFolder) { toast('Choose an off-PC backup folder first.', 'warn'); return; }
+      btn.disabled = true;
+      try {
+        offPcResult = await invoke('backup:exportOffPc', { folder: offPcFolder });
+        toast(offPcResult?.message || (offPcResult?.ok ? 'Off-PC backup created.' : 'Could not create the off-PC backup.'), offPcResult?.ok ? 'ok' : 'warn');
+        render();
+      } catch (err) {
+        toast(err.message || 'Could not create the off-PC backup.', 'error');
+        btn.disabled = false;
+      }
+    });
+
+    root.querySelector('#offpc-test')?.addEventListener('click', async () => {
+      const btn = root.querySelector('#offpc-test');
+      if (!btn || btn.disabled) return;
+      const inputFolder = root.querySelector('#offpc-folder')?.value.trim() || '';
+      offPcFolder = inputFolder;
+      saveOffPcFolder();
+      if (!offPcFolder) { toast('Choose an off-PC backup folder first.', 'warn'); return; }
+      btn.disabled = true;
+      try {
+        offPcResult = await invoke('backup:testOffPc', { folder: offPcFolder });
+        toast(offPcResult?.message || (offPcResult?.ok ? 'Off-PC backup test passed.' : 'Off-PC backup test failed.'), offPcResult?.ok ? 'ok' : 'warn');
+        render();
+      } catch (err) {
+        toast(err.message || 'Could not test the off-PC backup.', 'error');
+        btn.disabled = false;
+      }
+    });
 
     root.querySelector('#data-backup-now')?.addEventListener('click', async () => {
       try {

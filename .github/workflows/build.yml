@@ -71,6 +71,17 @@ jobs:
           $sizeMb = [Math]::Round(((Get-ChildItem publish/NEXUS -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 1)
           Write-Host "Published size (uncompressed): $sizeMb MB"
 
+      # Optional Authenticode signing. Configure repository secrets to enable it:
+      #   WINDOWS_CERT_BASE64 + WINDOWS_CERT_PASSWORD, or WINDOWS_CERT_THUMBPRINT.
+      - name: Sign published app files (optional)
+        shell: pwsh
+        env:
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          WINDOWS_CERT_THUMBPRINT: ${{ secrets.WINDOWS_CERT_THUMBPRINT }}
+        run: |
+          ./scripts/sign.ps1 -Files @("publish/NEXUS/NEXUS.exe", "publish/NEXUS/NEXUS.dll")
+
       - name: Create portable ZIP package
         shell: pwsh
         run: |
@@ -90,7 +101,17 @@ jobs:
         shell: pwsh
         run: |
           choco install innosetup -y --no-progress
-          ./scripts/build-installer.ps1 -SkipPublish
+          ./scripts/build-installer.ps1 -SkipPublish -SkipSign
+
+      - name: Sign installer (optional)
+        shell: pwsh
+        env:
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          WINDOWS_CERT_THUMBPRINT: ${{ secrets.WINDOWS_CERT_THUMBPRINT }}
+        run: |
+          $installer = Get-ChildItem -Path "dist" -Filter "NEXUS-Setup-*.exe" | Select-Object -First 1
+          if ($installer) { ./scripts/sign.ps1 -Files @($installer.FullName) }
 
       - name: Upload NEXUS installer artifact
         uses: actions/upload-artifact@v4

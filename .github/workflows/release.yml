@@ -1,3 +1,4 @@
+# Optional code-signing secrets: WINDOWS_CERT_BASE64 + WINDOWS_CERT_PASSWORD, or WINDOWS_CERT_THUMBPRINT.
 name: Publish NEXUS Release
 
 on:
@@ -87,6 +88,17 @@ jobs:
           }
           Write-Host "Published file count: $((Get-ChildItem publish/NEXUS -Recurse -File).Count)"
 
+      # Optional Authenticode signing. Configure repository secrets to enable it:
+      #   WINDOWS_CERT_BASE64 + WINDOWS_CERT_PASSWORD, or WINDOWS_CERT_THUMBPRINT.
+      - name: Sign published app files (optional)
+        shell: pwsh
+        env:
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          WINDOWS_CERT_THUMBPRINT: ${{ secrets.WINDOWS_CERT_THUMBPRINT }}
+        run: |
+          ./scripts/sign.ps1 -Files @("publish/NEXUS/NEXUS.exe", "publish/NEXUS/NEXUS.dll")
+
       - name: Create portable ZIP package
         shell: pwsh
         run: |
@@ -98,7 +110,46 @@ jobs:
         shell: pwsh
         run: |
           choco install innosetup -y --no-progress
-          ./scripts/build-installer.ps1 -SkipPublish -Version ${{ env.RELEASE_VERSION }}
+          ./scripts/build-installer.ps1 -SkipPublish -SkipSign -Version ${{ env.RELEASE_VERSION }}
+
+      - name: Sign installer (optional)
+        shell: pwsh
+        env:
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          WINDOWS_CERT_THUMBPRINT: ${{ secrets.WINDOWS_CERT_THUMBPRINT }}
+        run: |
+          ./scripts/sign.ps1 -Files @("dist/NEXUS-Setup-${{ env.RELEASE_VERSION }}.exe")
+
+      - name: Verify Authenticode signatures (optional)
+        shell: pwsh
+        env:
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_THUMBPRINT: ${{ secrets.WINDOWS_CERT_THUMBPRINT }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_BASE64) -and [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_THUMBPRINT)) {
+            Write-Host "::warning::No code-signing certificate configured; skipping signature verification."
+            exit 0
+          }
+          $targets = @("publish/NEXUS/NEXUS.exe", "publish/NEXUS/NEXUS.dll", "dist/NEXUS-Setup-${{ env.RELEASE_VERSION }}.exe")
+          foreach ($target in $targets) {
+            if (-not (Test-Path -LiteralPath $target)) { throw "Missing file for signature check: $target" }
+            $sig = Get-AuthenticodeSignature -LiteralPath $target
+            Write-Host "$target : $($sig.Status)"
+            if ($sig.Status -ne "Valid") { throw "Signature check failed for $target ($($sig.Status))." }
+          }
+
+      - name: Generate SHA-256 checksums
+        shell: pwsh
+        run: |
+          $installer = "dist/NEXUS-Setup-${{ env.RELEASE_VERSION }}.exe"
+          $lines = @()
+          foreach ($file in @("NEXUS-win-x64.zip", $installer)) {
+            $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            $lines += "$hash  $(Split-Path -Leaf $file)"
+          }
+          $lines | Set-Content -Path "SHA256SUMS.txt" -Encoding ascii
+          Get-Content SHA256SUMS.txt
 
       - name: Upload release assets as workflow artifacts
         uses: actions/upload-artifact@v4
@@ -107,6 +158,7 @@ jobs:
           path: |
             NEXUS-win-x64.zip
             dist/NEXUS-Setup-${{ env.RELEASE_VERSION }}.exe
+            SHA256SUMS.txt
           retention-days: 30
           if-no-files-found: error
 
@@ -121,3 +173,4 @@ jobs:
           files: |
             NEXUS-win-x64.zip
             dist/NEXUS-Setup-${{ env.RELEASE_VERSION }}.exe
+            SHA256SUMS.txt

@@ -116,7 +116,7 @@ export async function renderTournaments(root, ctx, options = {}) {
 
             <div class="card col-span-8">
               ${selected ? `
-                <div class="card-header" style="align-items:flex-start">
+                <div class="card-header" style="align-items:flex-start;flex-wrap:wrap;gap:12px">
                   <div style="min-width:0">
                     <div class="row" style="gap:8px;flex-wrap:wrap">
                       <h3 class="tour-title">${esc(selected.name)}</h3>

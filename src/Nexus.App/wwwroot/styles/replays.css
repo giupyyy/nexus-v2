@@ -27,20 +27,91 @@
   align-items: center;
   gap: 7px;
 }
+.mirror-page .mirror-game-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.mirror-page .mirror-game-group {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-2);
+  overflow: hidden;
+}
+.mirror-page .mirror-game-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--bg-surface) 70%, transparent);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.mirror-page .mirror-game-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 7px;
+  padding: 4px 6px;
+  margin: -4px -6px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+  min-width: 0;
+  transition: background 0.14s, color 0.14s;
+}
+.mirror-page .mirror-game-toggle:hover { background: var(--bg-hover); }
+.mirror-page .mirror-game-toggle:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.mirror-page .mirror-game-toggle:hover .mirror-game-name {
+  color: var(--accent);
+}
+.mirror-page .mirror-game-caret {
+  width: 12px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.mirror-page .mirror-game-name {
+  font-weight: 600;
+  font-size: 13.5px;
+}
+.mirror-page .mirror-game-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.mirror-page .mirror-game-path {
+  max-width: 360px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
 .mirror-page .mirror-session-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+  padding: 10px;
 }
 .mirror-page .mirror-session-card {
   border: 1px solid var(--border-subtle);
-  background: var(--bg-surface-2);
+  background: var(--bg-surface);
   border-radius: var(--radius-md);
   padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  transition: border-color 0.14s;
 }
+.mirror-page .mirror-session-card:hover { border-color: var(--border-default); }
 .mirror-page .mirror-session-head {
   display: flex;
   align-items: flex-start;
@@ -49,7 +120,7 @@
   flex-wrap: wrap;
 }
 .mirror-page .mirror-replay-row {
-  background: var(--bg-surface);
+  background: var(--bg-surface-2);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   padding: 9px 10px;
@@ -63,4 +134,59 @@
 }
 .mirror-page .mirror-stats .stat-tile b {
   font-variant-numeric: tabular-nums;
+}
+.mirror-page .mirror-orphan-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.mirror-page .mirror-orphan-toolbar #mirror-orphans-remove {
+  margin-left: auto;
+}
+.mirror-page .mirror-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.mirror-page .mirror-orphan-row {
+  align-items: flex-start;
+  gap: 10px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 9px 10px;
+}
+.mirror-page .mirror-check input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+.mirror-page .mirror-orphan-toolbar .card-sub { margin-left: auto; }
+.mirror-page .mirror-orphan-row .data-row-main {
+  min-width: 0;
+  flex: 1;
+}
+.mirror-page .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+@media (max-width: 720px) {
+  .mirror-page .mirror-game-head { align-items: flex-start; }
+  .mirror-page .mirror-game-meta { width: 100%; }
+  .mirror-page .mirror-game-path { max-width: 100%; }
+  .mirror-page .mirror-session-head { flex-direction: column; }
+  .mirror-page .mirror-orphan-toolbar #mirror-orphans-remove { margin-left: 0; }
+  .mirror-page .mirror-orphan-toolbar .card-sub { margin-left: 0; width: 100%; }
 }

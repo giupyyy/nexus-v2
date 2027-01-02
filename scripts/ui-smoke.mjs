@@ -180,12 +180,13 @@ async function main() {
       careerCells: career?.querySelectorAll('.career-heat-cell').length || 0,
       careerAch: career?.querySelectorAll('.career-ach').length || 0,
       hasGoalsUi: !!document.getElementById('dash-career-goals') || /Weekly Goals|Set Goals/i.test(root.innerText || ''),
+      hasAchievements: /Achievements/i.test(career?.innerText || ''),
       heroHasFortnite: (root.querySelector('.hero-card')?.innerText || '').includes('Fortnite'),
       hasTrackerBtn: !!document.getElementById('dash-open-tracker')
     };
   })()`);
-  check('Dashboard defaults to multi-game widgets with Career and no weekly goals',
-    JSON.stringify(dashState.widgets) === JSON.stringify(['hero', 'games', 'career', 'recentMatches', 'telemetry', 'trackingStatus']) && dashState.hasCareer && !dashState.hasGoalsUi && dashState.heroHasFortnite === false && dashState.hasTrackerBtn,
+  check('Dashboard defaults to multi-game widgets with Career and no weekly goals or achievements',
+    JSON.stringify(dashState.widgets) === JSON.stringify(['hero', 'games', 'career', 'recentMatches', 'telemetry', 'trackingStatus']) && dashState.hasCareer && !dashState.hasGoalsUi && !dashState.hasAchievements && dashState.careerAch === 0 && dashState.heroHasFortnite === false && dashState.hasTrackerBtn,
     JSON.stringify(dashState));
 
   // 2b-2. Sidebar order: Info sits directly below Settings, with no pinned bottom button.
@@ -704,24 +705,22 @@ async function main() {
       heatCells: w.querySelectorAll('.career-heat-cell').length,
       heatFilled: w.querySelectorAll('.career-heat-cell:not(.lvl-0)').length,
       ach: w.querySelectorAll('.career-ach').length,
-      achUnlocked: w.querySelectorAll('.career-ach.unlocked').length,
-      hasFirstMatch: [...w.querySelectorAll('.career-ach.unlocked')].some(a => /First Match/i.test(a.innerText)),
-      achText: w.querySelector('.career-ach-grid')?.innerText?.replace(/\\s+/g, ' ') || '',
+      hasAchievements: /Achievements/i.test(w.innerText || ''),
       hasGoalsUi: !!document.getElementById('dash-career-goals') || /Weekly Goals|Set Goals|This week/i.test(w.innerText || ''),
       favStar: !!w.parentElement?.parentElement?.querySelector('.dash-fav-star') || !!document.querySelector('.dash-fav-star')
     };
   })()`);
-  check('Career shows records, activity heatmap and achievements without goals',
-    !!careerState && careerState.title === 'Career' && careerState.kpis.length === 4 && /Most eliminations/i.test(careerState.records) && /22/.test(careerState.records) && /Best K\/D/i.test(careerState.records) && /Most played game/i.test(careerState.records) && /Valorant/i.test(careerState.records) && careerState.heatCells === 112 && careerState.heatFilled >= 1 && careerState.ach === 12 && careerState.achUnlocked >= 2 && careerState.hasFirstMatch && /Legend|Unstoppable|Centurion/i.test(careerState.achText) && !careerState.hasGoalsUi,
+  check('Career shows records and activity heatmap without goals or achievements',
+    !!careerState && careerState.title === 'Career' && careerState.kpis.length === 4 && /Most eliminations/i.test(careerState.records) && /22/.test(careerState.records) && /Best K\/D/i.test(careerState.records) && /Most played game/i.test(careerState.records) && /Valorant/i.test(careerState.records) && careerState.heatCells === 112 && careerState.heatFilled >= 1 && careerState.ach === 0 && !careerState.hasAchievements && !careerState.hasGoalsUi,
     JSON.stringify(careerState).slice(0, 500));
 
   const careerApi = await evaluate(`(async () => {
     const c = await window.__nexusInvoke('stats:career');
     let goalsRoute = 'ok';
     try { await window.__nexusInvoke('goals:save', { weeklyMatchGoal: 1, weeklyWinGoal: 1 }); } catch (e) { goalsRoute = 'rejected'; }
-    return { goalsFields: ['weeklyMatchGoal', 'weeklyWinGoal', 'weekMatches', 'weekWins'].filter(k => k in c), goalsRoute };
+    return { goalsFields: ['weeklyMatchGoal', 'weeklyWinGoal', 'weekMatches', 'weekWins'].filter(k => k in c), achievementsField: 'achievements' in c, goalsRoute };
   })()`);
-  check('Career API has no weekly goals', careerApi.goalsFields.length === 0 && careerApi.goalsRoute === 'rejected', JSON.stringify(careerApi));
+  check('Career API has no weekly goals or achievements', careerApi.goalsFields.length === 0 && !careerApi.achievementsField && careerApi.goalsRoute === 'rejected', JSON.stringify(careerApi));
 
   // 6c-2. CSV export writes real files for tracked matches and the archived match table.
   const trackedCsvPath = join(dataDir, 'smoke-tracked.csv');
@@ -1848,12 +1847,29 @@ async function main() {
     mirrorDisk.gameFolders >= 2 && mirrorDisk.nestedGameFolder && mirrorDisk.legacyMoved && mirrorState.list?.clips === undefined,
     JSON.stringify({ before: mirrorState.before?.defaultFolder, cfg: mirrorState.cfg?.folder, synced: mirrorState.synced && { ok: mirrorState.synced.ok, replays: mirrorState.synced.totalReplays, totalClips: mirrorState.synced.totalClips }, verified: mirrorState.verified && { ok: mirrorState.verified.ok, checked: mirrorState.verified.checked }, restore: mirrorState.restore && { ok: mirrorState.restore.ok, tested: mirrorState.restore.tested }, mirrorDisk }));
 
+  const orphanMirrorDir = join(mirrorRoot, 'Fortnite', 'Unused Smoke Session');
+  mkdirSync(orphanMirrorDir, { recursive: true });
+  const orphanMirrorFile = join(orphanMirrorDir, 'unused-copy.replay');
+  writeFileSync(orphanMirrorFile, Buffer.from('unused replay copy'));
   await nav('replays');
   await waitFor(`!!document.getElementById('mirror-sessions-card')`, 6000);
-  const mirrorUi = await evaluate(`({ title: document.querySelector('#view-root')?.innerText || '', folder: document.getElementById('mirror-folder')?.value || '', openBtn: document.querySelectorAll('.mirror-open-replay').length, syncBtn: !!document.getElementById('mirror-sync'), verifyBtn: !!document.getElementById('mirror-verify'), restoreBtn: !!document.getElementById('mirror-test-restore'), clipsToggle: !!document.getElementById('mirror-clips'), clipsCard: !!document.getElementById('mirror-clips-card') })`);
-  check('Replay Copies view shows Nexus Replays, game folders, session copies and no clips options',
-    mirrorUi.folder === mirrorRoot && mirrorUi.openBtn >= 1 && mirrorUi.syncBtn && mirrorUi.verifyBtn && mirrorUi.restoreBtn && !mirrorUi.clipsToggle && !mirrorUi.clipsCard && /Nexus Replays/.test(mirrorUi.title) && /Game name/.test(mirrorUi.title) && /only for replays/.test(mirrorUi.title),
-    JSON.stringify({ folder: mirrorUi.folder, openBtn: mirrorUi.openBtn, syncBtn: mirrorUi.syncBtn, clipsToggle: mirrorUi.clipsToggle }));
+  const mirrorUi = await evaluate(`({ title: document.querySelector('#view-root')?.innerText || '', folder: document.getElementById('mirror-folder')?.value || '', openBtn: document.querySelectorAll('.mirror-open-replay').length, syncBtn: !!document.getElementById('mirror-sync'), verifyBtn: !!document.getElementById('mirror-verify'), restoreBtn: !!document.getElementById('mirror-test-restore'), clipsToggle: !!document.getElementById('mirror-clips'), clipsCard: !!document.getElementById('mirror-clips-card'), gameHeaders: document.querySelectorAll('.mirror-game-head').length, orphanRows: document.querySelectorAll('.mirror-orphan-row').length, orphanCard: !!document.getElementById('mirror-orphans-card') })`);
+  check('Replay Copies view groups games, shows unused copies and has no clips options',
+    mirrorUi.folder === mirrorRoot && mirrorUi.openBtn >= 1 && mirrorUi.syncBtn && mirrorUi.verifyBtn && mirrorUi.restoreBtn && !mirrorUi.clipsToggle && !mirrorUi.clipsCard && /Nexus Replays/.test(mirrorUi.title) && /Game name/.test(mirrorUi.title) && /only for replays/.test(mirrorUi.title) && mirrorUi.gameHeaders >= 2 && mirrorUi.orphanRows >= 1 && mirrorUi.orphanCard,
+    JSON.stringify({ folder: mirrorUi.folder, openBtn: mirrorUi.openBtn, syncBtn: mirrorUi.syncBtn, clipsToggle: mirrorUi.clipsToggle, gameHeaders: mirrorUi.gameHeaders, orphanRows: mirrorUi.orphanRows }));
+  const activeMirrorCopy = mirrorState.list?.sessions?.[0]?.replays?.[0]?.path || '';
+  const orphanApi = await evaluate(`(async () => {
+    const inv = window.__nexusInvoke;
+    const ls = await inv('mirror:list');
+    const paths = (ls.orphans || []).map((o) => o.path);
+    const rm = await inv('mirror:removeOrphans', { paths });
+    const after = await inv('mirror:list');
+    const vf = await inv('mirror:verify');
+    return { before: paths.length, removed: rm.removed, failed: rm.failed, after: after.orphanCount, verifyOk: vf.ok };
+  })()`);
+  check('Unused replay copies can be reviewed and removed without touching active copies',
+    orphanApi.before >= 1 && orphanApi.removed === orphanApi.before && orphanApi.failed === 0 && orphanApi.after === 0 && orphanApi.verifyOk && !existsSync(orphanMirrorFile) && !!activeMirrorCopy && existsSync(activeMirrorCopy),
+    JSON.stringify({ orphanApi, orphanGone: !existsSync(orphanMirrorFile), activeStill: !!activeMirrorCopy && existsSync(activeMirrorCopy) }));
 
   await nav('sessions');
   await waitFor(`!!document.querySelector('.ses-pick[data-id="smoke-sess-val"]')`, 6000);
@@ -2012,6 +2028,87 @@ async function main() {
   check('Migration bundle exports with checksums, previews counts and shows Settings controls',
     mig.ex?.ok && existsSync(bundlePath) && mig.pv?.valid && mig.pv?.includeReplays && mig.pv?.replayFileCount >= 1 && (mig.pv?.counts?.sessions || 0) >= 4 && mig.bad?.valid === false && migModal && migCopy,
     JSON.stringify({ exOk: mig.ex?.ok, bytes: mig.ex?.bytes || 0, replayFiles: mig.pv?.replayFileCount || 0, counts: mig.pv?.counts, badValid: mig.bad?.valid, migModal }));
+
+  // 14g-4. v0.16.0: full health check, off-PC backup, manual tracking, OBS clip saving and session bundles.
+  const offPcFolder = mkdtempSync(join(tmpdir(), 'nexus-offpc-smoke-'));
+  const healthBackup = await evaluate(`(async () => {
+    const inv = window.__nexusInvoke;
+    const h = await inv('health:check');
+    const fix = await inv('health:fix', { id: 'sync_mirror' });
+    const ex = await inv('backup:exportOffPc', { folder: ${JSON.stringify(offPcFolder)} });
+    const test = await inv('backup:testOffPc', { folder: ${JSON.stringify(offPcFolder)} });
+    const bad = await inv('backup:exportOffPc', { folder: '' });
+    return { h, fix, ex, test, bad };
+  })()`);
+  check('Full health check covers every core system and off-PC backup exports and verifies a copy',
+    Array.isArray(healthBackup.h?.checks) && healthBackup.h.checks.length >= 8 && ['ok', 'warn', 'fail'].includes(healthBackup.h.overall) && healthBackup.fix?.ok &&
+    healthBackup.ex?.ok && healthBackup.ex.verified && existsSync(healthBackup.ex.path) && healthBackup.test?.ok && healthBackup.test.copyVerified && healthBackup.test.integrityOk && healthBackup.bad?.ok === false,
+    JSON.stringify({ overall: healthBackup.h?.overall, ok: healthBackup.h?.okCount, warn: healthBackup.h?.warnCount, fail: healthBackup.h?.failCount, fix: healthBackup.fix?.ok, exportOk: healthBackup.ex?.ok, testOk: healthBackup.test?.ok }));
+
+  await nav('data');
+  await waitFor(`!!document.getElementById('health-check-card') && !!document.getElementById('offpc-backup-card')`, 7000);
+  const healthUi = await evaluate(`({ healthCard: !!document.getElementById('health-check-card'), healthRows: document.querySelectorAll('.health-check-row').length, overall: document.getElementById('health-overall-badge')?.textContent?.trim() || '', offpcCard: !!document.getElementById('offpc-backup-card'), offpcFolder: !!document.getElementById('offpc-folder'), offpcExport: !!document.getElementById('offpc-export'), offpcTest: !!document.getElementById('offpc-test') })`);
+  check('Data view shows the full health check and off-PC backup controls',
+    healthUi.healthCard && healthUi.healthRows >= 8 && healthUi.overall.length > 0 && healthUi.offpcCard && healthUi.offpcFolder && healthUi.offpcExport && healthUi.offpcTest,
+    JSON.stringify(healthUi));
+  rmSync(offPcFolder, { recursive: true, force: true });
+
+  const manualState = await evaluate(`(async () => {
+    const inv = window.__nexusInvoke;
+    const games = await inv('manual:games');
+    const res = await inv('manual:create', { game: 'apex', sessionName: 'Smoke Manual Session', label: 'Manual Apex Win', map: "World's Edge", agent: 'Wraith', placement: 1, eliminations: 7, deaths: 2, assists: 3, damageDealt: 1500, durationMinutes: 18, win: true, tags: 'manual, apex', notes: 'Smoke manual' });
+    const list = await inv('matches:list', { sessionId: res.sessionId });
+    const detail = await inv('sessions:get', { id: res.sessionId });
+    return { gameCount: (games.games || []).length, resOk: res.ok, sessionId: res.sessionId, game: detail.session?.game || '', matchCount: (list || []).length, label: list?.[0]?.label || '', elims: list?.[0]?.eliminations, placement: list?.[0]?.placement };
+  })()`);
+  await nav('matches');
+  await waitFor(`!!document.getElementById('m-add-manual')`, 6000);
+  await click('#m-add-manual');
+  const manualModal = await waitFor(`!!document.getElementById('mm-game') && !!document.getElementById('mm-session') && !!document.getElementById('mm-place')`, 4000);
+  const manualUi = await evaluate(`({ gameOptions: document.getElementById('mm-game')?.options.length || 0, custom: !!document.getElementById('mm-game-custom'), win: !!document.getElementById('mm-win'), hint: !!document.getElementById('m-manual-hint') })`);
+  await click('#mm-cancel');
+  await sleep(250);
+  check('Manual tracking creates a session and match for an unsupported game and shows the form',
+    manualState.gameCount >= 3 && manualState.resOk && manualState.game === 'apex' && manualState.matchCount === 1 && manualState.label === 'Manual Apex Win' && manualState.elims === 7 && manualState.placement === 1 && manualModal && manualUi.gameOptions >= 4 && manualUi.custom && manualUi.win && manualUi.hint,
+    JSON.stringify({ manualState, manualModal, manualUi }));
+
+  const obsState = await evaluate(`(async () => {
+    const inv = window.__nexusInvoke;
+    const before = await inv('obs:status');
+    const cfg = await inv('obs:configure', { enabled: true, host: '127.0.0.1', port: 4455 });
+    const off = await inv('obs:configure', { enabled: false });
+    return { before, cfg, off };
+  })()`);
+  await nav('clips');
+  await waitFor(`!!document.getElementById('clips-obs-save') && !!document.getElementById('clips-obs-settings')`, 6000);
+  await click('#clips-obs-settings');
+  const obsModal = await waitFor(`!!document.getElementById('obs-host') && !!document.getElementById('obs-port')`, 4000);
+  const obsUi = await evaluate(`({ host: document.getElementById('obs-host')?.value || '', port: document.getElementById('obs-port')?.value || '', password: !!document.getElementById('obs-password'), testBtn: !!document.getElementById('obs-test'), saveBtn: !!document.getElementById('obs-save') })`);
+  await click('#obs-cancel');
+  await sleep(250);
+  check('OBS Studio clip saving has local settings, test controls and clips page buttons',
+    obsState.before?.enabled === false && obsState.before?.host === '127.0.0.1' && obsState.before?.port === 4455 && obsState.before?.hasPassword === false && obsState.cfg?.enabled === true && obsState.cfg?.configured === true && obsState.off?.enabled === false && obsModal && obsUi.host.length > 0 && obsUi.password && obsUi.testBtn && obsUi.saveBtn,
+    JSON.stringify({ before: obsState.before, cfgEnabled: obsState.cfg?.enabled, offEnabled: obsState.off?.enabled, obsModal, obsUi }));
+
+  const sessionBundlePath = join(dataDir, 'smoke-session.nexus-session.zip');
+  const sb = await evaluate(`(async () => {
+    const inv = window.__nexusInvoke;
+    const ex = await inv('sessionBundle:export', { sessionId: 'smoke-sess-fn', path: ${JSON.stringify(sessionBundlePath)}, includeReplays: true, includeClips: false });
+    const pv = await inv('sessionBundle:preview', { path: ${JSON.stringify(sessionBundlePath)} });
+    const im = await inv('sessionBundle:import', { path: ${JSON.stringify(sessionBundlePath)}, includeReplays: false, includeClips: false });
+    const detail = im.sessionId ? await inv('sessions:get', { id: im.sessionId }) : null;
+    const bad = await inv('sessionBundle:preview', { path: ${JSON.stringify(join(dataDir, 'missing.nexus-session.zip'))} });
+    return { ex, pv, im, importedName: detail?.session?.name || '', importedMatches: (detail?.matches || []).length, bad };
+  })()`);
+  await nav('sessions');
+  await waitFor(`!!document.getElementById('ses-bundle-import-btn')`, 6000);
+  await waitFor(`!!document.querySelector('.ses-pick[data-id="smoke-sess-fn"]')`, 6000);
+  await click('.ses-pick[data-id="smoke-sess-fn"]');
+  await waitFor(`!!document.getElementById('ses-bundle-export-btn')`, 6000);
+  const bundleUi = await evaluate(`({ importBtn: !!document.getElementById('ses-bundle-import-btn'), exportBtn: !!document.getElementById('ses-bundle-export-btn') })`);
+  check('Session review bundle exports, previews and imports a single session; sessions view shows both controls',
+    sb.ex?.ok && existsSync(sessionBundlePath) && sb.pv?.valid && sb.pv?.includedReplayFiles >= 1 && sb.im?.ok && !!sb.im.sessionId && sb.im.sessionId !== 'smoke-sess-fn' && sb.importedName.length > 0 && sb.importedMatches >= 1 && sb.bad?.valid === false && bundleUi.importBtn && bundleUi.exportBtn,
+    JSON.stringify({ exOk: sb.ex?.ok, preview: { valid: sb.pv?.valid, replays: sb.pv?.includedReplayFiles, matches: sb.pv?.matches }, importOk: sb.im?.ok, newId: sb.im?.sessionId, importedMatches: sb.importedMatches, badValid: sb.bad?.valid, bundleUi }));
 
   // 14h. Your Games categories: two played games share the width 50/50, one game takes 100%.
   {

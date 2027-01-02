@@ -336,6 +336,94 @@ public class ReplayMirrorTests : IDisposable
     }
 
     [Fact]
+    public void ListMirror_Separates_Unused_Copies_And_RemoveOrphans_Only_Deletes_Inside_Mirror()
+    {
+        var db = new DatabaseService(Path.Combine(_dir, "data"));
+        var settings = new SettingsService(db);
+        var mirrorRoot = Path.Combine(_dir, "Mirror");
+        settings.Current.ReplayMirrorFolder = mirrorRoot;
+        settings.Save(settings.Current);
+
+        var sessionFolder = Path.Combine(settings.Current.ArchiveFolder, "Fortnite", "2027-01-02_10-00-00_Orphan Test");
+        var sourceReplay = WriteFile(sessionFolder, "Orphan Test - Game 01.replay", new byte[] { 1, 2, 3 });
+        db.InsertSession(NewSession("s1", "Orphan Test", sessionFolder, "2027-01-02T10:00:00.0000000Z"));
+        db.InsertMatch(NewMatch("m1", "s1", "Game 1", sourceReplay));
+
+        var service = new ReplayMirrorService(db, settings, new ClipLibraryService(db, settings));
+        var sync = service.SyncAll();
+        Assert.True(sync.Ok);
+        var activeCopy = Path.Combine(mirrorRoot, "Fortnite", "2027-01-02_10-00-00_Orphan Test", "Orphan Test - Game 01.replay");
+        Assert.True(File.Exists(activeCopy));
+
+        var ghostDir = Path.Combine(mirrorRoot, "Fortnite", "Deleted Session");
+        var ghost = WriteFile(ghostDir, "ghost.replay", new byte[] { 4, 5, 6, 7 });
+        var looseDir = Path.Combine(mirrorRoot, "Orphan Game");
+        var loose = WriteFile(looseDir, "loose.replay", new byte[] { 8, 9 });
+        var outside = WriteFile(_dir, "outside.replay", new byte[] { 10, 11, 12 });
+        var clip = WriteFile(mirrorRoot, "not-a-replay.mp4", new byte[] { 13, 14 });
+
+        var list = service.ListMirror();
+        Assert.Equal(1, list.TotalReplays);
+        Assert.Single(list.Sessions);
+        Assert.Equal(2, list.OrphanCount);
+        Assert.Equal(2, list.Orphans.Count);
+        Assert.Equal(6L, list.OrphanBytes);
+        Assert.Contains(list.Orphans, o => o.Path == ghost && o.FolderName == Path.Combine("Fortnite", "Deleted Session"));
+        Assert.Contains(list.Orphans, o => o.Path == loose && o.FolderName == "Orphan Game");
+        Assert.DoesNotContain(list.Orphans, o => o.Path == clip);
+
+        var remove = service.RemoveOrphans(new[] { activeCopy, outside, ghost, loose, clip, Path.Combine(mirrorRoot, "..", "outside.replay") });
+        Assert.False(remove.Ok);
+        Assert.Equal(2, remove.Removed);
+        Assert.Equal(4, remove.Failed);
+        Assert.Equal(6L, remove.BytesFreed);
+        Assert.False(File.Exists(ghost));
+        Assert.False(File.Exists(loose));
+        Assert.False(Directory.Exists(ghostDir));
+        Assert.False(Directory.Exists(looseDir));
+        Assert.True(File.Exists(activeCopy));
+        Assert.True(File.Exists(sourceReplay));
+        Assert.True(File.Exists(outside));
+        Assert.True(File.Exists(clip));
+
+        var after = service.ListMirror();
+        Assert.Equal(0, after.OrphanCount);
+        Assert.Equal(1, after.TotalReplays);
+        Assert.Single(after.Sessions);
+        Assert.True(service.VerifyCopies().Ok);
+    }
+
+    [Fact]
+    public void Sync_Heals_Deleted_And_Changed_Copies_On_Disk()
+    {
+        var db = new DatabaseService(Path.Combine(_dir, "data"));
+        var settings = new SettingsService(db);
+        var mirrorRoot = Path.Combine(_dir, "Mirror");
+        settings.Current.ReplayMirrorFolder = mirrorRoot;
+        settings.Save(settings.Current);
+
+        var sessionFolder = Path.Combine(settings.Current.ArchiveFolder, "Valorant", "2027-01-02_12-00-00_Heal Test");
+        var sourceReplay = WriteFile(sessionFolder, "Heal Test - Game 01.replay", new byte[] { 1, 1, 2, 3 });
+        db.InsertSession(NewSession("sv", "Heal Test", sessionFolder, "2027-01-02T12:00:00.0000000Z", "valorant"));
+        db.InsertMatch(NewMatch("mv", "sv", "Game 1", sourceReplay));
+
+        using var service = new ReplayMirrorService(db, settings, new ClipLibraryService(db, settings));
+        Assert.True(service.SyncAll().Ok);
+        var copy = Path.Combine(mirrorRoot, "Valorant", "2027-01-02_12-00-00_Heal Test", "Heal Test - Game 01.replay");
+        File.Delete(copy);
+        var healed = service.SyncAll();
+        Assert.True(healed.Ok);
+        Assert.Equal(1, healed.ReplaysCopied);
+        Assert.True(File.Exists(copy));
+
+        File.WriteAllBytes(copy, new byte[] { 9, 9 });
+        var repaired = service.SyncAll();
+        Assert.True(repaired.Ok);
+        Assert.Equal(1, repaired.ReplaysCopied);
+        Assert.Equal(Sha256(sourceReplay), Sha256(copy));
+    }
+
+    [Fact]
     public void Open_And_Reveal_Reject_Missing_Files()
     {
         var missing = Path.Combine(_dir, "missing.replay");

@@ -260,8 +260,6 @@ export async function renderDashboard(root, ctx) {
     career: () => {
       const career = careerRes || {};
       const totalMatches = Number(career.totalMatches || 0);
-      const achList = Array.isArray(career.achievements) ? career.achievements : [];
-      const unlockedAch = achList.filter((a) => a.unlocked).length;
       const activity = Array.isArray(career.activity) ? career.activity : [];
       const curStreak = Number(career.currentStreak || 0);
       const streakVal = curStreak > 0 ? `W${curStreak}` : curStreak < 0 ? `L${Math.abs(curStreak)}` : '—';
@@ -291,8 +289,8 @@ export async function renderDashboard(root, ctx) {
           <div>
             <div class="card-title">${icon('sparkles', 15)}<span>Career</span></div>
             <div class="card-sub">${totalMatches > 0
-              ? `${totalMatches} match${totalMatches === 1 ? '' : 'es'} recorded · ${career.activeDays || 0} active day${Number(career.activeDays) === 1 ? '' : 's'} · ${unlockedAch} / ${achList.length} achievements`
-              : 'Your all-time records, streak and achievements in one place'}</div>
+              ? `${totalMatches} match${totalMatches === 1 ? '' : 'es'} recorded · ${career.activeDays || 0} active day${Number(career.activeDays) === 1 ? '' : 's'}`
+              : 'Your all-time records, streaks and activity in one place'}</div>
           </div>
           <div class="row-wrap">
             <button class="btn btn-xs" id="dash-career-stats" type="button">${icon('trendUp', 12)}<span>Open Stats</span></button>
@@ -339,25 +337,6 @@ export async function renderDashboard(root, ctx) {
           </div>
         </div>
 
-        ${achList.length > 0 ? `<div class="career-ach-section">
-          <div class="row-between" style="margin-bottom:8px">
-            <span class="eyebrow">Achievements</span>
-            <span class="career-ach-count"><strong>${unlockedAch}</strong> / ${achList.length} unlocked</span>
-          </div>
-          <div class="career-ach-grid">
-            ${achList.map((a) => {
-              const pct = a.target > 0 ? Math.min(100, Math.round((a.progress / a.target) * 100)) : 0;
-              return `<div class="career-ach ${a.unlocked ? 'unlocked' : ''}" title="${esc(a.description)}">
-                <span class="career-ach-ic">${icon(a.icon || 'trophy', 14)}</span>
-                <span class="career-ach-body">
-                  <strong>${esc(a.title)}</strong>
-                  ${a.unlocked ? `<small>${esc(a.description)}</small>` : `<small>${a.progress} / ${a.target}</small><span class="career-ach-bar"><span style="width:${pct}%"></span></span>`}
-                </span>
-                ${a.unlocked ? `<span class="career-ach-check">${icon('check', 11)}</span>` : ''}
-              </div>`;
-            }).join('')}
-          </div>
-        </div>` : ''}
       </div>`;
     },
 

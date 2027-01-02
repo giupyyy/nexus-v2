@@ -329,7 +329,7 @@ export async function renderCustomization(root, ctx) {
         </div>`;
       case 'career':
         return `<div class="dw-widget">
-          <div class="dw-w-head"><span>Career</span><span class="dw-chip">5 / 12</span></div>
+          <div class="dw-w-head"><span>Career</span><span class="dw-chip">Records</span></div>
           <div class="dw-telemetry three">
             <div class="dw-stat"><small>Streak</small><strong>W3</strong><span class="dw-track"><span style="width:72%"></span></span></div>
             <div class="dw-stat"><small>Best</small><strong>5W</strong><span class="dw-track accent"><span style="width:90%"></span></span></div>

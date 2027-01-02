@@ -14,7 +14,7 @@ const STEPS = [
     target: '.nav-item[data-nav="dashboard"]',
     icon: 'dashboard',
     title: 'Dashboard',
-    text: 'Your overview: the live session, Your Games, Career with records, streaks and achievements, recent matches, clips and system telemetry. Every card links to its full view.'
+    text: 'Your overview: the live session, Your Games, Career with records, streaks and activity, recent matches, clips and system telemetry. Every card links to its full view.'
   },
   {
     target: '.nav-item[data-nav="tracker"]',

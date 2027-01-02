@@ -237,7 +237,13 @@ export async function renderTracker(root, ctx, options = {}) {
       `;
     }).join('');
 
-    const unsupported = UNSUPPORTED.map((u) => `<div class="tracker-unsupported-row"><div class="tracker-unsupported-name">${esc(u.name)}</div><div class="tracker-unsupported-reason">${esc(u.reason)}</div></div>`).join('');
+    const unsupported = UNSUPPORTED.map((u) => `<div class="tracker-unsupported-row">
+      <div class="tracker-unsupported-main">
+        <div class="tracker-unsupported-name">${esc(u.name)}</div>
+        <div class="tracker-unsupported-reason">${esc(u.reason)}</div>
+      </div>
+      <button class="btn btn-xs" type="button" data-open-manual="${esc(u.name)}" title="Open Matches & Stats to add a manual match">${icon('plus', 12)}<span>Add manually</span></button>
+    </div>`).join('');
 
     return `
       <div class="stack-16">
@@ -248,7 +254,7 @@ export async function renderTracker(root, ctx, options = {}) {
         <section class="card stack-12">
           <div class="card-header" style="margin-bottom:2px">
             <div class="card-title">${icon('info', 15)}<span>Games without safe automatic tracking</span></div>
-            <span class="card-sub">Added only when a safe automatic source exists. No fake support.</span>
+            <span class="card-sub">No safe automatic source exists. Use Add Manual Match on Matches &amp; Stats to record these games.</span>
           </div>
           <div class="stack-8">${unsupported}</div>
         </section>
@@ -430,6 +436,9 @@ export async function renderTracker(root, ctx, options = {}) {
     });
     scope.querySelectorAll('[data-health-setup]').forEach((el) => {
       el.addEventListener('click', () => openWizard(el.dataset.healthSetup));
+    });
+    scope.querySelectorAll('[data-open-manual]').forEach((el) => {
+      el.addEventListener('click', () => ctx.navigate('matches'));
     });
   };
 

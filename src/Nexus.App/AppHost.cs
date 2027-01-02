@@ -91,7 +91,8 @@ public sealed class AppHost : IDisposable
         _dataSafety.SetBackupDirectory(_settings.Current.BackupFolder);
         _ = Task.Run(() => _dataSafety.EnsureAutoBackup());
 
-        // Replay mirror: refresh the separate replay copies on startup when auto sync is on.
+        // Replay mirror: watch the archive and copies for changes, and refresh on startup when auto sync is on.
+        try { _mirror.StartWatching(); } catch (Exception ex) { CrashLogger.Log("Replay mirror watcher", ex); }
         if (_settings.Current.ReplayMirrorAutoSync)
         {
             _ = Task.Run(() =>
@@ -444,6 +445,7 @@ public sealed class AppHost : IDisposable
         if (_disposed) return;
         _disposed = true;
         try { _autoImportCts?.Cancel(); _autoImportCts?.Dispose(); } catch { }
+        try { _mirror.Dispose(); } catch { }
         _tracking.MatchSaved -= OnMatchSaved;
         _tracking.StatusChanged -= OnTrackingChanged;
         try { _tracking.Dispose(); } catch { }

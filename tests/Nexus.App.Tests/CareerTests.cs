@@ -112,7 +112,7 @@ public class CareerTests : IDisposable
     }
 
     [Fact]
-    public void Career_Computes_Records_Streaks_And_Achievements()
+    public void Career_Computes_Records_Streaks_And_Activity()
     {
         var db = new DatabaseService(_dir);
         var store = new TrackingRepository(db);
@@ -173,15 +173,5 @@ public class CareerTests : IDisposable
         Assert.Equal(4, career.Activity.Single(d => d.Date == weekStart.ToString("yyyy-MM-dd")).Matches);
         Assert.Equal(1, career.Activity.Single(d => d.Date == weekStart.AddDays(-3).ToString("yyyy-MM-dd")).Matches);
         Assert.All(career.Activity, d => Assert.InRange(d.Matches, 0, 4));
-
-        Assert.True(career.Achievements.Single(a => a.Id == "first_match").Unlocked);
-        Assert.True(career.Achievements.Single(a => a.Id == "streak_3").Unlocked);
-        Assert.True(career.Achievements.Single(a => a.Id == "three_games").Unlocked);
-        var streak5 = career.Achievements.Single(a => a.Id == "streak_5");
-        Assert.False(streak5.Unlocked);
-        Assert.Equal(3, streak5.Progress);
-        Assert.Equal(5, streak5.Target);
-        Assert.Equal(career.Achievements.Count, career.Achievements.Count(a => a.Unlocked) + career.Achievements.Count(a => !a.Unlocked));
-        Assert.Equal(career.Achievements.Count, career.Achievements.Select(a => a.Id).Distinct().Count());
     }
 }

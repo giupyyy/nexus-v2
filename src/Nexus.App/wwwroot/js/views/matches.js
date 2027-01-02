@@ -79,6 +79,7 @@ export async function renderMatches(root, ctx, options = {}) {
             <button class="tab-btn ${activeTab === 'analytics' ? 'active' : ''}" data-tab="analytics" type="button">Analytics &amp; Charts</button>
           </div>
           <div class="row-wrap">
+            <button class="btn btn-sm btn-primary" id="m-add-manual" type="button" title="Add a match by hand for games without automatic tracking">${icon('plus', 14)}<span>Add Manual Match</span></button>
             <button class="btn btn-sm" id="m-import" type="button">${icon('download', 14)}<span>Import Replays</span></button>
             <button class="btn btn-sm" id="m-export" type="button" ${matches.length === 0 ? 'disabled' : ''}>${icon('external', 14)}<span>Export CSV</span></button>
           </div>
@@ -124,15 +125,16 @@ export async function renderMatches(root, ctx, options = {}) {
 
         ${activeTab === 'library' ? `
           <div class="card">
+            <div class="card-sub" id="m-manual-hint" style="margin-bottom:10px">${icon('edit', 13)} Games without automatic tracking (Apex Legends, Overwatch 2, Marvel Rivals) or any custom game can be recorded with <strong>Add Manual Match</strong>.</div>
             ${filtered.length === 0
               ? emptyState({
                   iconName: 'matches',
                   title: matches.length === 0 ? 'Your match library is empty' : 'No matches match your filters',
                   desc: matches.length === 0
-                    ? 'Start a session or import existing .replay files to populate your library. Tracked matches from every game live in Auto Tracking.'
+                    ? 'Start a session, import existing .replay files, or add a match by hand for games without automatic tracking (Apex Legends, Overwatch 2, Marvel Rivals, or a custom game).'
                     : 'Clear search or tournament filters to view all archived matches.',
                   actionHtml: matches.length === 0
-                    ? `<button class="btn btn-primary btn-sm" id="m-empty-import" type="button">${icon('download', 14)}<span>Scan &amp; Import Replays</span></button>`
+                    ? `<button class="btn btn-primary btn-sm" id="m-empty-manual" type="button">${icon('plus', 14)}<span>Add Manual Match</span></button> <button class="btn btn-sm" id="m-empty-import" type="button">${icon('download', 14)}<span>Scan &amp; Import Replays</span></button>`
                     : ''
                 })
               : `<div class="table-wrap">
@@ -240,6 +242,12 @@ export async function renderMatches(root, ctx, options = {}) {
     root.querySelector('#m-tourney-filter')?.addEventListener('change', (e) => { filterTourney = e.target.value; render(); });
     root.querySelector('#m-sort')?.addEventListener('change', (e) => { sortBy = e.target.value; render(); });
     root.querySelector('#m-missing-toggle')?.addEventListener('click', () => { filterMissing = !filterMissing; render(); });
+    const openManual = () => openManualMatchModal(async () => {
+      try { if (ctx.refreshShellStatus) await ctx.refreshShellStatus(); } catch { }
+      ctx.navigate('matches', { tab: activeTab, tournamentId: filterTourney, search, sort: sortBy });
+    });
+    root.querySelector('#m-add-manual')?.addEventListener('click', openManual);
+    root.querySelector('#m-empty-manual')?.addEventListener('click', openManual);
     root.querySelector('#m-import')?.addEventListener('click', () => ctx.navigate('sessions', { openImport: true }));
     root.querySelector('#m-empty-import')?.addEventListener('click', () => ctx.navigate('sessions', { openImport: true }));
     root.querySelector('#m-export')?.addEventListener('click', async () => {
@@ -343,6 +351,158 @@ export async function renderMatches(root, ctx, options = {}) {
 
   render();
   return () => clearTimeout(searchTimer);
+}
+
+export async function openManualMatchModal(onCreated) {
+  let sessions = [];
+  let games = [
+    { id: 'apex', name: 'Apex Legends' },
+    { id: 'overwatch2', name: 'Overwatch 2' },
+    { id: 'marvel_rivals', name: 'Marvel Rivals' },
+    { id: 'custom', name: 'Custom game', custom: true }
+  ];
+  try {
+    const [sessionList, gameList] = await Promise.all([
+      invoke('sessions:list').catch(() => []),
+      invoke('manual:games').catch(() => null)
+    ]);
+    sessions = Array.isArray(sessionList) ? sessionList : [];
+    if (Array.isArray(gameList?.games) && gameList.games.length > 0) games = gameList.games;
+  } catch { }
+
+  openModal({
+    title: 'Add Manual Match',
+    size: 'wide',
+    bodyHtml: `
+      <div class="notice-bar">
+        ${icon('edit', 16)}
+        <span>Use this for games without automatic tracking (Apex Legends, Overwatch 2, Marvel Rivals) or any custom game. The match is saved in your local NEXUS database. No capture or game access is used.</span>
+      </div>
+      <div class="form-grid-3">
+        <div class="field">
+          <label class="field-label" for="mm-game">Game</label>
+          <select class="select" id="mm-game">
+            ${games.map((g) => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field" id="mm-custom-wrap" style="display:none">
+          <label class="field-label" for="mm-game-custom">Custom game name</label>
+          <input class="input" id="mm-game-custom" placeholder="e.g. Rocket Arena" maxlength="60" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="mm-session">Session</label>
+          <select class="select" id="mm-session">
+            <option value="__new__">+ New session</option>
+            ${sessions.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}${s.game ? ` · ${esc(s.game)}` : ''}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field" id="mm-new-session-wrap">
+          <label class="field-label" for="mm-session-name">New session name</label>
+          <input class="input" id="mm-session-name" placeholder="e.g. Apex Ranked Night" maxlength="90" />
+        </div>
+      </div>
+      <div class="form-grid-3">
+        <div class="field">
+          <label class="field-label" for="mm-label">Match label (optional)</label>
+          <input class="input" id="mm-label" placeholder="Manual Match 1" maxlength="120" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="mm-map">Map / drop spot</label>
+          <input class="input" id="mm-map" placeholder="e.g. World's Edge" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="mm-agent">Agent / character</label>
+          <input class="input" id="mm-agent" placeholder="e.g. Wraith" />
+        </div>
+      </div>
+      <div class="form-grid-4">
+        <div class="field"><label class="field-label" for="mm-place">Placement (#)</label><input class="input mono" type="number" min="1" id="mm-place" placeholder="1–100" /></div>
+        <div class="field"><label class="field-label" for="mm-elims">Eliminations</label><input class="input mono" type="number" min="0" id="mm-elims" placeholder="0" /></div>
+        <div class="field"><label class="field-label" for="mm-deaths">Deaths</label><input class="input mono" type="number" min="0" id="mm-deaths" placeholder="0" /></div>
+        <div class="field"><label class="field-label" for="mm-assists">Assists</label><input class="input mono" type="number" min="0" id="mm-assists" placeholder="0" /></div>
+        <div class="field"><label class="field-label" for="mm-damage">Damage dealt</label><input class="input mono" type="number" min="0" id="mm-damage" placeholder="0" /></div>
+        <div class="field"><label class="field-label" for="mm-duration">Duration (min)</label><input class="input mono" type="number" min="0" max="1440" id="mm-duration" placeholder="min" /></div>
+        <div class="field" style="display:flex;align-items:flex-end">
+          <label class="mirror-toggle" style="margin:0"><span class="switch"><input type="checkbox" id="mm-win" /><span class="switch-track"></span></span><span>Win (placement #1)</span></label>
+        </div>
+      </div>
+      <div class="field">
+        <label class="field-label" for="mm-tags">Tags (comma separated)</label>
+        <input class="input" id="mm-tags" placeholder="ranked, clutch, vod-review" />
+      </div>
+      <div class="field">
+        <label class="field-label" for="mm-notes">Notes</label>
+        <textarea class="textarea" id="mm-notes" placeholder="What went well, what to review…"></textarea>
+      </div>
+    `,
+    footerHtml: `<button class="btn btn-ghost" id="mm-cancel" type="button">Cancel</button><button class="btn btn-primary" id="mm-save" type="button">${icon('check', 14)}<span>Save Match</span></button>`,
+    onMount: (el, close) => {
+      const gameSelect = el.querySelector('#mm-game');
+      const customWrap = el.querySelector('#mm-custom-wrap');
+      const sessionSelect = el.querySelector('#mm-session');
+      const newSessionWrap = el.querySelector('#mm-new-session-wrap');
+      const winBox = el.querySelector('#mm-win');
+      const placeInput = el.querySelector('#mm-place');
+      const syncGame = () => {
+        const custom = gameSelect.value === 'custom' || gameSelect.selectedOptions?.[0]?.textContent === 'Custom game';
+        if (custom) gameSelect.value = games.find((g) => g.custom)?.id || 'custom';
+        customWrap.style.display = custom ? '' : 'none';
+      };
+      const syncSession = () => {
+        newSessionWrap.style.display = sessionSelect.value === '__new__' ? '' : 'none';
+      };
+      syncGame();
+      syncSession();
+      gameSelect.addEventListener('change', syncGame);
+      sessionSelect.addEventListener('change', syncSession);
+      winBox.addEventListener('change', () => {
+        if (winBox.checked) placeInput.value = '1';
+        else if (placeInput.value === '1') placeInput.value = '';
+      });
+      el.querySelector('#mm-cancel').addEventListener('click', close);
+      const numOrNull = (sel) => {
+        const v = el.querySelector(sel).value.trim();
+        return v === '' ? null : Number(v);
+      };
+      const save = el.querySelector('#mm-save');
+      save.addEventListener('click', async () => {
+        if (save.disabled) return;
+        const isCustom = gameSelect.value === 'custom' || gameSelect.selectedOptions?.[0]?.textContent === 'Custom game';
+        const game = isCustom ? el.querySelector('#mm-game-custom').value.trim() : gameSelect.value;
+        const sessionId = sessionSelect.value === '__new__' ? null : sessionSelect.value;
+        const sessionName = sessionSelect.value === '__new__' ? el.querySelector('#mm-session-name').value.trim() : null;
+        if (!game) { toast('Choose a game or enter a custom game name.', 'error'); return; }
+        if (!sessionId && !sessionName) { toast('Choose an existing session or enter a new session name.', 'error'); return; }
+        save.disabled = true;
+        try {
+          const payload = {
+            sessionId,
+            sessionName,
+            game,
+            label: el.querySelector('#mm-label').value.trim(),
+            map: el.querySelector('#mm-map').value.trim(),
+            agent: el.querySelector('#mm-agent').value.trim(),
+            placement: numOrNull('#mm-place'),
+            eliminations: numOrNull('#mm-elims'),
+            deaths: numOrNull('#mm-deaths'),
+            assists: numOrNull('#mm-assists'),
+            damageDealt: numOrNull('#mm-damage'),
+            durationMinutes: numOrNull('#mm-duration'),
+            notes: el.querySelector('#mm-notes').value.trim(),
+            tags: el.querySelector('#mm-tags').value.trim(),
+            win: winBox.checked ? true : null
+          };
+          const res = await invoke('manual:create', payload);
+          close();
+          toast(`Added ${res?.match?.label || 'manual match'}.`, 'ok');
+          if (onCreated) await onCreated(res);
+        } catch (err) {
+          toast(err.message || 'Could not save the manual match.', 'error');
+          save.disabled = false;
+        }
+      });
+    }
+  });
 }
 
 export function openEditMatchModal(match, tournaments, onSaved) {

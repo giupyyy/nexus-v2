@@ -2,6 +2,24 @@
 
 Notable changes to NEXUS are listed here. Release tags use `vX.Y.Z`.
 
+## [0.16.0] - 2027-01-02
+
+### Added
+
+- **Full Health Check.** Data & Repair checks the database, replay archive, `Nexus Replays` copies, Auto Tracking, clip folders, automatic backups, free disk space and app data in one report. It shows pass/warn/fail rows with safe Fix buttons and links to each page.
+- **Off-PC backup.** Export a verified database backup to a USB drive, OneDrive or another folder outside NEXUS data. Test Restore validates the newest external copy in a temporary folder.
+- **Self-healing Replay Copies.** `Nexus Replays` now watches the archive and mirror folders in the background, syncs new or changed replays with retries for locked files, and lists unused copies left after session changes. Review and remove selected unused copies without touching active copies or source files.
+- **Manual tracking for unsupported games.** Matches & Stats has Add Manual Match for Apex Legends, Overwatch 2, Marvel Rivals and custom games. Pick an existing session or create one, then enter placement, eliminations, deaths, assists, damage, duration, map, agent, tags and notes.
+- **OBS Studio clip saving.** Clips has optional local OBS WebSocket support. Set the host, port and password, test the connection, and save a Replay Buffer clip into your clip folders. NEXUS then rescans and links clips. The password is stored with Windows DPAPI.
+- **Single-session review bundle.** Sessions can export one session as a `.nexus-session.zip` with stats, tracked matches, notes, tags, optional replays and linked clips. Import previews the bundle and creates a safe copy with new IDs; sources are never changed.
+- **Optional trusted code signing.** Release and build workflows can sign the app and installer with a Windows code-signing certificate from repository secrets (`WINDOWS_CERT_BASE64` + `WINDOWS_CERT_PASSWORD` or `WINDOWS_CERT_THUMBPRINT`). SHA-256 checksums are attached to releases, and valid Authenticode signatures are checked on updates. Unsigned builds still work until a certificate is configured.
+
+### Changed
+
+- **Replay Copies page.** Active session folders are grouped under collapsible game headers with folder paths, and a new Unused Copies card lists old copies with select-all and safe removal.
+- **UI polish across every view.** Better spacing, responsive toolbars and cards, modal scrolling, focus rings, long-text wrapping, clearer status badges, improved dark/light contrast, OBS buttons and manual-add help on Auto Tracking.
+- **No goals or achievements.** The Career Dashboard widget now shows only records, streaks, play time and the activity heatmap. The achievements block, achievement API fields and related copy were removed. NEXUS has no goals feature.
+
 ## [0.15.2] - 2027-01-02
 
 ### Changed

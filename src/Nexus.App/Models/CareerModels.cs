@@ -1,6 +1,6 @@
 namespace Nexus.App.Models;
 
-/// <summary>Career totals, records, activity and achievements for one player.</summary>
+/// <summary>Career totals, records and activity for one player.</summary>
 public sealed class CareerStats
 {
     public int TotalMatches { get; set; }
@@ -23,7 +23,6 @@ public sealed class CareerStats
     public CareerRecord? BestKd { get; set; }
     // Last 112 UTC days (oldest first), one entry per day, for the activity heatmap.
     public List<CareerDay> Activity { get; set; } = new();
-    public List<CareerAchievement> Achievements { get; set; } = new();
 }
 
 public sealed class CareerGameStat
@@ -50,13 +49,3 @@ public sealed class CareerDay
     public int Wins { get; set; }
 }
 
-public sealed class CareerAchievement
-{
-    public string Id { get; set; } = string.Empty;
-    public string Title { get; set; } = string.Empty;
-    public string Description { get; set; } = string.Empty;
-    public string Icon { get; set; } = "trophy";
-    public bool Unlocked { get; set; }
-    public int Progress { get; set; }
-    public int Target { get; set; }
-}

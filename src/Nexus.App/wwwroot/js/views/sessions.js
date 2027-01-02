@@ -123,6 +123,7 @@ export async function renderSessions(root, ctx, options = {}) {
             ${watcher.lastError ? `<div style="font-size:12px;color:var(--warn)">${esc(watcher.lastError)}</div>` : ''}
           </div>
           <div class="row-wrap">
+            <button class="btn" id="ses-bundle-import-btn" type="button" title="Import one session bundle (.nexus-session.zip)">${icon('upload', 15)}<span>Import Bundle</span></button>
             <button class="btn" id="ses-organize-btn" type="button" title="Rename archived replay files and folders to match their session names">${icon('folder', 15)}<span>Organize Files</span></button>
             <button class="btn" id="ses-import-btn" type="button">${icon('download', 15)}<span>Scan &amp; Import Replays</span></button>
             ${active
@@ -193,10 +194,11 @@ export async function renderSessions(root, ctx, options = {}) {
                   <button class="btn btn-sm" id="ses-merge-btn" type="button" title="Merge this session into another session" ${detail.session.status === 'active' ? 'disabled' : ''}>${icon('arrowRight', 14)}<span>Merge</span></button>
                   <button class="btn btn-sm" id="ses-move-btn" type="button" title="Move selected matches to another session" ${detail.session.status === 'active' ? 'disabled' : ''}>${icon('folder', 14)}<span>Move Selected</span></button>
                   <button class="btn btn-sm" id="ses-split-btn" type="button" title="Split selected matches into a new session" ${detail.session.status === 'active' ? 'disabled' : ''}>${icon('sessions', 14)}<span>Split Selected</span></button>
+                  <button class="btn btn-sm" id="ses-bundle-export-btn" type="button" title="Export this session as a portable review bundle">${icon('download', 14)}<span>Export Bundle</span></button>
                   <button class="btn btn-sm" id="ses-share-btn" type="button">${icon('share', 14)}<span>Share Image</span></button>
                   <button class="btn btn-sm" id="ses-open-archive" type="button" title="Copy archive folder path">${icon('copy', 14)}<span>Copy Path</span></button>
                   <button class="btn btn-sm" id="ses-edit-btn" type="button">${icon('edit', 14)}<span>Edit</span></button>
-                  <button class="btn btn-sm btn-danger" id="ses-delete-btn" type="button">${icon('trash', 14)}</button>
+                  <button class="btn btn-sm btn-danger" id="ses-delete-btn" type="button" title="Delete session" aria-label="Delete session">${icon('trash', 14)}</button>
                 </div>
               </div>
 
@@ -342,6 +344,80 @@ export async function renderSessions(root, ctx, options = {}) {
   });
   root.querySelector('#ses-import-btn')?.addEventListener('click', openImport);
   root.querySelector('#ses-empty-import')?.addEventListener('click', openImport);
+
+  const openSessionBundleImport = async () => {
+    let bundlePath = null;
+    try {
+      bundlePath = await invoke('dialog:pickFile', {
+        title: 'Import Session Bundle',
+        filter: 'NEXUS session bundle (*.nexus-session.zip)|*.nexus-session.zip|Zip files (*.zip)|*.zip|All files (*.*)|*.*'
+      });
+    } catch (err) {
+      toast(err.message || 'Could not open the file picker.', 'error');
+      return;
+    }
+    if (!bundlePath) return;
+    let preview = null;
+    try {
+      preview = await invoke('sessionBundle:preview', { path: bundlePath });
+    } catch (err) {
+      toast(err.message || 'Could not read the session bundle.', 'error');
+      return;
+    }
+    if (!preview?.valid) {
+      toast(preview?.message || 'This file is not a valid NEXUS session bundle.', 'warn');
+      return;
+    }
+    openModal({
+      title: 'Import Session Bundle',
+      size: 'wide',
+      bodyHtml: `
+        <div class="notice-bar">${icon('shield', 16)}<span>The bundle is imported as a <strong>new session copy</strong>. Existing sessions and files are not changed or overwritten.</span></div>
+        <div class="card" style="padding:14px 16px">
+          <div class="row-between" style="align-items:flex-start;gap:12px;flex-wrap:wrap">
+            <div>
+              <div class="data-row-title" style="font-size:15px">${esc(preview.sessionName || 'Session')}</div>
+              <div class="data-row-sub">${esc(gameMetaOf(String(preview.game || 'general').toLowerCase()).name || 'Any game')} · ${fmtDateTime(preview.startedAtUtc)}</div>
+            </div>
+            <span class="badge badge-ok">Valid bundle</span>
+          </div>
+          <div class="row-wrap" style="margin-top:12px">
+            <span class="stat-chip">Matches <strong>${Number(preview.matches) || 0}</strong></span>
+            <span class="stat-chip">Tracked <strong>${Number(preview.tracked) || 0}</strong></span>
+            <span class="stat-chip">Notes <strong>${Number(preview.notes) || 0}</strong></span>
+            <span class="stat-chip">Replays <strong>${Number(preview.includedReplayFiles) || 0}</strong></span>
+            <span class="stat-chip">Clips <strong>${Number(preview.includedClipFiles) || 0}</strong></span>
+          </div>
+        </div>
+        <label class="mirror-toggle" style="margin-bottom:8px"><span class="switch"><input type="checkbox" id="sb-replays" ${preview.includedReplayFiles > 0 ? 'checked' : ''} ${preview.includedReplayFiles > 0 ? '' : 'disabled'} /><span class="switch-track"></span></span><span>Restore ${Number(preview.includedReplayFiles) || 0} replay file${preview.includedReplayFiles === 1 ? '' : 's'} into the archive folder</span></label>
+        <label class="mirror-toggle"><span class="switch"><input type="checkbox" id="sb-clips" ${preview.includedClipFiles > 0 ? 'checked' : ''} ${preview.includedClipFiles > 0 ? '' : 'disabled'} /><span class="switch-track"></span></span><span>Restore ${Number(preview.includedClipFiles) || 0} clip file${preview.includedClipFiles === 1 ? '' : 's'} into your clips folder</span></label>
+      `,
+      footerHtml: `<button class="btn btn-ghost" id="sb-cancel" type="button">Cancel</button><button class="btn btn-primary" id="sb-confirm" type="button">${icon('upload', 14)}<span>Import Session</span></button>`,
+      onMount: (el, close) => {
+        el.querySelector('#sb-cancel').addEventListener('click', close);
+        el.querySelector('#sb-confirm').addEventListener('click', async () => {
+          const btn = el.querySelector('#sb-confirm');
+          if (btn.disabled) return;
+          btn.disabled = true;
+          try {
+            const res = await invoke('sessionBundle:import', {
+              path: bundlePath,
+              includeReplays: el.querySelector('#sb-replays')?.checked ?? false,
+              includeClips: el.querySelector('#sb-clips')?.checked ?? false
+            });
+            close();
+            toast(res?.message || 'Session bundle imported.', 'ok');
+            await ctx.refreshShellStatus();
+            ctx.navigate('sessions', { selectedId: res?.sessionId });
+          } catch (err) {
+            toast(err.message || 'Could not import the session bundle.', 'error');
+            btn.disabled = false;
+          }
+        });
+      }
+    });
+  };
+  root.querySelector('#ses-bundle-import-btn')?.addEventListener('click', openSessionBundleImport);
   root.querySelector('#ses-organize-btn')?.addEventListener('click', async () => {
     const btn = root.querySelector('#ses-organize-btn');
     if (!btn || btn.disabled) return;
@@ -579,7 +655,25 @@ export async function renderSessions(root, ctx, options = {}) {
       });
     });
 
-    root.querySelector('#ses-share-btn')?.addEventListener('click', async () => {
+    root.querySelector('#ses-bundle-export-btn')?.addEventListener('click', async () => {
+      const btn = root.querySelector('#ses-bundle-export-btn');
+      if (!btn || btn.disabled) return;
+      btn.disabled = true;
+      try {
+        const res = await invoke('sessionBundle:export', {
+          sessionId: detail.session.id,
+          includeReplays: true,
+          includeClips: true
+        });
+        if (res?.cancelled) return;
+        toast(res?.message || 'Session bundle saved.', 'ok', { durationMs: 6000 });
+      } catch (err) {
+        toast(err.message || 'Could not export the session bundle.', 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+	root.querySelector('#ses-share-btn')?.addEventListener('click', async () => {
       try {
         const profile = await invoke('profile:get');
         openSessionShareModal({ profile, session: detail.session, matches: detail.matches, tracked: detail.tracked || [] });

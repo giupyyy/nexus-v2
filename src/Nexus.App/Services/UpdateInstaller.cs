@@ -40,6 +40,21 @@ public sealed class UpdateRollbackInfo
     public string Mode { get; set; } = string.Empty;
 }
 
+public enum UpdateSignatureState
+{
+    Unknown,
+    Unsigned,
+    Valid,
+    Invalid
+}
+
+public sealed class UpdateSignatureCheckResult
+{
+    public UpdateSignatureState State { get; set; } = UpdateSignatureState.Unknown;
+    public string Detail { get; set; } = string.Empty;
+    public bool IsInvalid => State == UpdateSignatureState.Invalid;
+}
+
 /// <summary>
 /// Downloads a newer NEXUS build, verifies its SHA-256 when GitHub provides one,
 /// makes a database backup, and starts a hidden PowerShell helper that waits for
@@ -171,6 +186,14 @@ public static class UpdateInstaller
             return Fail($"Download failed: {ex.Message}", mode);
         }
 
+        // Signed binaries must have a valid Windows signature. Unsigned official builds still use the SHA-256 check above.
+        var downloadSignature = VerifyAuthenticode(downloadPath);
+        if (downloadSignature.IsInvalid)
+        {
+            TryDelete(downloadPath);
+            return Fail("The downloaded update has an invalid Windows signature. Nothing was changed.", mode);
+        }
+
         report?.Invoke(new UpdateProgress { Phase = "backup", Percent = 100, Message = "Saving a backup of your data…" });
         var backupPath = string.Empty;
         try
@@ -190,8 +213,12 @@ public static class UpdateInstaller
                 sourceDir = Path.Combine(workDir, "extracted");
                 Directory.CreateDirectory(sourceDir);
                 ZipFile.ExtractToDirectory(downloadPath, sourceDir, overwriteFiles: true);
-                if (!File.Exists(Path.Combine(sourceDir, "NEXUS.exe")))
+                var extractedExe = Path.Combine(sourceDir, "NEXUS.exe");
+                if (!File.Exists(extractedExe))
                     return Fail("The update package does not contain NEXUS.exe. Nothing was changed.", mode);
+                var exeSignature = VerifyAuthenticode(extractedExe);
+                if (exeSignature.IsInvalid)
+                    return Fail("The update package contains NEXUS.exe with an invalid Windows signature. Nothing was changed.", mode);
             }
             catch (Exception ex)
             {
@@ -572,6 +599,89 @@ public static class UpdateInstaller
         sb.AppendLine("}");
         sb.AppendLine("Log 'Rollback helper finished.'");
         return sb.ToString();
+    }
+
+    /// <summary>PowerShell snippet that reports whether a file is validly signed, unsigned, or has a bad signature.</summary>
+    public static string BuildSignatureCheckScript(string filePath)
+    {
+        var quoted = PsQuote(filePath ?? string.Empty);
+        var sb = new StringBuilder();
+        sb.AppendLine("$ErrorActionPreference = 'Stop'");
+        sb.AppendLine("try {");
+        sb.AppendLine($"  $sig = Get-AuthenticodeSignature -LiteralPath {quoted}");
+        sb.AppendLine("  $status = [string]$sig.Status");
+        sb.AppendLine("  if ($status -eq 'Valid') { Write-Output 'SIGNED_VALID' }");
+        sb.AppendLine("  elseif ($status -eq 'NotSigned') { Write-Output 'UNSIGNED' }");
+        sb.AppendLine("  else { Write-Output ('SIGNED_INVALID:' + $status) }");
+        sb.AppendLine("} catch { Write-Output ('CHECK_ERROR:' + $_.Exception.Message) }");
+        return sb.ToString();
+    }
+
+    /// <summary>Reads the output of the signature check script. Pure parser so it can be tested.</summary>
+    public static UpdateSignatureCheckResult ParseSignatureCheckOutput(string? output)
+    {
+        var text = (output ?? string.Empty).Trim();
+        if (text.Length == 0)
+            return new UpdateSignatureCheckResult { State = UpdateSignatureState.Unknown, Detail = "No output from signature check." };
+        foreach (var rawLine in text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var line = rawLine.Trim();
+            if (line.Contains("SIGNED_VALID", StringComparison.Ordinal))
+                return new UpdateSignatureCheckResult { State = UpdateSignatureState.Valid, Detail = "Valid Windows signature." };
+            if (line.Contains("SIGNED_INVALID", StringComparison.Ordinal))
+            {
+                var detail = line.StartsWith("SIGNED_INVALID:", StringComparison.Ordinal)
+                    ? line["SIGNED_INVALID:".Length..].Trim()
+                    : line;
+                return new UpdateSignatureCheckResult { State = UpdateSignatureState.Invalid, Detail = detail };
+            }
+            if (line.Contains("UNSIGNED", StringComparison.Ordinal))
+                return new UpdateSignatureCheckResult { State = UpdateSignatureState.Unsigned, Detail = "File is not signed." };
+            if (line.StartsWith("CHECK_ERROR:", StringComparison.Ordinal))
+                return new UpdateSignatureCheckResult { State = UpdateSignatureState.Unknown, Detail = line["CHECK_ERROR:".Length..].Trim() };
+        }
+        return new UpdateSignatureCheckResult { State = UpdateSignatureState.Unknown, Detail = text.Length > 200 ? text[..200] : text };
+    }
+
+    /// <summary>Checks Authenticode on Windows. Invalid signatures are rejected; unsigned or unavailable checks stay allowed.</summary>
+    public static UpdateSignatureCheckResult VerifyAuthenticode(string filePath)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+                return new UpdateSignatureCheckResult { State = UpdateSignatureState.Unknown, Detail = "File not found for signature check." };
+            var psi = new ProcessStartInfo("powershell.exe")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            psi.ArgumentList.Add("-NoProfile");
+            psi.ArgumentList.Add("-NonInteractive");
+            psi.ArgumentList.Add("-ExecutionPolicy");
+            psi.ArgumentList.Add("Bypass");
+            psi.ArgumentList.Add("-Command");
+            psi.ArgumentList.Add(BuildSignatureCheckScript(filePath));
+            using var process = Process.Start(psi);
+            if (process == null)
+                return new UpdateSignatureCheckResult { State = UpdateSignatureState.Unknown, Detail = "Could not start the signature check." };
+            var stdoutTask = process.StandardOutput.ReadToEndAsync();
+            var stderrTask = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(20000))
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                return new UpdateSignatureCheckResult { State = UpdateSignatureState.Unknown, Detail = "Signature check timed out." };
+            }
+            var stdout = stdoutTask.GetAwaiter().GetResult();
+            var stderr = stderrTask.GetAwaiter().GetResult();
+            if (!string.IsNullOrWhiteSpace(stdout)) return ParseSignatureCheckOutput(stdout);
+            return new UpdateSignatureCheckResult { State = UpdateSignatureState.Unknown, Detail = stderr.Trim() };
+        }
+        catch (Exception ex)
+        {
+            return new UpdateSignatureCheckResult { State = UpdateSignatureState.Unknown, Detail = ex.Message };
+        }
     }
 
     private static string CurrentAssemblyVersion()

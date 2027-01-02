@@ -211,45 +211,7 @@ public sealed class CareerService
             }
         };
 
-        stats.Achievements = BuildAchievements(stats);
         return stats;
-    }
-
-    private static List<CareerAchievement> BuildAchievements(CareerStats s)
-    {
-        var list = new List<CareerAchievement>();
-        void Add(string id, string title, string desc, string icon, int progress, int target)
-        {
-            list.Add(new CareerAchievement
-            {
-                Id = id,
-                Title = title,
-                Description = desc,
-                Icon = icon,
-                Target = target,
-                Progress = Math.Min(Math.Max(progress, 0), target),
-                Unlocked = progress >= target
-            });
-        }
-
-        Add("first_match", "First Match", "Finish 1 tracked match", "play", s.TotalMatches, 1);
-        Add("ten_matches", "Warming Up", "Finish 10 matches", "target", s.TotalMatches, 10);
-        Add("fifty_matches", "Regular", "Finish 50 matches", "matches", s.TotalMatches, 50);
-        Add("hundred_matches", "Centurion", "Finish 100 matches", "trophy", s.TotalMatches, 100);
-        Add("streak_3", "Hot Streak", "Win 3 matches in a row", "flame", s.BestWinStreak, 3);
-        Add("streak_5", "Unstoppable", "Win 5 matches in a row", "zap", s.BestWinStreak, 5);
-        Add("streak_10", "Legend", "Win 10 matches in a row", "star", s.BestWinStreak, 10);
-        Add("elims_100", "Eliminator", "Reach 100 eliminations", "radar", s.TotalElims, 100);
-        Add("elims_1000", "Machine", "Reach 1,000 eliminations", "sparkles", s.TotalElims, 1000);
-        Add("three_games", "Multi-Gamer", "Play 3 different games", "layout", s.Games.Count, 3);
-        Add("playtime_24h", "Marathon", "Play for 24 hours", "monitor", (int)Math.Min(int.MaxValue, s.TotalDurationSeconds / 3600), 24);
-        Add("days_7", "Week Warrior", "Play on 7 different days", "trendUp", s.ActiveDays, 7);
-
-        return list
-            .OrderByDescending(a => a.Unlocked)
-            .ThenByDescending(a => a.Target > 0 ? (double)a.Progress / a.Target : 0)
-            .ThenBy(a => a.Id, StringComparer.Ordinal)
-            .ToList();
     }
 
     private static string NormalizeGame(string? game)

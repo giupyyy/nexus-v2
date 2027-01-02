@@ -68,6 +68,34 @@ public sealed class DatabaseRepairResult
     public string IntegrityTextAfter { get; set; } = string.Empty;
 }
 
+public sealed class OffPcBackupResult
+{
+    public bool Ok { get; set; }
+    public string Folder { get; set; } = string.Empty;
+    public string Path { get; set; } = string.Empty;
+    public string FileName { get; set; } = string.Empty;
+    public string CreatedAtUtc { get; set; } = string.Empty;
+    public long SizeBytes { get; set; }
+    public string Sha256 { get; set; } = string.Empty;
+    public bool Verified { get; set; }
+    public BackupPreview? Preview { get; set; }
+    public string Message { get; set; } = string.Empty;
+}
+
+public sealed class OffPcBackupTestResult
+{
+    public bool Ok { get; set; }
+    public string Folder { get; set; } = string.Empty;
+    public string Path { get; set; } = string.Empty;
+    public string FileName { get; set; } = string.Empty;
+    public long SizeBytes { get; set; }
+    public string Sha256 { get; set; } = string.Empty;
+    public bool CopyVerified { get; set; }
+    public bool IntegrityOk { get; set; }
+    public BackupPreview? Preview { get; set; }
+    public string Message { get; set; } = string.Empty;
+}
+
 /// <summary>Writes unexpected errors to a local crash log shown in Data &amp; Repair.</summary>
 public static class CrashLogger
 {
@@ -382,6 +410,185 @@ public sealed class DataSafetyService
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// Saves a verified database copy in a chosen folder outside the NEXUS data and backup folders
+    /// (for example a USB drive or OneDrive). Existing external backups are never deleted.
+    /// </summary>
+    public OffPcBackupResult ExportOffPcBackup(string? folder)
+    {
+        var result = new OffPcBackupResult();
+        var folderText = (folder ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(folderText))
+        {
+            result.Message = "Choose an off-PC backup folder first.";
+            return result;
+        }
+        string fullFolder;
+        try
+        {
+            fullFolder = Path.GetFullPath(folderText);
+        }
+        catch (Exception ex)
+        {
+            result.Message = "That folder path is not valid: " + ex.Message;
+            return result;
+        }
+        result.Folder = fullFolder;
+        if (IsUnder(fullFolder, _db.DataDirectory) || IsUnder(fullFolder, _backupDir) || IsUnder(fullFolder, _defaultBackupDir))
+        {
+            result.Message = "Choose a folder outside the NEXUS data and backup folders, such as a USB drive or OneDrive.";
+            return result;
+        }
+
+        try
+        {
+            lock (_gate)
+            {
+                Directory.CreateDirectory(fullFolder);
+                var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+                var path = Path.Combine(fullFolder, $"nexus-offpc-{stamp}.db");
+                var n = 2;
+                while (File.Exists(path))
+                    path = Path.Combine(fullFolder, $"nexus-offpc-{stamp}-{n++}.db");
+
+                _db.BackupDatabase(path);
+                var check = DatabaseService.ValidateDatabaseFile(path);
+                if (!check.ok)
+                {
+                    TryDelete(path);
+                    result.Message = "The off-PC backup did not pass validation: " + check.message;
+                    return result;
+                }
+                var info = DescribeFile(path);
+                result.Ok = true;
+                result.Path = path;
+                result.FileName = info.Name;
+                result.CreatedAtUtc = info.CreatedAtUtc;
+                result.SizeBytes = info.SizeBytes;
+                result.Sha256 = Sha256File(path);
+                result.Verified = true;
+                result.Preview = ReadPreview(path);
+                result.Message = $"Verified off-PC backup saved: {path}";
+                return result;
+            }
+        }
+        catch (Exception ex)
+        {
+            result.Ok = false;
+            result.Message = "Could not create the off-PC backup: " + ex.Message;
+            return result;
+        }
+    }
+
+    /// <summary>
+    /// Tests the newest off-PC backup in a folder: checks its integrity, copies it to a temporary
+    /// folder, verifies the copy hash and validates the restored copy without touching live data.
+    /// </summary>
+    public OffPcBackupTestResult TestOffPcBackup(string? folder)
+    {
+        var result = new OffPcBackupTestResult();
+        var folderText = (folder ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(folderText))
+        {
+            result.Message = "Choose an off-PC backup folder first.";
+            return result;
+        }
+        string fullFolder;
+        try
+        {
+            fullFolder = Path.GetFullPath(folderText);
+        }
+        catch (Exception ex)
+        {
+            result.Message = "That folder path is not valid: " + ex.Message;
+            return result;
+        }
+        result.Folder = fullFolder;
+        if (!Directory.Exists(fullFolder))
+        {
+            result.Message = "That off-PC backup folder does not exist yet. Export a backup first.";
+            return result;
+        }
+
+        string? source = null;
+        try
+        {
+            source = Directory.GetFiles(fullFolder, "nexus-offpc-*.db")
+                .OrderByDescending(File.GetLastWriteTimeUtc)
+                .ThenByDescending(f => Path.GetFileName(f), StringComparer.OrdinalIgnoreCase)
+                .FirstOrDefault();
+            if (string.IsNullOrWhiteSpace(source))
+            {
+                result.Message = "No off-PC backup was found in that folder. Export a backup first.";
+                return result;
+            }
+
+            var info = DescribeFile(source);
+            result.Path = source;
+            result.FileName = info.Name;
+            result.SizeBytes = info.SizeBytes;
+            result.Sha256 = Sha256File(source);
+
+            var check = DatabaseService.ValidateDatabaseFile(source);
+            result.IntegrityOk = check.ok;
+            if (!check.ok)
+            {
+                result.Message = "The newest off-PC backup failed validation: " + check.message;
+                return result;
+            }
+
+            var tempDir = Path.Combine(Path.GetTempPath(), "NEXUS-OffPcTest-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(tempDir);
+                var restored = Path.Combine(tempDir, "restored.db");
+                File.Copy(source, restored, overwrite: true);
+                var copiedHash = Sha256File(restored);
+                var copyCheck = DatabaseService.ValidateDatabaseFile(restored);
+                result.CopyVerified = string.Equals(result.Sha256, copiedHash, StringComparison.OrdinalIgnoreCase) && copyCheck.ok;
+                result.Preview = ReadPreview(restored);
+                result.Ok = result.CopyVerified;
+                result.Message = result.Ok
+                    ? $"Test restore passed. {result.FileName} matches its checksum and contains {result.Preview?.Sessions ?? 0} session(s) and {result.Preview?.Matches ?? 0} match(es)."
+                    : "Test restore failed: the restored copy did not match the backup.";
+            }
+            finally
+            {
+                try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+            return result;
+        }
+        catch (Exception ex)
+        {
+            result.Ok = false;
+            result.Message = "Could not test the off-PC backup: " + ex.Message;
+            return result;
+        }
+    }
+
+    private static bool IsUnder(string path, string? folder)
+    {
+        if (string.IsNullOrWhiteSpace(folder)) return false;
+        try
+        {
+            var fullPath = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var fullFolder = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return string.Equals(fullPath, fullFolder, StringComparison.OrdinalIgnoreCase) ||
+                   fullPath.StartsWith(fullFolder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string Sha256File(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var sha = System.Security.Cryptography.SHA256.Create();
+        return Convert.ToHexString(sha.ComputeHash(stream)).ToLowerInvariant();
     }
 
     private static void TryDelete(string path)

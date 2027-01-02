@@ -230,7 +230,7 @@ export async function renderSettings(root, ctx) {
                 <div class="set-card-title">${icon('clips', 15)}<span>Clips</span></div>
                 ${clipFolders.length > 0 ? `<span class="badge badge-ok">${clipFolders.length} folder(s)</span>` : ''}
               </div>
-              <div class="set-note">${icon('shield', 13)}<span>Read-only clip indexing. Choose a folder to scan your clips; files are never moved or changed.</span></div>
+              <div class="set-note">${icon('shield', 13)}<span>Read-only clip indexing. Choose a folder to scan your clips; files are never moved or changed. OBS Studio clip saving is set up on the Clips page.</span></div>
               ${toggleRow({ id: 'set-clip-autolink', title: 'Link clips to matches automatically', desc: 'When a rescan runs, clips near a match time are linked to that match. You can still change or remove any link on the Clips page.', checked: s.clipAutoLink !== false })}
               <div class="stack-8" id="clip-folders-list">
                 ${clipFolders.length === 0
@@ -306,7 +306,7 @@ export async function renderSettings(root, ctx) {
               </div>
               <div class="set-update-row">
                 <div>
-                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.15.2')}</div>
+                  <div style="font-weight:600;font-size:12.5px">NEXUS v${esc(cfg.appVersion || '0.16.0')}</div>
                   <div class="set-hint">NEXUS checks for updates on every start. Updates install by themselves and restart NEXUS.</div>
                 </div>
                 <button class="btn btn-sm" id="btn-check-updates" type="button">${icon('refresh', 14)}<span>Check for Updates</span></button>

@@ -58,13 +58,34 @@ public sealed class MirrorSessionGroup
     public List<MirrorEntry> Replays { get; set; } = new();
 }
 
+public sealed class MirrorOrphanEntry
+{
+    public string FileName { get; set; } = string.Empty;
+    public string Path { get; set; } = string.Empty;
+    public string FolderName { get; set; } = string.Empty;
+    public long SizeBytes { get; set; }
+}
+
 public sealed class MirrorListResult
 {
     public string Root { get; set; } = string.Empty;
     public string DefaultRoot { get; set; } = string.Empty;
     public bool RootExists { get; set; }
     public List<MirrorSessionGroup> Sessions { get; set; } = new();
+    public List<MirrorOrphanEntry> Orphans { get; set; } = new();
     public int TotalReplays { get; set; }
+    public int OrphanCount { get; set; }
+    public long OrphanBytes { get; set; }
+}
+
+public sealed class MirrorRemoveOrphansResult
+{
+    public bool Ok { get; set; }
+    public int Removed { get; set; }
+    public int Failed { get; set; }
+    public long BytesFreed { get; set; }
+    public string Message { get; set; } = string.Empty;
+    public List<string> Errors { get; set; } = new();
 }
 
 public sealed class MirrorVerifyItem
@@ -113,17 +134,27 @@ public sealed class MirrorRestoreTestResult
 /// This folder holds replays only. Clips are never copied into it.
 /// Source files are only read, never changed or deleted.
 /// </summary>
-public sealed class ReplayMirrorService
+public sealed class ReplayMirrorService : IDisposable
 {
     public const string DefaultFolderName = "Nexus Replays";
     private const string LegacyFortniteFolderName = "Fortnite Replays Nexus";
     private const string LegacyReplaysFolderName = "Replays Nexus";
     private const string StatusFileName = ".nexus-mirror-status.json";
     private const string UnassignedFolderName = "_Unassigned";
+    private const int SyncRetryCount = 3;
 
     private readonly DatabaseService _db;
     private readonly SettingsService _settings;
     private readonly object _gate = new();
+    private readonly object _watchGate = new();
+    private FileSystemWatcher? _archiveWatcher;
+    private FileSystemWatcher? _mirrorWatcher;
+    private System.Threading.Timer? _debounceTimer;
+    private System.Threading.Timer? _watchRefreshTimer;
+    private string _watchedArchive = string.Empty;
+    private string _watchedMirror = string.Empty;
+    private bool _watching;
+    private bool _disposed;
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -261,13 +292,7 @@ public sealed class ReplayMirrorService
                         }
                     }
 
-                    var partPath = item.DestPath + ".part";
-                    CopyReadOnly(item.SourcePath, partPath);
-                    File.Move(partPath, item.DestPath, overwrite: true);
-                    var copiedHash = ComputeSha256(item.DestPath);
-                    if (!string.Equals(copiedHash, sourceHash, StringComparison.OrdinalIgnoreCase))
-                        throw new IOException("The copy did not match the source file after copying.");
-
+                    CopyPlanItem(item, sourceHash);
                     result.ReplaysCopied++;
                 }
                 catch (Exception ex)
@@ -456,7 +481,7 @@ public sealed class ReplayMirrorService
         }
     }
 
-    /// <summary>Lists the replay files inside the mirror folder, grouped by game and session folder.</summary>
+    /// <summary>Lists the replay files inside the mirror folder, grouped by game and session folder, plus unused copies.</summary>
     public MirrorListResult ListMirror()
     {
         lock (_gate)
@@ -472,81 +497,298 @@ public sealed class ReplayMirrorService
 
             var sessions = _db.GetSessions();
             var folderMap = BuildSessionFolderMap(sessions);
-            var leafToSession = new Dictionary<string, SessionRecord>(StringComparer.OrdinalIgnoreCase);
-            foreach (var session in sessions)
-            {
-                if (!folderMap.TryGetValue(session.Id, out var folder)) continue;
-                if (!leafToSession.ContainsKey(folder)) leafToSession[folder] = session;
-            }
-
             var plan = BuildPlanItems();
             var planLookup = plan
-                .GroupBy(i => i.DestPath, StringComparer.OrdinalIgnoreCase)
+                .GroupBy(i => Path.GetFullPath(i.DestPath), StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
-            var planDirLookup = plan
-                .Where(i => !string.IsNullOrWhiteSpace(i.FolderName))
-                .GroupBy(i => Path.GetFullPath(Path.Combine(root, i.FolderName)), StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+            var directorySessions = new Dictionary<string, MirrorSessionGroup>(StringComparer.OrdinalIgnoreCase);
 
             try
             {
-                // Every session folder sits under its game folder: <root>\<Game>\<session>\<file>.replay.
-                var dirFiles = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-                foreach (var file in Directory.EnumerateFiles(root, "*.replay", SearchOption.AllDirectories))
+                // Every active session folder sits under its game folder: <root>\<Game>\<session>\<file>.replay.
+                var files = Directory.EnumerateFiles(root, "*.replay", SearchOption.AllDirectories)
+                    .Select(Path.GetFullPath)
+                    .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                foreach (var full in files)
                 {
-                    var full = Path.GetFullPath(file);
                     var dir = Path.GetDirectoryName(full) ?? root;
-                    if (!dirFiles.TryGetValue(dir, out var list)) dirFiles[dir] = list = new List<string>();
-                    list.Add(full);
-                }
-
-                foreach (var pair in dirFiles.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
-                {
-                    var dir = pair.Key;
-                    var files = pair.Value.OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
-                    if (files.Count == 0) continue;
-                    var folderName = Path.GetRelativePath(root, dir);
-                    if (string.IsNullOrWhiteSpace(folderName) || folderName == ".") folderName = Path.GetFileName(dir);
-
-                    planDirLookup.TryGetValue(dir, out var planItem);
-                    SessionRecord? session = null;
-                    if (!string.IsNullOrWhiteSpace(planItem?.SessionId))
-                        session = sessions.FirstOrDefault(s => string.Equals(s.Id, planItem.SessionId, StringComparison.OrdinalIgnoreCase));
-                    if (session == null && leafToSession.TryGetValue(Path.GetFileName(dir), out var leafSession)) session = leafSession;
-                    var sessionName = session?.Name ?? planItem?.SessionName ?? folderName;
-                    var sessionId = session?.Id ?? planItem?.SessionId;
-                    var group = new MirrorSessionGroup
+                    var fi = new FileInfo(full);
+                    if (!planLookup.TryGetValue(full, out var planItem))
                     {
-                        SessionId = sessionId ?? string.Empty,
-                        SessionName = sessionName,
-                        FolderName = folderName,
-                        FolderPath = dir
-                    };
-                    foreach (var file in files)
-                    {
-                        var fi = new FileInfo(file);
-                        var sourcePath = planLookup.TryGetValue(fi.FullName, out var matchedPlan) ? matchedPlan.SourcePath : string.Empty;
-                        group.Replays.Add(new MirrorEntry
+                        result.Orphans.Add(new MirrorOrphanEntry
                         {
-                            Kind = "replay",
                             FileName = fi.Name,
-                            Path = fi.FullName,
-                            SourcePath = sourcePath,
-                            SessionId = sessionId,
-                            SessionName = sessionName,
-                            SizeBytes = fi.Length,
-                            Exists = true
+                            Path = full,
+                            FolderName = Path.GetRelativePath(root, dir),
+                            SizeBytes = fi.Length
                         });
+                        continue;
                     }
-                    result.TotalReplays += group.Replays.Count;
-                    result.Sessions.Add(group);
+
+                    if (!directorySessions.TryGetValue(dir, out var group))
+                    {
+                        var folderName = Path.GetRelativePath(root, dir);
+                        if (string.IsNullOrWhiteSpace(folderName) || folderName == ".") folderName = Path.GetFileName(dir);
+                        SessionRecord? session = null;
+                        if (!string.IsNullOrWhiteSpace(planItem.SessionId))
+                            session = sessions.FirstOrDefault(s => string.Equals(s.Id, planItem.SessionId, StringComparison.OrdinalIgnoreCase));
+                        var sessionName = session?.Name ?? planItem.SessionName ?? folderName;
+                        var sessionId = session?.Id ?? planItem.SessionId;
+                        group = new MirrorSessionGroup
+                        {
+                            SessionId = sessionId ?? string.Empty,
+                            SessionName = sessionName,
+                            FolderName = folderName,
+                            FolderPath = dir
+                        };
+                        directorySessions[dir] = group;
+                        result.Sessions.Add(group);
+                    }
+                    group.Replays.Add(new MirrorEntry
+                    {
+                        Kind = "replay",
+                        FileName = fi.Name,
+                        Path = full,
+                        SourcePath = planItem.SourcePath,
+                        SessionId = group.SessionId,
+                        SessionName = group.SessionName,
+                        SizeBytes = fi.Length,
+                        Exists = true
+                    });
                 }
+                result.TotalReplays = result.Sessions.Sum(g => g.Replays.Count);
+                result.Sessions = result.Sessions
+                    .OrderBy(g => g.FolderName, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                result.Orphans = result.Orphans
+                    .OrderBy(o => o.FolderName, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(o => o.FileName, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                result.OrphanCount = result.Orphans.Count;
+                result.OrphanBytes = result.Orphans.Sum(o => o.SizeBytes);
             }
             catch
             {
                 // An unreadable mirror folder still returns any groups read before the error.
             }
             return result;
+        }
+    }
+
+    /// <summary>Removes selected unused .replay copies inside the active mirror folder only. Sources are never touched.</summary>
+    public MirrorRemoveOrphansResult RemoveOrphans(IEnumerable<string>? paths)
+    {
+        lock (_gate)
+        {
+            var root = Path.GetFullPath(MirrorFolder);
+            var result = new MirrorRemoveOrphansResult();
+            if (!Directory.Exists(root))
+            {
+                result.Ok = true;
+                result.Message = "The replay folder does not exist yet.";
+                return result;
+            }
+            var plan = BuildPlanItems();
+            var active = new HashSet<string>(plan.Select(i => Path.GetFullPath(i.DestPath)), StringComparer.OrdinalIgnoreCase);
+            var selected = (paths ?? Array.Empty<string>())
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Select(p => p.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (selected.Count == 0)
+            {
+                result.Ok = true;
+                result.Message = "No unused copies were selected.";
+                return result;
+            }
+
+            foreach (var input in selected)
+            {
+                try
+                {
+                    var full = Path.GetFullPath(input);
+                    if (!IsInsideFolder(root, full))
+                        throw new InvalidOperationException("The file is outside the replay folder.");
+                    if (!string.Equals(Path.GetExtension(full), ".replay", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("Only replay files can be removed here.");
+                    if (active.Contains(full))
+                        throw new InvalidOperationException("The file belongs to an active session and was kept.");
+                    if (!File.Exists(full))
+                        throw new FileNotFoundException("The unused copy was not found.");
+                    var size = new FileInfo(full).Length;
+                    File.Delete(full);
+                    result.Removed++;
+                    result.BytesFreed += size;
+                    DeleteEmptyParentFolders(root, Path.GetDirectoryName(full));
+                }
+                catch (Exception ex)
+                {
+                    result.Failed++;
+                    if (result.Errors.Count < 20) result.Errors.Add(Path.GetFileName(input) + ": " + ex.Message);
+                }
+            }
+            result.Ok = result.Failed == 0;
+            result.Message = result.Removed == 0
+                ? "No unused copies were removed. " + string.Join(" ", result.Errors.Take(3))
+                : $"Removed {result.Removed} unused replay copy(ies). Freed {result.BytesFreed} bytes." +
+                  (result.Failed > 0 ? $" {result.Failed} could not be removed." : string.Empty);
+            return result;
+        }
+    }
+
+    private static bool IsInsideFolder(string root, string full)
+    {
+        var relative = Path.GetRelativePath(root, full);
+        return !string.IsNullOrWhiteSpace(relative) && relative != "." &&
+               !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
+               !relative.Equals("..", StringComparison.Ordinal) && !Path.IsPathRooted(relative);
+    }
+
+    private static void DeleteEmptyParentFolders(string root, string? dir)
+    {
+        try
+        {
+            var rootFull = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            while (!string.IsNullOrWhiteSpace(dir))
+            {
+                var full = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (string.Equals(full, rootFull, StringComparison.OrdinalIgnoreCase)) break;
+                if (!IsInsideFolder(rootFull, full)) break;
+                if (!Directory.Exists(full) || Directory.EnumerateFileSystemEntries(full).Any()) break;
+                Directory.Delete(full, false);
+                dir = Path.GetDirectoryName(full);
+            }
+        }
+        catch { }
+    }
+
+    /// <summary>Starts watching the archive and active replay folder. Changes trigger a debounced, safe sync.</summary>
+    public void StartWatching()
+    {
+        lock (_watchGate)
+        {
+            if (_disposed || _watching) return;
+            _watching = true;
+            _debounceTimer = new System.Threading.Timer(_ => RunWatchSync(), null, System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
+            _watchRefreshTimer = new System.Threading.Timer(_ => RefreshWatching(), null, 60000, 60000);
+            RefreshWatchingLocked();
+        }
+    }
+
+    /// <summary>Updates the watched paths after the folder settings change.</summary>
+    public void RefreshWatching()
+    {
+        lock (_watchGate)
+        {
+            if (_disposed || !_watching) return;
+            RefreshWatchingLocked();
+        }
+    }
+
+    private void RefreshWatchingLocked()
+    {
+        if (!_watching || _disposed) return;
+        string archive;
+        string mirror;
+        try { archive = ArchiveWatchFolder(); } catch { archive = string.Empty; }
+        try { mirror = Path.GetFullPath(MirrorFolder); } catch { mirror = string.Empty; }
+        EnsureWatcher(archive, ref _archiveWatcher, ref _watchedArchive);
+        EnsureWatcher(mirror, ref _mirrorWatcher, ref _watchedMirror);
+    }
+
+    private string ArchiveWatchFolder()
+    {
+        var configured = (_settings.Current.ArchiveFolder ?? string.Empty).Trim();
+        return string.IsNullOrWhiteSpace(configured)
+            ? Path.Combine(_db.DataDirectory, "Replays")
+            : Path.GetFullPath(configured);
+    }
+
+    private void EnsureWatcher(string desiredPath, ref FileSystemWatcher? watcher, ref string watchedPath)
+    {
+        if (!Directory.Exists(desiredPath))
+        {
+            DisposeWatcher(ref watcher);
+            watchedPath = string.Empty;
+            return;
+        }
+        if (watcher != null && SamePath(desiredPath, watchedPath)) return;
+        DisposeWatcher(ref watcher);
+        watchedPath = string.Empty;
+        try
+        {
+            var next = new FileSystemWatcher(desiredPath)
+            {
+                IncludeSubdirectories = true,
+                Filter = "*.replay",
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.DirectoryName
+            };
+            next.Created += (_, _) => ScheduleWatchSync();
+            next.Changed += (_, _) => ScheduleWatchSync();
+            next.Deleted += (_, _) => ScheduleWatchSync();
+            next.Renamed += (_, _) => ScheduleWatchSync();
+            next.Error += (_, _) => RefreshWatching();
+            next.EnableRaisingEvents = true;
+            watcher = next;
+            watchedPath = desiredPath;
+        }
+        catch
+        {
+            DisposeWatcher(ref watcher);
+            watchedPath = string.Empty;
+        }
+    }
+
+    private static void DisposeWatcher(ref FileSystemWatcher? watcher)
+    {
+        try
+        {
+            if (watcher != null)
+            {
+                watcher.EnableRaisingEvents = false;
+                watcher.Dispose();
+            }
+        }
+        catch { }
+        watcher = null;
+    }
+
+    private void ScheduleWatchSync()
+    {
+        lock (_watchGate)
+        {
+            if (_disposed || !_watching) return;
+            if (!_settings.Current.ReplayMirrorAutoSync) return;
+            try { _debounceTimer?.Change(2500, System.Threading.Timeout.Infinite); } catch { }
+        }
+    }
+
+    private void RunWatchSync()
+    {
+        lock (_watchGate)
+        {
+            if (_disposed || !_watching || !_settings.Current.ReplayMirrorAutoSync) return;
+        }
+        try { SyncAll(); }
+        catch (Exception ex) { CrashLogger.Log("Replay mirror watch sync", ex); }
+    }
+
+    public void Dispose()
+    {
+        lock (_watchGate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _watching = false;
+            try { _debounceTimer?.Dispose(); } catch { }
+            _debounceTimer = null;
+            try { _watchRefreshTimer?.Dispose(); } catch { }
+            _watchRefreshTimer = null;
+            DisposeWatcher(ref _archiveWatcher);
+            DisposeWatcher(ref _mirrorWatcher);
+            _watchedArchive = string.Empty;
+            _watchedMirror = string.Empty;
         }
     }
 
@@ -813,6 +1055,33 @@ public sealed class ReplayMirrorService
         using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         using var sha = SHA256.Create();
         return Convert.ToHexString(sha.ComputeHash(fs)).ToLowerInvariant();
+    }
+
+    private static void CopyPlanItem(MirrorPlanItem item, string sourceHash)
+    {
+        var partPath = item.DestPath + ".part";
+        Exception? last = null;
+        for (var attempt = 1; attempt <= SyncRetryCount; attempt++)
+        {
+            try
+            {
+                try { if (File.Exists(partPath)) File.Delete(partPath); } catch { }
+                CopyReadOnly(item.SourcePath, partPath);
+                File.Move(partPath, item.DestPath, overwrite: true);
+                var copiedHash = ComputeSha256(item.DestPath);
+                if (!string.Equals(copiedHash, sourceHash, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("The copy did not match the source file after copying.");
+                return;
+            }
+            catch (IOException ex) { last = ex; }
+            catch (UnauthorizedAccessException ex) { last = ex; }
+            try { if (File.Exists(partPath)) File.Delete(partPath); } catch { }
+            if (attempt < SyncRetryCount)
+            {
+                try { System.Threading.Thread.Sleep(attempt == 1 ? 150 : 450); } catch { }
+            }
+        }
+        throw new IOException(last?.Message ?? "Could not copy the replay file after retries.", last);
     }
 
     private static void CopyReadOnly(string sourcePath, string destPath)

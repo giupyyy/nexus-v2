@@ -617,3 +617,218 @@
   .pc-avatar { width: 68px; height: 68px; margin-top: 4px; }
   .pc-name { font-size: 20px; }
 }
+
+/* ============================================================
+   v0.16 polish: consistent controls, new feature cards and
+   responsive layouts across every view.
+   ============================================================ */
+
+/* ---------- Shared layout, text wrapping and focus ---------- */
+.card { min-width: 0; }
+.card > * { min-width: 0; }
+.card-header { flex-wrap: wrap; row-gap: 8px; }
+.card-header > div { min-width: 0; }
+.card-title { min-width: 0; overflow-wrap: anywhere; }
+.card-sub { overflow-wrap: anywhere; }
+.row-between { flex-wrap: wrap; }
+.row-between > * { min-width: 0; }
+
+h1, h2, h3, h4, .data-row-title, .data-row-sub, .notice-bar, .mini-empty {
+  overflow-wrap: anywhere;
+}
+
+.btn:focus-visible,
+.icon-btn:focus-visible,
+.pill:focus-visible,
+.cmd-trigger:focus-visible,
+.search-result:focus-visible,
+.search-view-chip button:focus-visible,
+.mirror-game-toggle:focus-visible,
+.mirror-check input:focus-visible,
+.ses-folder-head:focus-visible,
+.ses-pick:focus-visible,
+.t-pick:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.btn,
+.icon-btn,
+input,
+select,
+textarea,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.input:disabled,
+.select:disabled,
+.textarea:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+}
+
+/* ---------- Modals: long content, small windows, clear actions ---------- */
+.modal-backdrop { padding: clamp(10px, 3vw, 24px); }
+.modal-card { max-height: min(88vh, 920px); }
+.modal-header,
+.modal-footer { flex-shrink: 0; }
+.modal-title {
+  min-width: 0;
+  padding-right: 8px;
+  overflow-wrap: anywhere;
+}
+.modal-body {
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.modal-footer {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.modal-footer .btn { flex-shrink: 0; }
+.modal-body .form-grid-2,
+.modal-body .form-grid-3,
+.modal-body .form-grid-4 { min-width: 0; }
+.field { min-width: 0; }
+
+@media (max-width: 900px) {
+  .form-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) {
+  .form-grid-2,
+  .form-grid-3 { grid-template-columns: minmax(0, 1fr); }
+  .modal-footer { justify-content: stretch; }
+  .modal-footer .btn { flex: 1 1 auto; }
+}
+@media (max-width: 480px) {
+  .form-grid-4 { grid-template-columns: minmax(0, 1fr); }
+}
+
+.input-group {
+  flex-wrap: wrap;
+  align-items: stretch;
+}
+.input-group .input {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.input-group .btn { flex: 0 0 auto; }
+
+.notice-bar {
+  align-items: flex-start;
+  line-height: 1.5;
+  min-width: 0;
+}
+.notice-bar > svg { margin-top: 2px; }
+.notice-bar > span { min-width: 0; overflow-wrap: anywhere; }
+.notice-bar .mono,
+.notice-bar code { word-break: break-word; }
+.notice-bar.warn { background: var(--warn-dim); border-color: var(--warn-border); }
+
+.data-row {
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+.data-row-main { flex: 1 1 220px; min-width: 0; }
+.data-row-sub { line-height: 1.5; overflow-wrap: anywhere; }
+.data-row > .row-wrap,
+.data-row > .btn,
+.data-row > .icon-btn { flex-shrink: 0; }
+.stat-tile { min-width: 0; }
+.stat-tile b { overflow-wrap: anywhere; }
+.stat-tile span { display: block; overflow-wrap: anywhere; }
+.mini-empty { line-height: 1.5; }
+
+/* Manual match modal and other forms use the same switch style as Replay Copies. */
+.mirror-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+/* ---------- Full health check ---------- */
+#health-check-list { gap: 8px; }
+.health-check-row {
+  align-items: flex-start;
+  gap: 10px 14px;
+}
+.health-check-row .data-row-main { flex: 1 1 360px; min-width: 0; }
+.health-check-row .data-row-sub { font-size: 11.5px; }
+.health-check-row[data-status="fail"] {
+  border-color: var(--danger-border);
+  background: linear-gradient(90deg, var(--danger-dim), transparent 48%), var(--bg-surface-2);
+}
+.health-check-row[data-status="warn"] {
+  border-color: var(--warn-border);
+  background: linear-gradient(90deg, var(--warn-dim), transparent 48%), var(--bg-surface-2);
+}
+.health-check-row .row-wrap { margin-left: auto; }
+#health-check-card .notice-bar { font-size: 12px; }
+
+/* ---------- Off-PC backup ---------- */
+#offpc-backup-card .input-group { width: 100%; }
+#offpc-backup-card .input-group .input { font-size: 12px; }
+#offpc-result { margin-top: 2px; }
+#offpc-result .mono {
+  display: inline;
+  font-size: 11px;
+  word-break: break-all;
+}
+
+/* ---------- OBS Studio settings ---------- */
+.obs-settings { min-width: 0; }
+.obs-settings .notice-bar { font-size: 12px; }
+.obs-settings .notice-bar.hidden { display: none; }
+.obs-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  cursor: pointer;
+}
+.obs-toggle-row > span:first-child {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+.obs-hint {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.55;
+  padding: 10px 12px;
+  border: 1px dashed var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+}
+#obs-status { margin-top: 2px; }
+
+/* ---------- Clips toolbar and OBS button ---------- */
+.clips-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); }
+#clips-obs-save[disabled] { opacity: 0.6; }
+
+/* ---------- Small window safety net ---------- */
+@media (max-width: 1060px) {
+  .telemetry-pills { display: none; }
+}
+@media (max-width: 780px) {
+  .topbar { padding-left: 16px; }
+  .page-subtitle { display: none; }
+  .view-root { padding: 16px 14px 30px; }
+  .card { padding: 14px; }
+  .notice-bar { padding: 9px 11px; }
+}
+@media (max-width: 520px) {
+  .stat-grid-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .data-row { align-items: flex-start; }
+  .data-row > .row-wrap { margin-left: auto; }
+}
+

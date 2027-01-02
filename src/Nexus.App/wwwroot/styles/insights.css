@@ -1,5 +1,13 @@
 /* Insights report */
 .ins-head { padding: 18px 20px; }
+.ins-head select#ins-period {
+  width: auto;
+  min-width: 122px;
+  height: 32px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  font-size: 12px;
+}
 .ins-metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -8,13 +16,19 @@
 @media (max-width: 1100px) {
   .ins-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+@media (max-width: 620px) {
+  .ins-metrics { grid-template-columns: minmax(0, 1fr); }
+  .ins-head { padding: 14px; }
+}
 .ins-metric {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
   padding: 14px 16px;
   min-width: 0;
+  transition: border-color 0.16s var(--ease);
 }
+.ins-metric:hover { border-color: var(--border-default); }
 .ins-metric-label {
   font-size: 11px;
   letter-spacing: 0.06em;
@@ -28,7 +42,7 @@
   font-weight: 700;
   line-height: 1.2;
   margin: 6px 0 8px;
-  color: var(--text);
+  color: var(--text-primary);
 }
 .ins-metric-foot {
   display: flex;
@@ -46,13 +60,20 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
   gap: 14px;
   padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  min-width: 0;
 }
-.ins-highlight-name { font-weight: 700; font-size: 15px; margin-bottom: 3px; }
+.ins-highlight-name {
+  font-weight: 700;
+  font-size: 15px;
+  margin-bottom: 3px;
+  overflow-wrap: anywhere;
+}
 .ins-highlight-kd {
   font-family: var(--font-display);
   font-size: 22px;
@@ -62,7 +83,7 @@
 }
 .ins-highlight-kd span {
   display: block;
-  font-family: var(--font-body);
+  font-family: var(--font-sans);
   font-size: 10.5px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -73,8 +94,10 @@
   display: flex;
   justify-content: center;
   background: #07090d;
-  border-radius: var(--radius);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
   padding: 10px;
+  overflow: auto;
 }
 .ins-share-canvas {
   width: 100%;

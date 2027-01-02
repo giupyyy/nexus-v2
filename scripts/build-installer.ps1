@@ -1,9 +1,13 @@
 param(
     [string]$Version = "",
-    [switch]$SkipPublish
+    [switch]$SkipPublish,
+    [switch]$SkipSign,
+    [string]$TimestampUrl = "http://timestamp.digicert.com"
 )
 # Builds dist\NEXUS-Setup-<version>.exe with Inno Setup 6.
 # Requires publish\NEXUS (built automatically unless -SkipPublish) and ISCC.exe.
+# Optional Authenticode signing uses scripts\sign.ps1 when a certificate is configured
+# (WINDOWS_CERT_BASE64 + WINDOWS_CERT_PASSWORD or WINDOWS_CERT_THUMBPRINT).
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
@@ -11,7 +15,7 @@ try {
     $csproj = Join-Path $root "src\Nexus.App\Nexus.App.csproj"
     if (-not $Version) {
         $m = Select-String -Path $csproj -Pattern "<Version>([^<]+)</Version>" | Select-Object -First 1
-        $Version = if ($m) { $m.Matches[0].Groups[1].Value } else { "0.15.2" }
+        $Version = if ($m) { $m.Matches[0].Groups[1].Value } else { "0.16.0" }
     }
 
     $publishDir = Join-Path $root "publish\NEXUS"
@@ -23,6 +27,11 @@ try {
     }
     if (-not (Test-Path (Join-Path $publishDir "NEXUS.exe"))) {
         throw "publish\NEXUS\NEXUS.exe is missing. Run a publish build first."
+    }
+
+    $signScript = Join-Path $PSScriptRoot "sign.ps1"
+    if (-not $SkipSign -and (Test-Path -LiteralPath $signScript)) {
+        & $signScript -Files @((Join-Path $publishDir "NEXUS.exe"), (Join-Path $publishDir "NEXUS.dll")) -TimestampUrl $TimestampUrl
     }
 
     $candidates = @(
@@ -49,6 +58,9 @@ try {
 
     $out = Join-Path $root "dist\NEXUS-Setup-$Version.exe"
     if (-not (Test-Path $out)) { throw "Installer was not created at $out" }
+    if (-not $SkipSign -and (Test-Path -LiteralPath $signScript)) {
+        & $signScript -Files @($out) -TimestampUrl $TimestampUrl
+    }
     $mb = [Math]::Round(((Get-Item $out).Length / 1MB), 1)
     Write-Host "Installer ready: $out ($mb MB)"
 }

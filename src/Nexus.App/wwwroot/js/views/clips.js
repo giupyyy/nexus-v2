@@ -3,11 +3,13 @@ import { icon } from '../icons.js';
 import { esc, fmtBytes, fmtDateTime, emptyState, openModal, toast } from '../ui.js';
 import { hydrateClipThumbs } from '../clip-thumbs.js';
 import { openTopPlaysModal } from '../top-plays.js';
+import { openObsSettingsModal } from '../obs-settings.js';
 
 export async function renderClips(root, ctx, options = {}) {
-  let [clips, matches] = await Promise.all([
+  let [clips, matches, obs] = await Promise.all([
     invoke('clips:list'),
-    invoke('matches:list')
+    invoke('matches:list'),
+    invoke('obs:status').catch(() => null)
   ]);
 
   let folderFilter = 'ALL';
@@ -37,10 +39,13 @@ export async function renderClips(root, ctx, options = {}) {
             <span class="stat-chip">Total <strong>${clips.length}</strong></span>
             <span class="stat-chip">Linked <strong>${clips.filter((c) => c.matchId).length}</strong></span>
             ${suggestedCount > 0 ? `<span class="stat-chip" style="color:var(--accent-cyan)">Suggested links <strong>${suggestedCount}</strong></span>` : ''}
+            ${obs?.enabled ? `<span class="stat-chip" style="color:var(--accent-cyan)">OBS <strong>On</strong></span>` : ''}
           </div>
           <div class="row-wrap">
             ${suggestedCount > 0 ? `<button class="btn btn-sm btn-cyan" id="cl-autolink" type="button">${icon('link', 14)}<span>Auto-Link (${suggestedCount})</span></button>` : ''}
             <button class="btn btn-sm btn-cyan" id="clips-top-plays" type="button">${icon('star', 14)}<span>Top Plays</span></button>
+            <button class="btn btn-sm ${obs?.enabled ? 'btn-cyan' : ''}" id="clips-obs-save" type="button" title="${obs?.enabled ? 'Save a clip from the OBS Replay Buffer' : 'Set up OBS Studio clip saving'}">${icon('zap', 14)}<span>Save OBS Clip</span></button>
+            <button class="btn btn-sm" id="clips-obs-settings" type="button" title="OBS Studio settings">${icon('settings', 14)}<span>OBS${obs?.enabled ? ' · On' : ''}</span></button>
             <button class="btn btn-sm" id="cl-rescan" type="button">${icon('refresh', 14)}<span>Rescan Folders</span></button>
           </div>
         </div>
@@ -134,6 +139,33 @@ export async function renderClips(root, ctx, options = {}) {
       });
     });
     root.querySelector('#cl-empty-settings')?.addEventListener('click', () => ctx.navigate('settings'));
+
+    const openObsSettings = () => openObsSettingsModal(obs, async (saved) => {
+      obs = saved || await invoke('obs:status').catch(() => null);
+      render();
+    });
+    root.querySelector('#clips-obs-settings')?.addEventListener('click', openObsSettings);
+    root.querySelector('#clips-obs-save')?.addEventListener('click', async () => {
+      const btn = root.querySelector('#clips-obs-save');
+      if (btn?.disabled) return;
+      if (!obs?.enabled) { openObsSettings(); return; }
+      if (btn) btn.disabled = true;
+      try {
+        const result = await invoke('obs:saveClip');
+        if (result?.ok) {
+          toast(result.message || 'OBS saved a replay clip.', 'ok');
+          clips = await invoke('clips:list');
+          await ctx.refreshShellStatus();
+          render();
+        } else {
+          toast(result?.message || 'Could not save an OBS clip.', 'warn');
+          if (btn) btn.disabled = false;
+        }
+      } catch (err) {
+        toast(err.message || 'Could not save an OBS clip. Check OBS Studio and the OBS settings on this page.', 'error');
+        if (btn) btn.disabled = false;
+      }
+    });
 
     root.querySelector('#cl-autolink')?.addEventListener('click', async () => {
       try {

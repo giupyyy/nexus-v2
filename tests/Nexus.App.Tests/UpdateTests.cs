@@ -295,6 +295,36 @@ public class UpdateTests
     }
 
     [Fact]
+    public void Signature_Check_Script_Quotes_Paths_And_Parses_Statuses()
+    {
+        var script = UpdateInstaller.BuildSignatureCheckScript(@"C:\Users\O'Brien\AppData\Local\Temp\NEXUS-Setup.exe");
+        Assert.Contains("Get-AuthenticodeSignature -LiteralPath 'C:\\Users\\O''Brien\\AppData\\Local\\Temp\\NEXUS-Setup.exe'", script);
+
+        var dir = Path.Combine(Path.GetTempPath(), "nexus-signature-syntax-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "check-signature.ps1");
+            File.WriteAllText(path, script, new UTF8Encoding(true));
+            AssertValidPowerShell(path, "signature");
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
+
+        Assert.Equal(UpdateSignatureState.Valid, UpdateInstaller.ParseSignatureCheckOutput("SIGNED_VALID").State);
+        Assert.Equal(UpdateSignatureState.Unsigned, UpdateInstaller.ParseSignatureCheckOutput("UNSIGNED").State);
+        var invalid = UpdateInstaller.ParseSignatureCheckOutput("SIGNED_INVALID:HashMismatch");
+        Assert.True(invalid.IsInvalid);
+        Assert.Equal("HashMismatch", invalid.Detail);
+        Assert.Equal(UpdateSignatureState.Unknown, UpdateInstaller.ParseSignatureCheckOutput("").State);
+        Assert.Equal(UpdateSignatureState.Unknown, UpdateInstaller.ParseSignatureCheckOutput("CHECK_ERROR:no powershell").State);
+        var missing = Path.Combine(Path.GetTempPath(), "nexus-missing-signature-test", "missing.exe");
+        Assert.Equal(UpdateSignatureState.Unknown, UpdateInstaller.VerifyAuthenticode(missing).State);
+    }
+
+    [Fact]
     public void Installed_App_Is_Detected_By_Uninstaller_File()
     {
         var dir = Path.Combine(Path.GetTempPath(), "nexus-update-test-" + Guid.NewGuid().ToString("N"));
